@@ -380,3 +380,11 @@ func JoinNonEmpty(strs []string, sep string) string {
 	}
 	return strings.Join(nonEmpty, sep)
 }
+
+// ContainsControlOrUnicodeLineSeparator returns true if the string
+// contains control unicode codes or line separators
+func ContainsControlOrUnicodeLineSeparator(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool {
+		return unicode.IsControl(r) || r == '\u2028' || r == '\u2029'
+	}) != -1
+}

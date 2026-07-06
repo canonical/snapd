@@ -300,7 +300,6 @@ func (s *ValidateSuite) TestValidateAppSocketsInvalidListenStreamAbstractSocket(
 	app := createSampleApp()
 	invalidListenAddresses := []string{
 		"@snap.mysnap",
-		"@snap.mysnap\000.foo",
 		"@snap.notmysnap.my.socket",
 		"@some.other.name",
 		"@snap.myappiswrong.foo",
@@ -310,6 +309,24 @@ func (s *ValidateSuite) TestValidateAppSocketsInvalidListenStreamAbstractSocket(
 		socket.ListenStream = invalidAddress
 		err := ValidateApp(app)
 		c.Assert(err, ErrorMatches, `invalid definition of socket "sock": path for "listen-stream" must be prefixed with.*`)
+	}
+}
+
+func (s *ValidateSuite) TestValidateAppSocketsInvalidListenStreamContainsControlChars(c *C) {
+	app := createSampleApp()
+	invalidListenAddresses := []string{
+		"$SNAP_DATA/my\n.socket",
+		"@snap.mysnap.my\000.socket",
+		"127.0.0.1:80\t",
+		"$SNAP_DATA/my\u2028.socket",
+		"$SNAP_DATA/my\u2029.socket",
+	}
+
+	socket := app.Sockets["sock"]
+	for _, invalidAddress := range invalidListenAddresses {
+		socket.ListenStream = invalidAddress
+		err := ValidateApp(app)
+		c.Assert(err, ErrorMatches, `invalid definition of socket "sock": invalid "listen-stream": ".*" cannot contain control characters or unicode line separators`)
 	}
 }
 
@@ -334,7 +351,6 @@ func (s *ValidateSuite) TestValidateAppSocketsInvalidListenStreamAddress(c *C) {
 	invalidListenAddresses := []string{
 		"10.0.1.1:8080",
 		"[fafa::baba]:8080",
-		"127.0.0.1\000:8080",
 		"127.0.0.1::8080",
 	}
 	socket := app.Sockets["sock"]
@@ -415,7 +431,6 @@ func (s *ValidateSuite) TestValidateAppUserSocketsInvalidListenStreamAbstractSoc
 	app.DaemonScope = UserDaemon
 	invalidListenAddresses := []string{
 		"@snap.mysnap",
-		"@snap.mysnap\000.foo",
 		"@snap.notmysnap.my.socket",
 		"@some.other.name",
 		"@snap.myappiswrong.foo",
@@ -1891,12 +1906,30 @@ apps:
     common-id: org.foo.foo
   baz:
 `
+	invalid := meta + `
+apps:
+  foo:
+    common-id: "org.foo\nbar"
+`
+	invalidLineSep := meta + `
+apps:
+  foo:
+    common-id: "org.foo\u2028bar"
+`
+	invalidParagraphSep := meta + `
+apps:
+  foo:
+    common-id: "org.foo\u2029bar"
+`
 	for i, tc := range []struct {
 		meta string
 		err  string
 	}{
 		{good, ""},
 		{bad, `application ("bar" common-id "org.foo.foo" must be unique, already used by application "foo"|"foo" common-id "org.foo.foo" must be unique, already used by application "bar")`},
+		{invalid, `application "foo" common-id "org.foo\\nbar" must not contain control characters or unicode line separators`},
+		{invalidLineSep, `application "foo" common-id "org.foo\\u2028bar" must not contain control characters or unicode line separators`},
+		{invalidParagraphSep, `application "foo" common-id "org.foo\\u2029bar" must not contain control characters or unicode line separators`},
 	} {
 		c.Logf("tc #%v", i)
 		info, err := InfoFromSnapYaml([]byte(tc.meta))

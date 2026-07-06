@@ -1514,10 +1514,46 @@ WantedBy=multi-user.target
 	return unitContent
 }
 
+// mountUnitField is a single field whose value is written verbatim into a
+// (line-structured, unquoted) mount unit, used for validation.
+type mountUnitField struct {
+	name  string
+	value string
+}
+
+// validateMountUnitFields rejects control characters and unicode line
+// separators in the fields that are
+// interpolated into the generated mount unit. The unit is line-structured and
+// the values are written unquoted, so a control character (in particular a
+// newline) in any of them would inject an arbitrary extra unit directive into
+// a unit that systemd runs as root.
+func validateMountUnitFields(u *MountUnitOptions) error {
+	fields := []mountUnitField{
+		{"description", u.Description},
+		{"what", u.What},
+		{"where", u.Where},
+		{"fstype", u.Fstype},
+		{"origin", u.Origin},
+	}
+	for _, opt := range u.Options {
+		fields = append(fields, mountUnitField{"options", opt})
+	}
+	for _, f := range fields {
+		if strutil.ContainsControlOrUnicodeLineSeparator(f.value) {
+			return fmt.Errorf("cannot create mount unit: %s value must not contain control characters or unicode line separators: %q", f.name, f.value)
+		}
+	}
+	return nil
+}
+
 // EnsureMountUnitFileContent creates a mount unit file.
 func EnsureMountUnitFileContent(u *MountUnitOptions) (mountUnitName string, modified MountUpdateStatus, err error) {
 	if u == nil {
 		return "", MountUnchanged, errors.New("ensureMountUnitFile() expects valid mount options")
+	}
+
+	if err := validateMountUnitFields(u); err != nil {
+		return "", MountUnchanged, err
 	}
 
 	mu := mountUnitPathWithLifetime(u.Lifetime, u.Where, u.RootDir)

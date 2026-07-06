@@ -238,6 +238,10 @@ func validateSocketAddr(socket *SocketInfo, fieldName string, address string) er
 	if address == "" {
 		return fmt.Errorf("%q is not defined", fieldName)
 	}
+	// TODO explore if there are more precise checks we could do instead
+	if strutil.ContainsControlOrUnicodeLineSeparator(address) {
+		return fmt.Errorf("invalid %q: %q cannot contain control characters or unicode line separators", fieldName, address)
+	}
 
 	switch address[0] {
 	case '/', '$':
@@ -546,7 +550,7 @@ func Validate(info *Info) error {
 		return err
 	}
 
-	// ensure that common-id(s) are unique
+	// ensure that common-id(s) are unique and do not contain control characters
 	if err := ValidateCommonIDs(info); err != nil {
 		return err
 	}
@@ -1334,6 +1338,10 @@ func ValidateCommonIDs(info *Info) error {
 	seen := make(map[string]string, len(info.Apps))
 	for _, app := range info.Apps {
 		if app.CommonID != "" {
+			// TODO explore if there are more precise checks we could do instead
+			if strutil.ContainsControlOrUnicodeLineSeparator(app.CommonID) {
+				return fmt.Errorf("application %q common-id %q must not contain control characters or unicode line separators", app.Name, app.CommonID)
+			}
 			if other, was := seen[app.CommonID]; was {
 				return fmt.Errorf("application %q common-id %q must be unique, already used by application %q",
 					app.Name, app.CommonID, other)

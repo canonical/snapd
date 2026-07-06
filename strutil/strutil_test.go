@@ -378,3 +378,34 @@ func (strutilSuite) TestJoinNonEmpty(c *check.C) {
 		c.Check(strutil.JoinNonEmpty(t.in, " "), check.Equals, t.out)
 	}
 }
+
+func (strutilSuite) TestContainsControlOrUnicodeLineSeparator(c *check.C) {
+	for _, t := range []struct {
+		in       string
+		contains bool
+		comment  string
+	}{
+		// clean strings
+		{"", false, "empty string"},
+		{"hello world", false, "plain ASCII"},
+		// control characters (unicode.IsControl covers U+0000-U+001F, U+007F, U+0080-U+009F)
+		{"\x00", true, "null byte"},
+		{"\x01", true, "SOH control character"},
+		{"\x1f", true, "US control character"},
+		{"\x7f", true, "DEL control character"},
+		{"foo\x00bar", true, "null byte in middle"},
+		{"foo\tbar", true, "tab is a control character"},
+		{"hello\nworld", true, "newline is a control character"},
+		// Unicode line separators
+		{"foo\u2028bar", true, "Unicode line separator (U+2028)"},
+		{"foo\u2029bar", true, "Unicode paragraph separator (U+2029)"},
+		{"\u2028", true, "Unicode line separator alone"},
+		{"\u2029", true, "Unicode paragraph separator alone"},
+		// non-ASCII but not control or line separator
+		{"héllo", false, "unicode characters"},
+		{"你好", false, "unicode characters"},
+	} {
+		c.Check(strutil.ContainsControlOrUnicodeLineSeparator(t.in), check.Equals, t.contains,
+			check.Commentf(t.comment))
+	}
+}

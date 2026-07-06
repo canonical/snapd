@@ -1213,6 +1213,67 @@ WantedBy=multi-user.target
 	})
 }
 
+func (s *SystemdTestSuite) TestEnsureMountUnitFileRejectsControlChars(c *C) {
+	rootDir := dirs.GlobalRootDir
+	sysd := NewUnderRoot(rootDir, SystemMode, nil)
+	base := systemd.MountUnitOptions{
+		Lifetime:    systemd.Persistent,
+		Description: "Mount unit for foo",
+		What:        "/dev/sda1",
+		Where:       "/where",
+		Fstype:      "ext4",
+		Options:     []string{"ro"},
+	}
+	for _, tc := range []struct {
+		field   string
+		mutate  func(o *systemd.MountUnitOptions)
+		errPart string
+	}{
+		{"where", func(o *systemd.MountUnitOptions) { o.Where = "/x\nFoo=Bar" }, "where"},
+		{"where", func(o *systemd.MountUnitOptions) { o.Where = "/x\u2028Foo=Bar" }, "where"},
+		{"where", func(o *systemd.MountUnitOptions) { o.Where = "/x\u2029Foo=Bar" }, "where"},
+		{"what", func(o *systemd.MountUnitOptions) { o.What = "/x\nFoo=Bar" }, "what"},
+		{"fstype", func(o *systemd.MountUnitOptions) { o.Fstype = "ext4\nFoo=bar" }, "fstype"},
+		{"options", func(o *systemd.MountUnitOptions) { o.Options = []string{"ro", "x\nFoo=bar"} }, "options"},
+		{"description", func(o *systemd.MountUnitOptions) { o.Description = "d\nFoo=bar" }, "description"},
+		{"origin", func(o *systemd.MountUnitOptions) { o.Origin = "o\nFoo=bar" }, "origin"},
+	} {
+		opts := base
+		tc.mutate(&opts)
+
+		s.argses = nil
+		mountUnitName, err := sysd.EnsureMountUnitFile(&opts)
+		c.Check(err, ErrorMatches, fmt.Sprintf(`cannot create mount unit: %s value must not contain control characters or unicode line separators: ".*"`, tc.errPart), Commentf("field %s", tc.field))
+		c.Check(mountUnitName, Equals, "", Commentf("field %s", tc.field))
+		// nothing should have been written or sent to systemd
+		c.Check(s.argses, IsNil, Commentf("field %s", tc.field))
+	}
+}
+
+func (s *SystemdTestSuite) TestEnsureMountUnitFileAllowsSpaceInWhere(c *C) {
+	rootDir := dirs.GlobalRootDir
+	sysd := NewUnderRoot(rootDir, SystemMode, nil)
+	opts := &systemd.MountUnitOptions{
+		Lifetime:    systemd.Persistent,
+		Description: "Mount unit for foo",
+		What:        "/dev/sda1",
+		Where:       "/where with space",
+		Fstype:      "ext4",
+		Options:     []string{"ro"},
+	}
+
+	mountUnitName, err := sysd.EnsureMountUnitFile(opts)
+	c.Assert(err, IsNil)
+	c.Check(mountUnitName, Equals, systemd.EscapeUnitNamePath(opts.Where)+".mount")
+	c.Check(s.argses, DeepEquals, [][]string{
+		{"daemon-reload"},
+		{"--root", rootDir, "enable", mountUnitName},
+		{"restart", mountUnitName},
+	})
+	c.Check(osutil.FileExists(filepath.Join(dirs.SnapServicesDir, mountUnitName)), Equals, true)
+	c.Assert(os.Remove(filepath.Join(dirs.SnapServicesDir, mountUnitName)), IsNil)
+}
+
 func (s *SystemdTestSuite) TestConfigureMountUnitOptions(c *C) {
 	sysd := NewUnderRoot(dirs.GlobalRootDir, SystemMode, nil)
 
