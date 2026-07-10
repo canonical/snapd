@@ -247,6 +247,7 @@ func (s *noticesSuite) TestNoticesShowsTypesAllowedForSnap(c *C) {
 	addNotice(c, st, nil, state.WarningNotice, "danger", nil)
 	addNotice(c, st, nil, state.SnapRunInhibitNotice, "snap-name", nil)
 	addNotice(c, st, nil, state.InterfacesRequestsPromptNotice, "def", nil)
+	addNotice(c, st, nil, state.SnapHealthNotice, "myapp", nil)
 	st.Unlock()
 
 	// Check that a snap request without specifying types filter only shows
@@ -398,6 +399,58 @@ func (s *noticesSuite) TestNoticesFilterTypesForSnapForbidden(c *C) {
 	addUcrednet(req, "snap.some-snap.app", 1000, dirs.SnapSocket)
 	rsp = s.errorReq(c, req, nil, actionIsExpected)
 	c.Check(rsp.Status, Equals, 403)
+}
+
+func (s *noticesSuite) TestHealthNoticesSocketAccess(c *C) {
+	s.daemon(c)
+
+	st := s.d.Overlord().State()
+	st.Lock()
+	noticeID, err := st.AddNotice(nil, state.SnapHealthNotice, "myapp", &state.AddNoticeOptions{
+		Data: map[string]string{"status": "error"},
+	})
+	st.Unlock()
+	c.Assert(err, IsNil)
+
+	// snapd-control grants access to snapd.socket, where health notices are
+	// readable without root privileges or an observation interface.
+	for _, path := range []string{"/v2/notices", "/v2/notices?types=snap-health", "/v2/notices/" + noticeID} {
+		req, err := http.NewRequest("GET", path, nil)
+		c.Assert(err, IsNil)
+		addUcrednet(req, "snap.some-snap.app", 1000, dirs.SnapdSocket)
+		rsp := s.syncReq(c, req, nil, actionIsExpected)
+		c.Check(rsp.Status, Equals, 200)
+		if path == "/v2/notices/"+noticeID {
+			notice, ok := rsp.Result.(*state.Notice)
+			c.Assert(ok, Equals, true)
+			c.Check(notice.Type(), Equals, state.SnapHealthNotice)
+			c.Check(notice.Key(), Equals, "myapp")
+		} else {
+			notices, ok := rsp.Result.([]*state.Notice)
+			c.Assert(ok, Equals, true)
+			c.Assert(notices, HasLen, 1)
+			c.Check(notices[0].ID(), Equals, noticeID)
+		}
+	}
+
+	// No existing observation interface grants health access on the snap socket,
+	// either by type or by notice ID. Omitting the type must not expose it either.
+	for _, iface := range []string{"snap-refresh-observe", "snap-interfaces-requests-control"} {
+		for _, path := range []string{"/v2/notices?types=snap-health", "/v2/notices/" + noticeID} {
+			req, err := http.NewRequest("GET", path, nil)
+			c.Assert(err, IsNil)
+			addUcrednet(req, "snap.some-snap.app", 1000, dirs.SnapSocket, iface)
+			rsp := s.errorReq(c, req, nil, actionIsExpected)
+			c.Check(rsp.Status, Equals, 403)
+		}
+		req, err := http.NewRequest("GET", "/v2/notices", nil)
+		c.Assert(err, IsNil)
+		addUcrednet(req, "snap.some-snap.app", 1000, dirs.SnapSocket, iface)
+		rsp := s.syncReq(c, req, nil, actionIsExpected)
+		notices, ok := rsp.Result.([]*state.Notice)
+		c.Assert(ok, Equals, true)
+		c.Check(notices, HasLen, 0)
+	}
 }
 
 func (s *noticesSuite) TestNoticesUserIDAdminDefault(c *C) {
