@@ -995,6 +995,20 @@ func (s *apparmorSuite) TestValidateFreeFromAAREhappy(c *C) {
 	}
 }
 
+func (s *apparmorSuite) TestValidateFreeFromAAREControlCharsUnhappy(c *C) {
+	// Control characters (in particular newline and carriage return) must
+	// be rejected even though they are not part of the AARE metacharacter
+	// set: apparmor_parser rules are terminated by a bare comma and are
+	// not required to be on separate lines, so a smuggled control
+	// character can be used to break out of what looks like a single
+	// quoted path token and inject additional policy rules.
+	var testCases = []string{"a\nb", "a\rb", "a\tb", "trailing\n", "\nleading"}
+
+	for _, s := range testCases {
+		c.Check(apparmor.ValidateNoAppArmorRegexp(s), ErrorMatches, ".* contains a control character", Commentf("%q is not raising an error", s))
+	}
+}
+
 func (s *apparmorSuite) TestUpdateHomedirsTunableMkdirFail(c *C) {
 	restore := apparmor.MockMkdirAll(func(string, os.FileMode) error {
 		return errors.New("mkdir failure")

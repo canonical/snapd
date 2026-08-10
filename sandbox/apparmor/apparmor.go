@@ -31,6 +31,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/snapcore/snapd/dirs"
 	"github.com/snapcore/snapd/logger"
@@ -46,7 +47,8 @@ var (
 )
 
 // ValidateNoAppArmorRegexp will check that the given string does not
-// contain AppArmor regular expressions (AARE), double quotes or \0.
+// contain AppArmor regular expressions (AARE), double quotes, \0, or
+// other control characters (including newline and carriage return).
 // Note that to check the inverse of this, that is that a string has
 // valid AARE, one should use interfaces/utils.NewPathPattern().
 //
@@ -63,6 +65,14 @@ var (
 // The '#' character is rejected because it starts a comment that swallows
 // the rest of the line, which can delete the intended remainder of a rule
 // when a value is interpolated unquoted.
+//
+// Control characters are rejected in addition to the AARE metacharacters
+// because AppArmor profile rules are terminated by a bare comma and the
+// apparmor_parser lexer does not require rules to be on separate lines:
+// a value that smuggles a raw newline (or other control character) can
+// break out of what looks like a single quoted path token and inject
+// additional, attacker-chosen policy rules into the generated profile,
+// even though the value never contains a literal double quote.
 func ValidateNoAppArmorRegexp(s string) error {
 	const AARE = `?*[]{}^"#` + "\x00"
 
@@ -71,6 +81,11 @@ func ValidateNoAppArmorRegexp(s string) error {
 	}
 	if strings.ContainsAny(s, AARE) {
 		return fmt.Errorf("%q contains a reserved apparmor char from %s", s, AARE)
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("%q contains a control character", s)
+		}
 	}
 	return nil
 }
