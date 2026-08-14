@@ -49,9 +49,26 @@ var (
 // contain AppArmor regular expressions (AARE), double quotes or \0.
 // Note that to check the inverse of this, that is that a string has
 // valid AARE, one should use interfaces/utils.NewPathPattern().
+//
+// AppArmor variable references ('@{VAR}') are rejected because the parser
+// expands variables even inside quoted strings, allowing a value to
+// silently alias to variable-defined path sets. A bare '@' remains
+// allowed: the brace-less '@VAR' form is only special at the start of an
+// unquoted token (validated values are always interpolated quoted), and
+// '@' has legitimate uses such as the abstract socket namespace marker
+// in "@/org/..." or file names like "foo@bar". Note that '{' is part of
+// the AARE set below, so the '@{' check serves as defense in depth with
+// a clearer error message.
+//
+// The '#' character is rejected because it starts a comment that swallows
+// the rest of the line, which can delete the intended remainder of a rule
+// when a value is interpolated unquoted.
 func ValidateNoAppArmorRegexp(s string) error {
-	const AARE = `?*[]{}^"` + "\x00"
+	const AARE = `?*[]{}^"#` + "\x00"
 
+	if strings.Contains(s, "@{") {
+		return fmt.Errorf("%q contains a reference to an apparmor variable", s)
+	}
 	if strings.ContainsAny(s, AARE) {
 		return fmt.Errorf("%q contains a reserved apparmor char from %s", s, AARE)
 	}

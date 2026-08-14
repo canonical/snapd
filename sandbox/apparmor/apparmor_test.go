@@ -968,15 +968,27 @@ func (s *apparmorSuite) TestMetadataTagsSupportedByParser(c *C) {
 }
 
 func (s *apparmorSuite) TestValidateFreeFromAAREUnhappy(c *C) {
-	var testCases = []string{"a?", "*b", "c[c", "dd]", "e{", "f}", "g^", `h"`, "f\000", "g\x00"}
+	var testCases = []string{"a?", "*b", "c[c", "dd]", "e{", "f}", "g^", `h"`, "f\000", "g\x00", "a#b", "#ab", "ab#"}
 
 	for _, s := range testCases {
 		c.Check(apparmor.ValidateNoAppArmorRegexp(s), ErrorMatches, ".* contains a reserved apparmor char from .*", Commentf("%q is not raising an error", s))
 	}
 }
 
+func (s *apparmorSuite) TestValidateFreeFromAAREVarRefUnhappy(c *C) {
+	// AppArmor variable references must be rejected: the parser expands
+	// variables even inside quoted strings, so a value containing @{VAR}
+	// can silently alias to variable-defined path sets. A bare '@' (e.g.
+	// the abstract socket namespace marker) remains allowed.
+	var testCases = []string{"@{HOMEDIRS}", "foo@{VAR}/bar"}
+
+	for _, s := range testCases {
+		c.Check(apparmor.ValidateNoAppArmorRegexp(s), ErrorMatches, ".* contains a reference to an apparmor variable", Commentf("%q is not raising an error", s))
+	}
+}
+
 func (s *apparmorSuite) TestValidateFreeFromAAREhappy(c *C) {
-	var testCases = []string{"foo", "BaR", "b-z", "foo+bar", "b00m!", "be/ep", "a%b", "a&b", "a(b", "a)b", "a=b", "a#b", "a~b", "a'b", "a_b", "a,b", "a;b", "a>b", "a<b", "a|b"}
+	var testCases = []string{"foo", "BaR", "b-z", "foo+bar", "b00m!", "be/ep", "a%b", "a&b", "a(b", "a)b", "a=b", "a~b", "a'b", "a_b", "a,b", "a;b", "a>b", "a<b", "a|b", "a@b", "@/org/freedesktop/systemd1/notify", "@abstract", "trailing@"}
 
 	for _, s := range testCases {
 		c.Check(apparmor.ValidateNoAppArmorRegexp(s), IsNil, Commentf("%q raised an error but shouldn't", s))
