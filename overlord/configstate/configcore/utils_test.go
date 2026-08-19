@@ -63,3 +63,27 @@ func (s *utilsSuite) TestUpdateKeyValueStreamOneChange(c *C) {
 	c.Check(err, IsNil)
 	c.Check(toWrite, DeepEquals, []string{"foo=baz"})
 }
+
+func (s *utilsSuite) TestUpdateKeyValueStreamRejectsControlCharsInValue(c *C) {
+	supportedConfigKeys := map[string]bool{
+		"foo": true,
+	}
+
+	// A control character or unicode line separator in a value (in
+	// particular a newline) would
+	// inject an extra directive line into the generated key=value file.
+	for _, v := range []string{
+		"baz\ninjected=1",
+		"baz\rinjected=1",
+		"baz\tqux",
+		"baz\x00qux",
+		"baz\u2028injected=1",
+		"baz\u2029injected=1",
+	} {
+		in := bytes.NewBufferString("foo=bar")
+		newConfig := map[string]string{"foo": v}
+
+		_, err := configcore.UpdateKeyValueStream(in, supportedConfigKeys, newConfig)
+		c.Check(err, ErrorMatches, `cannot set "foo": invalid control character or unicode line separator in value ".*"`)
+	}
+}

@@ -20,6 +20,7 @@
 package builtin_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -154,6 +155,21 @@ slots:
 `, nil, "opengl")
 	c.Assert(interfaces.BeforePrepareSlot(s.iface, slot), ErrorMatches,
 		`compatibility label "opengl-3-2-other-2510": string does not match interface spec \(other != ubuntu\)`)
+
+	for _, injected := range []string{"$SNAP/lib1/\n/injected", "$SNAP/lib1/\u2028/injected", "$SNAP/lib1/\u2029/injected"} {
+		slot = MockSlot(c, `name: opengl-provider
+version: 0
+slots:
+  opengl:
+    interface: opengl-driver-libs
+    compatibility: opengl-3-2-ubuntu-2510
+    library-source:
+      - $SNAP/lib1
+`, nil, "opengl")
+		slot.Attrs["library-source"] = []string{injected}
+		c.Assert(interfaces.BeforePrepareSlot(s.iface, slot), ErrorMatches,
+			fmt.Sprintf(`opengl-driver-libs %s directory ".*" must not contain control characters or unicode line separators`, "library-source"))
+	}
 }
 
 func (s *OpenglDriverLibsInterfaceSuite) TestSanitizePlug(c *C) {

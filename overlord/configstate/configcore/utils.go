@@ -24,6 +24,8 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+
+	"github.com/snapcore/snapd/strutil"
 )
 
 // first match is if it is comment, second is key, third value
@@ -45,6 +47,12 @@ func updateKeyValueStream(r io.Reader, supportedConfigKeys map[string]bool, newC
 	for k := range newConfig {
 		if !supportedConfigKeys[k] {
 			return nil, fmt.Errorf("cannot set unsupported configuration value %q", k)
+		}
+		// These files are line-structured ("key=value") with no
+		// escaping mechanism, so a control character or unicode line separator (in particular a
+		// newline) in a value would inject additional directives.
+		if strutil.ContainsControlOrUnicodeLineSeparator(newConfig[k]) {
+			return nil, fmt.Errorf("cannot set %q: invalid control character or unicode line separator in value %q", k, newConfig[k])
 		}
 		cfgKeys[i] = k
 		i++

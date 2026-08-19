@@ -125,6 +125,18 @@ func (s *piCfgSuite) TestConfigurePiConfigNoChangeSet(c *C) {
 	c.Assert(err, ErrorMatches, `cannot set unsupported configuration value "unrelated_options"`)
 }
 
+func (s *piCfgSuite) TestConfigurePiConfigRejectsNewlineInValue(c *C) {
+	// a newline in a value would otherwise inject an arbitrary extra
+	// directive line into config.txt
+	err := configcore.UpdatePiConfig(s.mockConfigPath, map[string]string{
+		"hdmi_group": "1\ndtoverlay=injected",
+	})
+	c.Assert(err, ErrorMatches, `cannot set "hdmi_group": invalid control character or unicode line separator in value ".*"`)
+
+	// the config.txt must be left untouched
+	s.checkMockConfig(c, mockConfigTxt)
+}
+
 func (s *piCfgSuite) TestConfigurePiConfigIntegration(c *C) {
 	err := configcore.FilesystemOnlyRun(coreDev, &mockConf{
 		state: s.state,

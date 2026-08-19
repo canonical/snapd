@@ -58,7 +58,7 @@ var (
 	// disallow `@{`. For completeness, we allow paths with a trailing @ as
 	// well. This is not the case for common-files-derived interfaces, since
 	// these append {,/,/**} pattern to the end of filepath.
-	customDevicePathRegexp = regexp.MustCompile(`^/([^"@]|@[^{])*@?$`)
+	customDevicePathRegexp = regexp.MustCompile(`^/([^\n\r\x{2028}\x{2029}"@]|@[^\n\r\x{2028}\x{2029}{])*@?$`)
 
 	// Validating regexp for udev device names.
 	// We forbid:
@@ -66,10 +66,12 @@ var (
 	// - `{}`: have a special meaning for AppArmor
 	// - `"`: it's just dangerous (both for udev and AppArmor)
 	// - `\`: also dangerous
-	customDeviceUDevDeviceRegexp = regexp.MustCompile(`^/dev/[^"|{}\\]+$`)
+	// - `\n`, `\r`, U+2028, U+2029: line-injection into the udev rules file
+	customDeviceUDevDeviceRegexp = regexp.MustCompile(`^/dev/[^\n\r\x{2028}\x{2029}"|{}\\]+$`)
 
 	// Validating regexp for udev tag values (all but kernel devices)
-	customDeviceUDevValueRegexp = regexp.MustCompile(`^[^"{}\\]+$`)
+	// Also excludes newlines and unicode line separators to prevent line-injection into the udev rules file.
+	customDeviceUDevValueRegexp = regexp.MustCompile(`^[^\n\r\x{2028}\x{2029}"{}\\]+$`)
 )
 
 // customDeviceInterface allows sharing customDevice between snaps

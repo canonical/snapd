@@ -134,6 +134,21 @@ slots:
 `, nil, "nvidia-video")
 	c.Assert(interfaces.BeforePrepareSlot(s.iface, slot), ErrorMatches,
 		`snap "nvidia-video-provider" does not have attribute "compatibility" for interface "nvidia-video-driver-libs"`)
+
+	for _, injected := range []string{"$SNAP/lib1/\n/injected", "$SNAP/lib1/\u2028/injected", "$SNAP/lib1/\u2029/injected"} {
+		slot = MockSlot(c, `name: nvidia-video-provider
+version: 0
+slots:
+  nvidia-video:
+    interface: nvidia-video-driver-libs
+    compatibility: nvidia-video-(6..12)-(0..2)-ubuntu-2404
+    library-source:
+      - $SNAP/lib1
+`, nil, "nvidia-video")
+		slot.Attrs["library-source"] = []string{injected}
+		c.Assert(interfaces.BeforePrepareSlot(s.iface, slot), ErrorMatches,
+			fmt.Sprintf(`nvidia-video-driver-libs %s directory ".*" must not contain control characters or unicode line separators`, "library-source"))
+	}
 }
 
 func (s *NvidiaVideoDriverLibsInterfaceSuite) TestSanitizeSlotAPIversion(c *C) {

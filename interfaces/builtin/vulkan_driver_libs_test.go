@@ -223,6 +223,38 @@ slots:
 `, nil, "vulkan")
 	c.Assert(interfaces.BeforePrepareSlot(s.iface, slot), ErrorMatches,
 		`snap "vulkan-provider" does not have attribute "compatibility" for interface "vulkan-driver-libs"`)
+
+	for _, tc := range []struct {
+		attrName string
+		injected string
+	}{
+		{"implicit-layer-source", "$SNAP/vulkan/implicit_layer.d/\n/injected"},
+		{"implicit-layer-source", "$SNAP/vulkan/implicit_layer.d/\u2028/injected"},
+		{"implicit-layer-source", "$SNAP/vulkan/implicit_layer.d/\u2029/injected"},
+		{"explicit-layer-source", "$SNAP/vulkan/explicit_layer.d/\n/injected"},
+		{"explicit-layer-source", "$SNAP/vulkan/explicit_layer.d/\u2028/injected"},
+		{"explicit-layer-source", "$SNAP/vulkan/explicit_layer.d/\u2029/injected"},
+	} {
+		slot = MockSlot(c, `name: vulkan-provider
+version: 0
+slots:
+  vulkan:
+    interface: vulkan-driver-libs
+    compatibility: vulkan-1-5-ubuntu-2404
+    icd-source:
+      - $SNAP/vulkan/icd.d/
+    implicit-layer-source:
+      - $SNAP/vulkan/implicit_layer.d/
+    explicit-layer-source:
+      - $SNAP/vulkan/explicit_layer.d/
+    library-source:
+      - $SNAP/lib1
+`, nil, "vulkan")
+		// Override the selected optional source list with the injected value.
+		slot.Attrs[tc.attrName] = []string{tc.injected}
+		c.Assert(interfaces.BeforePrepareSlot(s.iface, slot), ErrorMatches,
+			fmt.Sprintf(`vulkan-driver-libs %s directory ".*" must not contain control characters or unicode line separators`, tc.attrName))
+	}
 }
 
 func (s *VulkanDriverLibsInterfaceSuite) TestSanitizePlug(c *C) {

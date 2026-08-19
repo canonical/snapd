@@ -34,6 +34,7 @@ import (
 	"github.com/snapcore/snapd/interfaces/symlinks"
 	"github.com/snapcore/snapd/osutil"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/strutil"
 	"github.com/snapcore/snapd/systemd"
 )
 
@@ -58,6 +59,16 @@ func validateSourceDirs(slot *snap.SlotInfo, sda sourceDirAttr) error {
 		return err
 	}
 	for _, dir := range libDirs {
+		// Reject control characters and unicode line separators, which
+		// would otherwise be written verbatim into the line-structured
+		// ldconfig configuration and library-source export files,
+		// allowing injection of additional library search directories.
+		if strutil.ContainsControlOrUnicodeLineSeparator(dir) {
+			return fmt.Errorf(
+				"%s %s directory %q must not contain control characters or unicode line separators",
+				slot.Interface, sda.attrName, dir)
+		}
+
 		var insidePath string
 		const componentPrefix = "$SNAP_COMPONENT("
 		if strings.HasPrefix(dir, componentPrefix) {

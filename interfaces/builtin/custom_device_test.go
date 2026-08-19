@@ -346,6 +346,81 @@ apps:
 			"devices: [/dev/null]\n  udev-tagging:\n    - kernel: foo\n      for-device: 1234",
 			`custom-device "udev-tagging" invalid "for-device" tag: "for-device" must be a string, but got int64: 1234`,
 		},
+		// Newline injection into udev rules via device path
+		{
+			"devices: [\"/dev/foo\\nSOME_UDEV_RULE=injected\"]",
+			`custom-device "devices" path must start with /dev/ and cannot contain special characters.*`,
+		},
+		// Unicode line separator injection into udev rules via device path
+		{
+			"devices: [\"/dev/foo\u2028SOME_UDEV_RULE=injected\"]",
+			`custom-device "devices" path must start with /dev/ and cannot contain special characters.*`,
+		},
+		// Unicode paragraph separator injection into udev rules via device path
+		{
+			"devices: [\"/dev/foo\u2029SOME_UDEV_RULE=injected\"]",
+			`custom-device "devices" path must start with /dev/ and cannot contain special characters.*`,
+		},
+		// Newline injection via file path
+		{
+			"files: {read: [\"/some/path\\ninjected\"]}",
+			`custom-device "read" path must start with / and cannot contain special characters.*`,
+		},
+		// Unicode line separator injection via file path
+		{
+			"files: {read: [\"/some/path\u2028injected\"]}",
+			`custom-device "read" path must start with / and cannot contain special characters.*`,
+		},
+		// Unicode paragraph separator injection via file path
+		{
+			"files: {read: [\"/some/path\u2029injected\"]}",
+			`custom-device "read" path must start with / and cannot contain special characters.*`,
+		},
+		// Newline injection via udev-tagging kernel value
+		{
+			"devices: [/dev/sda]\n  udev-tagging:\n    - kernel: \"sda\\nSOME_UDEV_RULE=injected\"",
+			`custom-device "udev-tagging" invalid "kernel" tag: value "sda\nSOME_UDEV_RULE=injected" contains invalid characters`,
+		},
+		// Unicode line separator injection via udev-tagging kernel value
+		{
+			"devices: [/dev/sda]\n  udev-tagging:\n    - kernel: \"sda\u2028SOME_UDEV_RULE=injected\"",
+			`custom-device "udev-tagging" invalid "kernel" tag: value ".*" contains invalid characters`,
+		},
+		// Unicode paragraph separator injection via udev-tagging kernel value
+		{
+			"devices: [/dev/sda]\n  udev-tagging:\n    - kernel: \"sda\u2029SOME_UDEV_RULE=injected\"",
+			`custom-device "udev-tagging" invalid "kernel" tag: value ".*" contains invalid characters`,
+		},
+		// Newline injection via udev-tagging subsystem value
+		{
+			"devices: [/dev/sda]\n  udev-tagging:\n    - kernel: sda\n      subsystem: \"tty\\nSOME_UDEV_RULE=injected\"",
+			`custom-device "udev-tagging" invalid "subsystem" tag: value "tty\nSOME_UDEV_RULE=injected" contains invalid characters`,
+		},
+		// Unicode line separator injection via udev-tagging subsystem value
+		{
+			"devices: [/dev/sda]\n  udev-tagging:\n    - kernel: sda\n      subsystem: \"tty\u2028SOME_UDEV_RULE=injected\"",
+			`custom-device "udev-tagging" invalid "subsystem" tag: value ".*" contains invalid characters`,
+		},
+		// Unicode paragraph separator injection via udev-tagging subsystem value
+		{
+			"devices: [/dev/sda]\n  udev-tagging:\n    - kernel: sda\n      subsystem: \"tty\u2029SOME_UDEV_RULE=injected\"",
+			`custom-device "udev-tagging" invalid "subsystem" tag: value ".*" contains invalid characters`,
+		},
+		// Newline injection via udev-tagging environment value
+		{
+			"devices: [/dev/sda]\n  udev-tagging:\n    - kernel: sda\n      environment: {KEY: \"val\\nSOME_UDEV_RULE=injected\"}",
+			`custom-device "udev-tagging" invalid "environment" tag: value "val\nSOME_UDEV_RULE=injected" contains invalid characters`,
+		},
+		// Unicode line separator injection via udev-tagging environment value
+		{
+			"devices: [/dev/sda]\n  udev-tagging:\n    - kernel: sda\n      environment: {KEY: \"val\u2028SOME_UDEV_RULE=injected\"}",
+			`custom-device "udev-tagging" invalid "environment" tag: value ".*" contains invalid characters`,
+		},
+		// Unicode paragraph separator injection via udev-tagging environment value
+		{
+			"devices: [/dev/sda]\n  udev-tagging:\n    - kernel: sda\n      environment: {KEY: \"val\u2029SOME_UDEV_RULE=injected\"}",
+			`custom-device "udev-tagging" invalid "environment" tag: value ".*" contains invalid characters`,
+		},
 	}
 
 	for _, testData := range data {

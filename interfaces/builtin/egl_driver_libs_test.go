@@ -246,6 +246,23 @@ slots:
 `, nil, "egl")
 	c.Assert(interfaces.BeforePrepareSlot(s.iface, slot), ErrorMatches,
 		`snap "egl-provider" does not have attribute "compatibility" for interface "egl-driver-libs"`)
+
+	for _, injected := range []string{"$SNAP/egl.d/\n/injected", "$SNAP/egl.d/\u2028/injected", "$SNAP/egl.d/\u2029/injected"} {
+		slot = MockSlot(c, fmt.Sprintf(`name: egl-provider
+version: 0
+slots:
+  egl:
+    interface: egl-driver-libs
+    priority: 10
+    compatibility: egl-1-5-ubuntu-2404
+    icd-source:
+      - %q
+    library-source:
+      - $SNAP/lib1
+`, injected), nil, "egl")
+		c.Assert(interfaces.BeforePrepareSlot(s.iface, slot), ErrorMatches,
+			`egl-driver-libs icd-source directory ".*" must not contain control characters or unicode line separators`)
+	}
 }
 
 func (s *EglDriverLibsInterfaceSuite) TestSanitizePlug(c *C) {

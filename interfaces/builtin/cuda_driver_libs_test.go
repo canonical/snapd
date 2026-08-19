@@ -241,6 +241,23 @@ components:
 `, nil, "cuda")
 	c.Assert(interfaces.BeforePrepareSlot(s.iface, slot), ErrorMatches,
 		`cuda-driver-libs library-source directory "\$SNAP_COMPONENT\(comp1\)/../out" cannot point outside of the snap/component`)
+
+	// A newline in a library-source directory would inject an extra
+	// library search directory line into the generated ldconfig
+	// configuration, so it must be rejected.
+	for _, injectedPath := range []string{"$SNAP/lib1\n/injected/libdir", "$SNAP/lib1\u2028/injected/libdir", "$SNAP/lib1\u2029/injected/libdir"} {
+		slot = MockSlot(c, fmt.Sprintf(`name: cuda-provider
+version: 0
+slots:
+  cuda:
+    interface: cuda-driver-libs
+    compatibility: cuda-(9..12)-ubuntu-2404
+    library-source:
+      - %q
+`, injectedPath), nil, "cuda")
+		c.Assert(interfaces.BeforePrepareSlot(s.iface, slot), ErrorMatches,
+			`cuda-driver-libs library-source directory ".*" must not contain control characters or unicode line separators`)
+	}
 }
 
 func (s *CudaDriverLibsInterfaceSuite) TestSanitizeSlotAPIversion(c *C) {

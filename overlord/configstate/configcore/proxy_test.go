@@ -129,6 +129,26 @@ no_proxy=example.com,bar.com
 `)
 }
 
+func (s *proxySuite) TestConfigureProxyRejectsNewlineInValue(c *C) {
+	// populate with content
+	s.makeMockEtcEnvironment(c)
+	// a newline in a value would otherwise inject an arbitrary extra
+	// line (e.g. LD_PRELOAD) into /etc/environment, which is read by PAM
+	// for all login sessions
+	err := configcore.Run(coreDev, &mockConf{
+		state: s.state,
+		conf: map[string]any{
+			"proxy.no-proxy": "example.com\nLD_PRELOAD=/tmp/inject.so",
+		},
+	})
+	c.Assert(err, ErrorMatches, `cannot set "no_proxy": invalid control character or unicode line separator in value ".*"`)
+
+	// /etc/environment must be left untouched
+	c.Check(s.mockEtcEnvironment, testutil.FileEquals, `
+PATH="/usr/bin"
+`)
+}
+
 func (s *proxySuite) TestConfigureProxyStore(c *C) {
 	sessionResets := 0
 	defer configcore.MockDevicestateResetSession(func(s *state.State) error {

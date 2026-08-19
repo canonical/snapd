@@ -227,6 +227,22 @@ slots:
 `, nil, "gbm")
 	c.Assert(interfaces.BeforePrepareSlot(s.iface, slot), ErrorMatches,
 		`compatibility label "gbmbackend-\(0..2\)-arch64-1-ubuntu-2404": range \(1..1\) is not included in valid range \(0..0\)`)
+
+	for _, injected := range []string{"$SNAP/lib1/\n/injected", "$SNAP/lib1/\u2028/injected", "$SNAP/lib1/\u2029/injected"} {
+		slot = MockSlot(c, `name: gbm-provider
+version: 0
+slots:
+  gbm:
+    interface: gbm-driver-libs
+    client-driver: nvidia-drm_gbm.so
+    compatibility: gbmbackend-(0..2)-arch64-ubuntu-2404
+    library-source:
+      - $SNAP/lib1
+`, nil, "gbm")
+		slot.Attrs["library-source"] = []string{injected}
+		c.Assert(interfaces.BeforePrepareSlot(s.iface, slot), ErrorMatches,
+			fmt.Sprintf(`gbm-driver-libs %s directory ".*" must not contain control characters or unicode line separators`, "library-source"))
+	}
 }
 
 func (s *GbmDriverLibsInterfaceSuite) TestSanitizeArch32Slot(c *C) {

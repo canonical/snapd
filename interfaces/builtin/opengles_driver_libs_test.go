@@ -20,6 +20,7 @@
 package builtin_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -155,6 +156,21 @@ slots:
 `, nil, "opengles")
 	c.Assert(interfaces.BeforePrepareSlot(s.iface, slot), ErrorMatches,
 		`compatibility label "opengles-2-0-other-2510": string does not match interface spec \(other != ubuntu\)`)
+
+	for _, injected := range []string{"$SNAP/lib1/\n/injected", "$SNAP/lib1/\u2028/injected", "$SNAP/lib1/\u2029/injected"} {
+		slot = MockSlot(c, `name: opengles-provider
+version: 0
+slots:
+  opengles:
+    interface: opengles-driver-libs
+    compatibility: opengles-2-0-ubuntu-2510
+    library-source:
+      - $SNAP/lib1
+`, nil, "opengles")
+		slot.Attrs["library-source"] = []string{injected}
+		c.Assert(interfaces.BeforePrepareSlot(s.iface, slot), ErrorMatches,
+			fmt.Sprintf(`opengles-driver-libs %s directory ".*" must not contain control characters or unicode line separators`, "library-source"))
+	}
 }
 
 func (s *OpenglesDriverLibsInterfaceSuite) TestSanitizePlug(c *C) {
