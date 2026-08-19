@@ -126,7 +126,9 @@ func (g *grub) SetRecoverySystemEnv(recoverySystemDir string, values map[string]
 	}
 	genv := grubenv.NewEnv(recoverySystemGrubEnv)
 	for k, v := range values {
-		genv.Set(k, v)
+		if err := genv.Set(k, v); err != nil {
+			return err
+		}
 	}
 	return genv.Save()
 }
@@ -175,7 +177,9 @@ func (g *grub) SetBootVars(values map[string]string) error {
 		return err
 	}
 	for k, v := range values {
-		env.Set(k, v)
+		if err := env.Set(k, v); err != nil {
+			return err
+		}
 	}
 	return env.Save()
 }

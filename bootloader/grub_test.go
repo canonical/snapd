@@ -340,8 +340,8 @@ func (s *grubTestSuite) TestGetRecoverySystemEnv(c *C) {
 	c.Check(value, Equals, "")
 
 	genv := grubenv.NewEnv(recoverySystemGrubenv)
-	genv.Set("snapd_extra_cmdline_args", "foo bar baz")
-	genv.Set("random_option", `has "some spaces"`)
+	c.Assert(genv.Set("snapd_extra_cmdline_args", "foo bar baz"), IsNil)
+	c.Assert(genv.Set("random_option", `has "some spaces"`), IsNil)
 	err = genv.Save()
 	c.Assert(err, IsNil)
 

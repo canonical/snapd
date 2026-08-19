@@ -46,12 +46,20 @@ func (g *Env) Get(name string) string {
 	return g.env[name]
 }
 
-func (g *Env) Set(key, value string) {
+func (g *Env) Set(key, value string) error {
+	// Control characters and unicode line separators have no legitimate use in a grub
+	// environment value and a newline would inject an extra entry into the block,
+	// so reject them
+	if strutil.ContainsControlOrUnicodeLineSeparator(key) || strutil.ContainsControlOrUnicodeLineSeparator(value) {
+		return fmt.Errorf("cannot set grubenv %q: variable %q value must not contain control characters or unicode line separators", g.path, key)
+	}
+
 	if !strutil.ListContains(g.ordering, key) {
 		g.ordering = append(g.ordering, key)
 	}
 
 	g.env[key] = value
+	return nil
 }
 
 func (g *Env) Load() error {
@@ -87,7 +95,8 @@ func (g *Env) Save() error {
 
 	fmt.Fprintf(w, "# GRUB Environment Block\n")
 	for _, k := range g.ordering {
-		if _, err := fmt.Fprintf(w, "%s=%s\n", k, g.env[k]); err != nil {
+		v := g.env[k]
+		if _, err := fmt.Fprintf(w, "%s=%s\n", k, v); err != nil {
 			return err
 		}
 	}
