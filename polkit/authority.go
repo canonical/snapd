@@ -69,7 +69,7 @@ func CheckAuthorization(pid int32, uid uint32, actionId string, details map[stri
 		Kind:    "unix-process",
 		Details: make(map[string]dbus.Variant),
 	}
-	subject.Details["pid"] = dbus.MakeVariant(uint32(pid)) // polkit is *wrong*!
+	subject.Details["pid"] = dbus.MakeVariant(uint32(pid))
 	startTime, err := getStartTimeForPid(pid)
 	if err != nil {
 		return false, err
@@ -78,7 +78,12 @@ func CheckAuthorization(pid int32, uid uint32, actionId string, details map[stri
 	// relevant since it only impacts expiring the permission after
 	// process exit.
 	subject.Details["start-time"] = dbus.MakeVariant(startTime)
-	subject.Details["uid"] = dbus.MakeVariant(uid)
+	// polkitd parses the uid of a unix-process subject as a signed 32-bit
+	// integer, unlike pid (which stays uint32) and unlike the uid_t used
+	// elsewhere: see polkit_subject_new_for_gvariant_invocation in
+	// polkit's src/polkit/polkitsubject.c. Sending it as uint32 causes
+	// polkitd to silently ignore it.
+	subject.Details["uid"] = dbus.MakeVariant(int32(uid))
 	return checkAuthorization(subject, actionId, details, flags)
 }
 
