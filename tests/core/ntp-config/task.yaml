@@ -4,7 +4,7 @@ details: |
     core.system.ntp.* configuration options allow configuring NTP time
     synchronization behavior on Ubuntu Core. Setting these options writes
     the corresponding settings to the snapd-managed drop-in file
-    /etc/systemd/timesyncd.conf.d/00-snapd.conf and restarts
+    /etc/systemd/timesyncd.conf.d/10-snapd.conf and restarts
     systemd-timesyncd.service to apply them. The main
     /etc/systemd/timesyncd.conf and other drop-ins are never modified by
     snapd.
@@ -46,9 +46,9 @@ details: |
 systems: [ubuntu-core-2*]
 
 environment:
-    NTP_CONF: /etc/systemd/timesyncd.conf.d/00-snapd.conf
-    NTP_CONF_RESTORE: /etc/systemd/timesyncd.conf.d/00-snapd.conf.orig
-    NTP_CONF_VALID: /etc/systemd/timesyncd.conf.d/00-snapd.conf.valid
+    NTP_CONF: /etc/systemd/timesyncd.conf.d/10-snapd.conf
+    NTP_CONF_RESTORE: /etc/systemd/timesyncd.conf.d/10-snapd.conf.orig
+    NTP_CONF_VALID: /etc/systemd/timesyncd.conf.d/10-snapd.conf.valid
     NTP_MAIN_CONF: /etc/systemd/timesyncd.conf
     NTP_MAIN_CONF_COPY: /tmp/timesyncd.conf.main
     TIMESYNCD_STARTLIMIT_DROPIN: /etc/systemd/system/systemd-timesyncd.service.d/00-spread-test.conf

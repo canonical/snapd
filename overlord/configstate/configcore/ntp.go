@@ -87,7 +87,7 @@ const (
 	// Directory and file name of the snapd-managed drop-in configuration
 	// for systemd-timesyncd
 	timesyncdCfgSubdir = "timesyncd.conf.d"
-	timesyncdCfgFile   = "00-snapd.conf"
+	timesyncdCfgFile   = "10-snapd.conf"
 )
 
 func validateNTPSettings(tr ConfGetter) error {
@@ -338,12 +338,11 @@ func handleNTPConfiguration(dev sysconfig.Device, tr ConfGetter, opts *fsOnlyCon
 	}
 
 	// snapd manages its own drop-in configuration file,
-	// /etc/systemd/timesyncd.conf.d/00-snapd.conf, leaving the main
+	// /etc/systemd/timesyncd.conf.d/10-snapd.conf, leaving the main
 	// configuration file and any other drop-ins installed on the system
-	// untouched. The "00-" prefix makes the file sort first in alphabetical
-	// order, so that other drop-ins can still override the settings written
-	// by snapd. More explanation is found in the docstring for
-	// getNTPFromSystem.
+	// untouched. Other drop-ins with higher prefix numbers can still override
+	// the settings written by snapd. More explanation is found in the docstring
+	// for getNTPFromSystem.
 	timesyncdCfgDir := filepath.Join(dirs.SnapSystemdDirUnder(rootDir), timesyncdCfgSubdir)
 	ntpConfigPath := filepath.Join(timesyncdCfgDir, timesyncdCfgFile)
 
@@ -506,7 +505,7 @@ func mapOptionNameSnapToTimesyncd(snapOption string) string {
 }
 
 // getNTPFromSystem reads the snapd-managed drop-in configuration file
-// /etc/systemd/timesyncd.conf.d/00-snapd.conf and returns its contents as a map.
+// /etc/systemd/timesyncd.conf.d/10-snapd.conf and returns its contents as a map.
 // Keys are translated from timesyncd names (e.g. "NTP", "RootDistanceMaxSec") to snapd-style
 // names (e.g. "servers", "max-root-time-distance"). Space-separated server lists become string
 // slices, and systemd.time duration values are converted to Go duration strings.
@@ -519,28 +518,27 @@ func mapOptionNameSnapToTimesyncd(snapOption string) string {
 // Note that the values returned by this function might not match the configuration
 // actually used by systemd-timesyncd, which merges the main configuration file with
 // all drop-ins in alphabetical order: scalar options are overwritten by later files,
-// while the NTP/FallbackNTP server lists are appended together. As the snapd drop-in
-// sorts first ("00-"), any other drop-in installed on the system takes precedence
-// over the configuration written by snapd.
+// while the NTP/FallbackNTP server lists are appended together.
 func getNTPFromSystem() (result map[string]any, err error) {
 	if release.OnClassic {
 		return nil, nil
 	}
 
-	file, err := os.Open(filepath.Join(dirs.SnapSystemdDir, timesyncdCfgSubdir, timesyncdCfgFile))
+	configFilePath := filepath.Join(dirs.SnapSystemdDir, timesyncdCfgSubdir, timesyncdCfgFile)
+	file, err := os.Open(configFilePath)
 	if os.IsNotExist(err) {
 		// A missing file is not an error, it just means that there is no custom configuration and
 		//  the system is using the defaults
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("cannot read NTP configuration file /etc/systemd/timesyncd.conf.d/00-snapd.conf: %v", err)
+		return nil, fmt.Errorf("cannot read NTP configuration file %s: %v", configFilePath, err)
 	}
 	defer file.Close()
 
 	unitOptions, err := unit.Deserialize(file)
 	if err != nil {
-		return nil, fmt.Errorf("cannot parse systemd unit in configuration file /etc/systemd/timesyncd.conf.d/00-snapd.conf: %v", err)
+		return nil, fmt.Errorf("cannot parse systemd unit in configuration file %s: %v", configFilePath, err)
 	}
 
 	val := map[string]any{}

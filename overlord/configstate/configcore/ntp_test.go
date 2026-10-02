@@ -57,7 +57,7 @@ func (s *ntpSuite) SetUpTest(c *C) {
 	timesyncdCfgDir := filepath.Join(dirs.GlobalRootDir, "etc/systemd/timesyncd.conf.d")
 	err := os.MkdirAll(timesyncdCfgDir, 0755)
 	c.Assert(err, IsNil)
-	s.timesyncdConfigFile = filepath.Join(timesyncdCfgDir, "00-snapd.conf")
+	s.timesyncdConfigFile = filepath.Join(timesyncdCfgDir, "10-snapd.conf")
 	err = os.WriteFile(s.timesyncdConfigFile, []byte(strings.Join(startingFileContent, "\n")), 0644)
 	c.Assert(err, IsNil)
 
@@ -426,7 +426,7 @@ func (s *ntpSuite) TestNTPSetValidConfigurationMissingFolderPermissions(c *C) {
 	conf := configcore.PlainCoreConfig(validConfigurationExample)
 
 	err := configcore.FilesystemOnlyRun(core24Dev, conf)
-	c.Assert(err, ErrorMatches, "cannot update NTP configuration: open .*/etc/systemd/timesyncd.conf.d/00-snapd.conf.*: permission denied")
+	c.Assert(err, ErrorMatches, "cannot update NTP configuration: open .*/etc/systemd/timesyncd.conf.d/10-snapd.conf.*: permission denied")
 	s.verifyConfigfileContent(c, startingFileContent, "")
 }
 
@@ -446,7 +446,7 @@ func (s *ntpSuite) TestNTPSetErrorRemoveFileEmptyConfiguration(c *C) {
 	// The config file not being removable triggers an error and the configuration
 	// is not updated
 	err := configcore.FilesystemOnlyRun(core24Dev, conf)
-	c.Assert(err, ErrorMatches, "cannot update NTP configuration: remove .*/etc/systemd/timesyncd.conf.d/00-snapd.conf: permission denied")
+	c.Assert(err, ErrorMatches, "cannot update NTP configuration: remove .*/etc/systemd/timesyncd.conf.d/10-snapd.conf: permission denied")
 }
 
 // Test that resetting the configuration to an empty document removes the
@@ -524,7 +524,7 @@ func (s *ntpSuite) TestNTPSetErrorReadingDiskConfiguration(c *C) {
 	// The config file not being readable triggers an error and the configuration
 	// is not updated
 	err := configcore.FilesystemOnlyRun(core24Dev, conf)
-	c.Assert(err, ErrorMatches, "cannot read NTP configuration file /etc/systemd/timesyncd.conf.d/00-snapd.conf: open .*/etc/systemd/timesyncd.conf.d/00-snapd.conf: permission denied")
+	c.Assert(err, ErrorMatches, "cannot read NTP configuration file .*/etc/systemd/timesyncd.conf.d/10-snapd.conf: open .*/etc/systemd/timesyncd.conf.d/10-snapd.conf: permission denied")
 }
 
 func (s *ntpSuite) TestNTPSetMissingConfigFile(c *C) {
@@ -754,7 +754,7 @@ func (s *ntpSuite) TestNTPGetErrorOpeningFile(c *C) {
 
 	var ntpConfig map[string]any
 	err := tr.Get("core", "system.ntp", &ntpConfig)
-	c.Assert(err, ErrorMatches, "cannot read NTP configuration file /etc/systemd/timesyncd.conf.d/00-snapd.conf: open .*/etc/systemd/timesyncd.conf.d/00-snapd.conf: permission denied")
+	c.Assert(err, ErrorMatches, "cannot read NTP configuration file .*/etc/systemd/timesyncd.conf.d/10-snapd.conf: open .*/etc/systemd/timesyncd.conf.d/10-snapd.conf: permission denied")
 }
 
 func (s *ntpSuite) TestNTPGetInvalidSystemdUnit(c *C) {
@@ -768,7 +768,7 @@ func (s *ntpSuite) TestNTPGetInvalidSystemdUnit(c *C) {
 
 	var ntpConfig map[string]any
 	err := tr.Get("core", "system.ntp", &ntpConfig)
-	c.Assert(err, ErrorMatches, "cannot parse systemd unit in configuration file /etc/systemd/timesyncd.conf.d/00-snapd.conf: unable to find end of section")
+	c.Assert(err, ErrorMatches, "cannot parse systemd unit in configuration file .*/etc/systemd/timesyncd.conf.d/10-snapd.conf: unable to find end of section")
 }
 
 func (s *ntpSuite) TestNTPGetEmptySystemdUnit(c *C) {
@@ -977,7 +977,7 @@ func (s *ntpSuite) TestNTPConfigurationDeepEqual(c *C) {
 	}
 	c.Check(configcore.NTPConfigurationDeepEqual(config1, config6), Equals, false)
 
-	// Test server list as []string result of parsing 00-snapd.conf (oldConfig), instead of
+	// Test server list as []string result of parsing 10-snapd.conf (oldConfig), instead of
 	// []any coming from tr.Get call (newConfig). The slices should be considered equal even
 	// if their type is different, as long as their content is the same.
 	config7 := map[string]any{
