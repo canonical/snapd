@@ -187,7 +187,7 @@ slots:
 	}{
 		{"foo", ""},
 		{`"@abstract"`, ""},
-		{"bad[", `address is invalid: "bad[" contains a reserved apparmor char from ?*[]{}^"` + "\x00"},
+		{"bad[", `address is invalid: "bad[" contains a reserved apparmor char from ?*[]{}^"#` + "\x00"},
 		{"''", "qualcomm-ipc-router qcipc attribute cannot be empty"},
 	} {
 		c.Logf("tc: %v %v", tc.addr, tc.err)

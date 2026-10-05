@@ -433,7 +433,7 @@ func (s *desktopFileRulesBaseSuite) TestDesktopFileRulesBadDesktopFileName(c *C)
 		desktopFiles:  []string{"foo**?$.desktop"},
 		isInstance:    false,
 		expectedRules: s.fallbackRules,
-		expectedErr:   `internal error: invalid desktop file name "foo**?$.desktop" found in snap "some-snap": "foo**?$.desktop" contains a reserved apparmor char from ` + "?*[]{}^\"\x00",
+		expectedErr:   `internal error: invalid desktop file name "foo**?$.desktop" found in snap "some-snap": "foo**?$.desktop" contains a reserved apparmor char from ` + "?*[]{}^\"#\x00",
 	}
 	s.testDesktopFileRules(c, opts)
 }
@@ -451,7 +451,7 @@ func (s *desktopFileRulesBaseSuite) TestDesktopFileRulesBadDesktopFileIDs(c *C) 
 		desktopFiles:   []string{"org.*.example.desktop"},
 		desktopFileIDs: []string{"org.*.example"},
 		expectedRules:  s.fallbackRules,
-		expectedErr:    `internal error: invalid desktop file ID "org.*.example.desktop" found in snap "some-snap": "org.*.example.desktop" contains a reserved apparmor char from ` + "?*[]{}^\"\x00",
+		expectedErr:    `internal error: invalid desktop file ID "org.*.example.desktop" found in snap "some-snap": "org.*.example.desktop" contains a reserved apparmor char from ` + "?*[]{}^\"#\x00",
 	}
 	s.testDesktopFileRules(c, opts)
 }

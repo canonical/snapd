@@ -142,8 +142,8 @@ plugs:
 		{`read: [ "/foo/../foo" ]`, `cannot use "/foo/../foo": try "/foo"`},
 		{`read: [ "/home/$HOME/foo" ]`, `\$HOME cannot be used in "/home/\$HOME/foo"`},
 		{`read: [ "$HOME/sweet/$HOME" ]`, `"\$HOME/sweet/\$HOME" must start with "/"`},
-		{`read: [ "/@{FOO}" ]`, `"/@{FOO}" contains a reserved apparmor char from .*`},
-		{`read: [ "/home/@{HOME}/foo" ]`, `"/home/@{HOME}/foo" contains a reserved apparmor char from .*`},
+		{`read: [ "/@{FOO}" ]`, `"/@{FOO}" contains a reference to an apparmor variable`},
+		{`read: [ "/home/@{HOME}/foo" ]`, `"/home/@{HOME}/foo" contains a reference to an apparmor variable`},
 		{`read: [ "/foo/bar@" ]`, `"/foo/bar@" cannot end with "@"`},
 	}
 
