@@ -264,6 +264,26 @@ static void test_sc_ensure_mount_ns_id_ordered_common_case(void) {
     waitpid(pid, &status, 0);
 }
 
+// This test ensures that the namespace helper functions reject an incorrect proc ID.
+static void test_capture_ns_invalid_proc_fd(gconstpointer data) {
+    bool per_user = GPOINTER_TO_INT(data) != 0;
+
+    if (g_test_subprocess()) {
+        struct sc_mount_ns group = {.name = "test-group"};
+
+        if (per_user) {
+            helper_capture_per_user_ns(&group, getpid(), -1);
+        } else {
+            helper_capture_ns(&group, getpid(), -1);
+        }
+        g_assert_not_reached();
+    }
+
+    g_test_trap_subprocess(NULL, 5 * G_USEC_PER_SEC, 0);
+    g_test_trap_assert_failed();
+    g_test_trap_assert_stderr("*cannot open mount namespace of parent process*");
+}
+
 // Helper: write content to a file under the given directory.
 static void write_file(const char *dir, const char *name, const char *content) {
     char path[PATH_MAX] = {0};
@@ -563,6 +583,11 @@ static void __attribute__((constructor)) init(void) {
     g_test_add_func("/ns/sc_read_mnt_ns_id_bad_fd", test_sc_read_mnt_ns_id_bad_fd);
     g_test_add_func("/ns/sc_read_mnt_ns_id_self", test_sc_read_mnt_ns_id_self);
     g_test_add_func("/ns/sc_ensure_mount_ns_id_ordered_common_case", test_sc_ensure_mount_ns_id_ordered_common_case);
+
+    // The data passed to the test indicates whether to use the per-user namespace helper or not.
+    g_test_add_data_func("/ns/capture_ns_invalid_proc_fd", GINT_TO_POINTER(0), test_capture_ns_invalid_proc_fd);
+    g_test_add_data_func("/ns/capture_per_user_ns_invalid_proc_fd", GINT_TO_POINTER(1),
+                         test_capture_ns_invalid_proc_fd);
     g_test_add_func("/ns/managed_ca_certs_mount_supported/present_target",
                     test_managed_ca_certs_mount_supported__present_target);
     g_test_add_func("/ns/managed_ca_certs_mount_supported/missing_target",

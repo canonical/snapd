@@ -618,26 +618,19 @@ static int sc_inspect_and_maybe_discard_stale_ns(int mnt_fd, const sc_invocation
     if (child == 0) {
         // This is the child process which will inspect the mount namespace.
         //
-        // Configure the child to die as soon as the parent dies. In an odd
-        // case where the parent is killed then we don't want to complete our
-        // task or wait for anything.
-        if (prctl(PR_SET_PDEATHSIG, SIGINT, 0, 0, 0) < 0) {
-            die("cannot set parent process death notification signal to SIGINT");
+        // Configure the child to die as soon as the parent dies. SIGKILL
+        // cannot be blocked or ignored.
+        if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) < 0) {
+            die("cannot set parent process death notification signal to SIGKILL");
         }
-        // Check that parent process is still alive. If this is the case then
-        // we can *almost* reliably rely on the PR_SET_PDEATHSIG signal to wake
-        // us up from eventfd_read() below. In the rare case that the PID
-        // numbers overflow and the now-dead parent PID is recycled we will
-        // still hang forever on the read from eventfd below.
-        if (kill(parent, 0) < 0) {
-            switch (errno) {
-                case ESRCH:
-                    debug("parent process has terminated");
-                    abort();
-                default:
-                    die("cannot confirm that parent process is alive");
-                    break;
-            }
+
+        // If the child process sees a different PID than expected, it means it was reparented.
+        // In the case of reparenting, the new parent will be either a subreaper or an ancestor of
+        // the parent. Since a subreaper would have to be configured before the original parent dies
+        // in order to inherit, the parents PID can't be recycled.
+        pid_t ppid_check = getppid();
+        if (ppid_check != parent) {
+            die("child process has been re-parented, exiting");
         }
 
         debug("joining preserved mount namespace for inspection");
@@ -719,9 +712,9 @@ static int sc_inspect_and_maybe_discard_stale_ns(int mnt_fd, const sc_invocation
 }
 
 static void helper_fork(struct sc_mount_ns *group, struct sc_apparmor *apparmor);
-static void helper_main(struct sc_mount_ns *group, struct sc_apparmor *apparmor, pid_t parent);
-static void helper_capture_ns(struct sc_mount_ns *group, pid_t parent);
-static void helper_capture_per_user_ns(struct sc_mount_ns *group, pid_t parent);
+static void helper_main(struct sc_mount_ns *group, struct sc_apparmor *apparmor, pid_t parent, int parent_proc_fd);
+static void helper_capture_ns(struct sc_mount_ns *group, pid_t parent, int parent_proc_fd);
+static void helper_capture_per_user_ns(struct sc_mount_ns *group, pid_t parent, int parent_proc_fd);
 
 int sc_join_preserved_ns(struct sc_mount_ns *group, struct sc_apparmor *apparmor, const sc_invocation *inv,
                          sc_distro distro, int snap_discard_ns_fd) {
@@ -838,6 +831,12 @@ static void helper_fork(struct sc_mount_ns *group, struct sc_apparmor *apparmor)
     // if the child process is re-parented.
     pid_t parent = getpid();
 
+    int parent_proc_fd SC_CLEANUP(sc_cleanup_close) = -1;
+    parent_proc_fd = open("/proc/self", O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (parent_proc_fd < 0) {
+        die("cannot open parent proc directory");
+    }
+
     // For rationale of forking see this:
     // https://lists.linuxfoundation.org/pipermail/containers/2013-August/033386.html
     pid_t pid = fork();
@@ -848,7 +847,7 @@ static void helper_fork(struct sc_mount_ns *group, struct sc_apparmor *apparmor)
         /* helper */
         sc_cleanup_close(&group->pipe_master[1]);
         sc_cleanup_close(&group->pipe_helper[0]);
-        helper_main(group, apparmor, parent);
+        helper_main(group, apparmor, parent, parent_proc_fd);
     } else {
         setup_signals_for_helper();
 
@@ -863,48 +862,26 @@ static void helper_fork(struct sc_mount_ns *group, struct sc_apparmor *apparmor)
     }
 }
 
-static void helper_main(struct sc_mount_ns *group, struct sc_apparmor *apparmor, pid_t parent) {
+static void helper_main(struct sc_mount_ns *group, struct sc_apparmor *apparmor, pid_t parent, int parent_proc_fd) {
     // This is the child process which will capture the mount namespace.
     //
     // It will do so by bind-mounting the .mnt after the parent process calls
     // unshare() and finishes setting up the namespace completely.
-    // Configure the child to die as soon as the parent dies. In an odd
-    // case where the parent is killed then we don't want to complete our
-    // task or wait for anything.
-    if (prctl(PR_SET_PDEATHSIG, SIGINT, 0, 0, 0) < 0) {
-        die("cannot set parent process death notification signal to SIGINT");
+
+    // Configure the child to die as soon as the parent dies. We have to use SIGKILL
+    // because the signal cannot be blocked or ignored.
+    if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) < 0) {
+        die("cannot set parent process death notification signal to SIGKILL");
     }
-    // Check that parent process is still alive. If this is the case then we
-    // can *almost* reliably rely on the PR_SET_PDEATHSIG signal to wake us up
-    // from read(2) below. In the rare case that the PID numbers overflow and
-    // the now-dead parent PID is recycled we will still hang forever on the
-    // read from the pipe below.
-    if (kill(parent, 0) < 0) {
-        switch (errno) {
-            case ESRCH:
-                // When snap-confine executes it will fork a helper process. That
-                // process establishes an elaborate dance to ensure both itself and
-                // the parent are operating exactly as specified, so that no
-                // processes are left behind for unbound amount of time. As a part
-                // of that dance the child pings the parent to ensure it is still
-                // alive after establishing a notification signal to be sent in
-                // case the parent dies. This is a race avoidance mechanism, we set
-                // up the notification and then check if the parent is alive by the
-                // time we are done.
-                //
-                // In the case when the parent does go away we used to call
-                // abort(). On some distributions this would trigger an unclean
-                // process termination error report to be sent. One such example is
-                // the Ubuntu error tracker. Since the parent process can be
-                // legitimately interrupted and killed, this should not generate an
-                // error report. As such, perform clean exit in this specific case.
-                debug("parent process has terminated");
-                exit(0);
-            default:
-                die("cannot confirm that parent process is alive");
-                break;
-        }
+
+    // If the child process sees a different parent PID than expected,
+    // it means it was reparented. Recycling the PID does not make the recycled process
+    // the parent.
+    pid_t ppid_check = getppid();
+    if (ppid_check != parent) {
+        die("child process has been re-parented, exiting");
     }
+
     if (fchdir(group->dir_fd) < 0) {
         die("cannot move to directory with preserved namespaces");
     }
@@ -929,10 +906,10 @@ static void helper_main(struct sc_mount_ns *group, struct sc_apparmor *apparmor,
                 run = 0;
                 break;
             case HELPER_CMD_CAPTURE_MOUNT_NS:
-                helper_capture_ns(group, parent);
+                helper_capture_ns(group, parent, parent_proc_fd);
                 break;
             case HELPER_CMD_CAPTURE_PER_USER_MOUNT_NS:
-                helper_capture_per_user_ns(group, parent);
+                helper_capture_per_user_ns(group, parent, parent_proc_fd);
                 break;
         }
         if (write(group->pipe_helper[1], &command, sizeof command) < 0) {
@@ -943,12 +920,18 @@ static void helper_main(struct sc_mount_ns *group, struct sc_apparmor *apparmor,
     exit(0);
 }
 
-static void helper_capture_ns(struct sc_mount_ns *group, pid_t parent) {
+static void helper_capture_ns(struct sc_mount_ns *group, pid_t parent, int parent_proc_fd) {
     char src[PATH_MAX] = {0};
     char dst[PATH_MAX] = {0};
 
+    int parent_mnt_fd SC_CLEANUP(sc_cleanup_close) = -1;
+    parent_mnt_fd = openat(parent_proc_fd, "ns/mnt", O_RDONLY | O_CLOEXEC);
+    if (parent_mnt_fd < 0) {
+        die("cannot open mount namespace of parent process %d", (int)parent);
+    }
+
     debug("capturing per-snap mount namespace");
-    sc_must_snprintf(src, sizeof src, "/proc/%d/ns/mnt", (int)parent);
+    sc_must_snprintf(src, sizeof src, "/proc/self/fd/%d", parent_mnt_fd);
     sc_must_snprintf(dst, sizeof dst, "%s.mnt", group->name);
 
     /* Ensure the bind mount destination exists. */
@@ -964,13 +947,19 @@ static void helper_capture_ns(struct sc_mount_ns *group, pid_t parent) {
     debug("mount namespace of process %d preserved as %s", (int)parent, dst);
 }
 
-static void helper_capture_per_user_ns(struct sc_mount_ns *group, pid_t parent) {
+static void helper_capture_per_user_ns(struct sc_mount_ns *group, pid_t parent, int parent_proc_fd) {
     char src[PATH_MAX] = {0};
     char dst[PATH_MAX] = {0};
     uid_t uid = getuid();
 
+    int parent_mnt_fd SC_CLEANUP(sc_cleanup_close) = -1;
+    parent_mnt_fd = openat(parent_proc_fd, "ns/mnt", O_RDONLY | O_CLOEXEC);
+    if (parent_mnt_fd < 0) {
+        die("cannot open mount namespace of parent process %d", (int)parent);
+    }
+
     debug("capturing per-snap, per-user mount namespace");
-    sc_must_snprintf(src, sizeof src, "/proc/%d/ns/mnt", (int)parent);
+    sc_must_snprintf(src, sizeof src, "/proc/self/fd/%d", parent_mnt_fd);
     sc_must_snprintf(dst, sizeof dst, "%s.%d.mnt", group->name, (int)uid);
 
     /* Ensure the bind mount destination exists. */

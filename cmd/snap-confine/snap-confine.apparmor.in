@@ -525,8 +525,8 @@ profile @LIBEXECDIR@/snap-confine flags=(attach_disconnected) {
     @{PROC}/@{pid}/mountinfo r,
     capability sys_chroot,
     capability sys_admin,
-    #  sigint: this is the signal we get if snap-confine dies (we subscribe to it with prctl)
-    signal (send, receive) set=(int, abrt, alrm, exists) peer=@LIBEXECDIR@/snap-confine,
+    #  sigkill: this is the signal we get if snap-confine dies (we subscribe to it with prctl)
+    signal (send, receive) set=(int, kill, abrt, alrm, exists) peer=@LIBEXECDIR@/snap-confine,
     # This is just like exists above but we cannot know if the parent process
     # is still alive and hence has the appropriate label or is already dead and
     # hence has no label.
