@@ -1102,6 +1102,46 @@ func (s *snapshotSuite) TestImportCheckError(c *check.C) {
 	c.Assert(err, check.ErrorMatches, `cannot import snapshot 14: validation failed for .+/14_foo_1.0_199.zip": snapshot entry "archive.tgz" expected hash \(d5ef563…\) does not match actual \(6655519…\)`)
 }
 
+func (s *snapshotSuite) TestImportRejectsInvalidSnapName(c *check.C) {
+	for _, name := range []string{
+		"../foo",
+		"..",
+		"a/b",
+		"Foo",
+		"-snap",
+		"snap--name",
+		strings.Repeat("a", 41),
+	} {
+		cmt := check.Commentf("failed for snap name %q", name)
+		c.Assert(os.MkdirAll(dirs.SnapshotsDir, 0755), check.IsNil, cmt)
+
+		tarFile := path.Join(c.MkDir(), "export.snapshot")
+		err := createTestExportFile(tarFile, &createTestExportFlags{
+			exportJSON: true,
+			snapNames:  []string{name},
+			fileNames:  []string{"5_snap-1_1.0_199.zip"},
+		})
+		c.Assert(err, check.IsNil, cmt)
+
+		f, err := os.Open(tarFile)
+		c.Assert(err, check.IsNil, cmt)
+
+		names, err := backend.Import(context.Background(), 14, f, nil)
+		f.Close()
+		c.Assert(err, check.NotNil, cmt)
+		c.Check(err.Error(), check.Equals, "cannot import snapshot 14: cannot open snapshot: invalid snapshot", cmt)
+		c.Check(names, check.HasLen, 0, cmt)
+
+		// the rejected snapshot must not be left behind in the snapshots
+		// directory
+		entries, err := os.ReadDir(dirs.SnapshotsDir)
+		c.Assert(err, check.IsNil, cmt)
+		c.Check(entries, check.HasLen, 0, cmt)
+
+		c.Assert(os.RemoveAll(dirs.SnapshotsDir), check.IsNil, cmt)
+	}
+}
+
 func (s *snapshotSuite) TestImportDuplicated(c *check.C) {
 	if os.Geteuid() == 0 {
 		c.Skip("this test cannot run as root (runuser will fail)")
@@ -1385,6 +1425,14 @@ type createTestExportFlags struct {
 	withDir         bool
 	withParent      bool
 	corruptChecksum bool
+
+	// snapNames specifies the snap names stored in each snapshot's
+	// meta.json. Defaults to ["foo", "bar", "baz"], if left unspecified.
+	snapNames []string
+
+	// fileNames specifies the file names, in case we want them to not be derived
+	// from the snap names.
+	fileNames []string
 }
 
 func createTestExportFile(filename string, flags *createTestExportFlags) error {
@@ -1396,8 +1444,23 @@ func createTestExportFile(filename string, flags *createTestExportFlags) error {
 	tw := tar.NewWriter(tf)
 	defer tw.Close()
 
-	for _, s := range []string{"foo", "bar", "baz"} {
-		fname := fmt.Sprintf("5_%s_1.0_199.zip", s)
+	snapNames := flags.snapNames
+	if len(snapNames) == 0 {
+		snapNames = []string{"foo", "bar", "baz"}
+	}
+
+	fileNames := flags.fileNames
+	if fileNames == nil {
+		fileNames = make([]string, len(snapNames))
+		for i, snapName := range snapNames {
+			fileNames[i] = fmt.Sprintf("5_%s_1.0_199.zip", snapName)
+		}
+	} else if len(fileNames) != len(snapNames) {
+		return fmt.Errorf("number of file names must match number of snap names")
+	}
+
+	for i, s := range snapNames {
+		fname := fileNames[i]
 
 		buf := bytes.NewBuffer(nil)
 		zipW := zip.NewWriter(buf)

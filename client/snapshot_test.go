@@ -60,6 +60,54 @@ func (cs *clientSuite) TestClientSnapshotIsValid(c *check.C) {
 
 }
 
+func (cs *clientSuite) TestClientSnapshotIsValidSnapName(c *check.C) {
+	now := time.Now()
+	sums := map[string]string{"archive.tgz": "some long hash"}
+
+	snapshotWithName := func(name string) *client.Snapshot {
+		return &client.Snapshot{
+			SetID:    42,
+			Time:     now,
+			Snap:     name,
+			Revision: snap.R(1),
+			SHA3_384: sums,
+		}
+	}
+
+	for _, t := range []struct {
+		name  string
+		valid bool
+	}{
+		// accepted names
+		{name: "asnap", valid: true},
+		{name: "hello-snap", valid: true},
+		{name: "foo_bar", valid: true},
+		{name: "foo_bar12", valid: true},
+		{name: "snap_1234567890", valid: true},
+
+		// rejected cases
+		{name: ".", valid: false},
+		{name: "..", valid: false},
+		{name: "foo/..", valid: false},
+		{name: "../foo", valid: false},
+		{name: "~", valid: false},
+		{name: "foo/bar", valid: false},
+		{name: "foo.bar", valid: false},
+		{name: "Foo", valid: false},
+		{name: "a", valid: false},
+		{name: "-snap", valid: false},
+		{name: "snap-", valid: false},
+		{name: "snap--name", valid: false},
+		{name: "snap name", valid: false},
+		{name: "foo_", valid: false},
+		{name: "foo_BAR", valid: false},
+		{name: strings.Repeat("a", 41), valid: false},
+	} {
+		cmt := check.Commentf("snap name %q", t.name)
+		c.Check(snapshotWithName(t.name).IsValid(), check.Equals, t.valid, cmt)
+	}
+}
+
 func (cs *clientSuite) TestClientSnapshotSetTime(c *check.C) {
 	// if set is empty, it doesn't explode (and returns the zero time)
 	c.Check(client.SnapshotSet{}.Time().IsZero(), check.Equals, true)

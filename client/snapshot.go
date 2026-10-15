@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 // SnapshotExportMediaType is the media type used to identify snapshot exports in the API.
@@ -94,7 +95,8 @@ type Snapshot struct {
 // IsValid checks whether the snapshot is missing information that
 // should be there for a snapshot that's just been opened.
 func (sh *Snapshot) IsValid() bool {
-	return !(sh == nil || sh.SetID == 0 || sh.Snap == "" || sh.Revision.Unset() || len(sh.SHA3_384) == 0 || sh.Time.IsZero())
+	return !(sh == nil || sh.SetID == 0 || naming.ValidateInstance(sh.Snap) != nil ||
+		sh.Revision.Unset() || len(sh.SHA3_384) == 0 || sh.Time.IsZero())
 }
 
 // ContentHash returns a hash that can be used to identify the snapshot
