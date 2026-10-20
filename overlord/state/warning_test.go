@@ -85,6 +85,32 @@ func (s stateSuite) TestMarshalShownWarning(c *check.C) {
 	s.testMarshalWarning(true, c)
 }
 
+func (stateSuite) TestMarshalWarningWithDetail(c *check.C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	const key = "warning-with-detail"
+	const detail = "this warning contains details"
+	const showAfter = 2 * time.Hour
+
+	st.AddWarning(key, &state.AddWarningOptions{Details: detail, ShowAgainAfter: showAfter})
+
+	ws := st.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	c.Check(ws[0].String(), check.Equals, key+": "+detail)
+
+	// The API/marshalled message is the details, but the backing notice
+	// remains keyed by the generic warning message.
+	buf, err := json.Marshal(ws)
+	c.Assert(err, check.IsNil)
+	var v []map[string]string
+	c.Assert(json.Unmarshal(buf, &v), check.IsNil)
+	c.Assert(v, check.HasLen, 1)
+	c.Check(v[0]["message"], check.Equals, key+": "+detail)
+	c.Check(ws[0].BackingNotice().Key(), check.Equals, key)
+}
+
 func (s stateSuite) TestAddWarningWithBadMessages(c *check.C) {
 	st := state.New(nil)
 	st.Lock()
@@ -97,6 +123,207 @@ func (s stateSuite) TestAddWarningWithBadMessages(c *check.C) {
 	c.Check(func() { st.Warnf(" ") }, check.PanicMatches,
 		`internal error: cannot add warning notice with invalid key " "`,
 	)
+}
+
+func (s stateSuite) TestAddWarningWithDetail(c *check.C) {
+	key := "warning-with-detail"
+	detail := "this warning contains details"
+
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	opts := &state.AddWarningOptions{Details: detail}
+	st.AddWarning(key, opts)
+
+	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
+	c.Assert(notices, check.HasLen, 1)
+	n := noticeToMap(c, notices[0])
+	c.Check(n["key"], check.Equals, key)
+	c.Check(n["last-data"], check.DeepEquals, map[string]any{"details": detail})
+
+	ws := st.AllWarnings()
+	c.Check(ws, check.HasLen, 1)
+	c.Check(ws[0].String(), check.Equals, key+": "+detail)
+}
+
+func (stateSuite) TestAddWarningDetailChangeResetsLastShown(c *check.C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	const key = "warning-with-detail"
+	const showAfter = 2 * time.Hour
+
+	t0 := time.Now().UTC()
+	restore := state.MockNextNoticeTimestamp(t0)
+	st.AddWarning(key, &state.AddWarningOptions{Details: "first detail", ShowAgainAfter: showAfter})
+	restore()
+
+	_, t := st.PendingWarnings()
+	c.Assert(st.OkayWarnings(t), check.Equals, 1)
+
+	t1 := t0.Add(time.Hour)
+	restore = state.MockNextNoticeTimestamp(t1)
+	st.AddWarning(key, &state.AddWarningOptions{Details: "second detail", ShowAgainAfter: showAfter})
+	restore()
+
+	ws := st.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	c.Check(ws[0].String(), check.Equals, key+": second detail")
+	c.Check(ws[0].BackingNotice().Key(), check.Equals, key)
+	c.Check(ws[0].BackingNotice().NoticeFirstOccurred().Equal(t0), check.Equals, true)
+	c.Check(ws[0].LastAdded().Equal(t1), check.Equals, true)
+
+	// The details changed, so the warning is treated as new content and the
+	// last-shown marker is cleared.
+	lastShown, err := ws[0].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(lastShown.IsZero(), check.Equals, true)
+
+	// Consequently it is pending again immediately.
+	pending, _ := st.PendingWarnings()
+	c.Assert(pending, check.HasLen, 1)
+	c.Check(pending[0].String(), check.Equals, key+": second detail")
+
+	// Still a single notice, keyed by the generic message.
+	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
+	c.Assert(notices, check.HasLen, 1)
+	c.Check(notices[0].Key(), check.Equals, key)
+	c.Check(notices[0].LastData()["details"], check.Equals, "second detail")
+	_, hasLastShown := notices[0].LastData()["last-shown"]
+	c.Check(hasLastShown, check.Equals, false)
+}
+
+func (stateSuite) TestAddWarningSameDetailPreservesLastShown(c *check.C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	const key = "warning-with-detail"
+	const detail = "the same detail"
+	const showAfter = 2 * time.Hour
+
+	t0 := time.Now().UTC()
+	restore := state.MockNextNoticeTimestamp(t0)
+	st.AddWarning(key, &state.AddWarningOptions{Details: detail, ShowAgainAfter: showAfter})
+	restore()
+
+	_, t := st.PendingWarnings()
+	c.Assert(st.OkayWarnings(t), check.Equals, 1)
+
+	t1 := t0.Add(time.Minute)
+	restore = state.MockNextNoticeTimestamp(t1)
+	st.AddWarning(key, &state.AddWarningOptions{Details: detail, ShowAgainAfter: showAfter})
+	restore()
+
+	ws := st.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	c.Check(ws[0].String(), check.Equals, key+": "+detail)
+	c.Check(ws[0].LastAdded().Equal(t1), check.Equals, true)
+
+	// Repeating the same details must keep the last-shown value.
+	lastShown, err := ws[0].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(lastShown.Equal(t.UTC()), check.Equals, true)
+
+	pending, _ := st.PendingWarnings()
+	c.Check(pending, check.HasLen, 0)
+}
+
+func (stateSuite) TestAddWarningAddingDetailResetsLastShown(c *check.C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	const key = "warning-with-detail"
+	const showAfter = 2 * time.Hour
+
+	t0 := time.Now().UTC()
+	restore := state.MockNextNoticeTimestamp(t0)
+	st.AddWarning(key, &state.AddWarningOptions{ShowAgainAfter: showAfter})
+	restore()
+
+	_, t := st.PendingWarnings()
+	c.Assert(st.OkayWarnings(t), check.Equals, 1)
+
+	t1 := t0.Add(time.Minute)
+	restore = state.MockNextNoticeTimestamp(t1)
+	st.AddWarning(key, &state.AddWarningOptions{Details: "new detail", ShowAgainAfter: showAfter})
+	restore()
+
+	ws := st.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	c.Check(ws[0].String(), check.Equals, key+": new detail")
+	c.Check(ws[0].BackingNotice().Key(), check.Equals, key)
+
+	// Going from no details to details is a content change.
+	lastShown, err := ws[0].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(lastShown.IsZero(), check.Equals, true)
+
+	pending, _ := st.PendingWarnings()
+	c.Assert(pending, check.HasLen, 1)
+	c.Check(pending[0].String(), check.Equals, key+": new detail")
+}
+
+func (stateSuite) TestAddWarningRemovingDetailResetsLastShown(c *check.C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	const key = "warning-with-detail"
+	const showAfter = 2 * time.Hour
+
+	t0 := time.Now().UTC()
+	restore := state.MockNextNoticeTimestamp(t0)
+	st.AddWarning(key, &state.AddWarningOptions{Details: "old detail", ShowAgainAfter: showAfter})
+	restore()
+
+	_, t := st.PendingWarnings()
+	c.Assert(st.OkayWarnings(t), check.Equals, 1)
+
+	t1 := t0.Add(time.Minute)
+	restore = state.MockNextNoticeTimestamp(t1)
+	st.AddWarning(key, &state.AddWarningOptions{ShowAgainAfter: showAfter})
+	restore()
+
+	ws := st.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	c.Check(ws[0].String(), check.Equals, key)
+	c.Check(ws[0].BackingNotice().Key(), check.Equals, key)
+
+	// Going from details to no details is also a content change.
+	lastShown, err := ws[0].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(lastShown.IsZero(), check.Equals, true)
+
+	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
+	c.Assert(notices, check.HasLen, 1)
+	_, hasDetails := notices[0].LastData()["details"]
+	c.Check(hasDetails, check.Equals, false)
+
+	pending, _ := st.PendingWarnings()
+	c.Assert(pending, check.HasLen, 1)
+	c.Check(pending[0].String(), check.Equals, key)
+}
+
+func (stateSuite) TestWarningEmptyDetailFallsBackToKey(c *check.C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	const key = "warning-without-detail"
+	st.AddWarning(key, &state.AddWarningOptions{Details: ""})
+
+	ws := st.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	c.Check(ws[0].String(), check.Equals, key)
+
+	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
+	c.Assert(notices, check.HasLen, 1)
+	_, hasDetails := notices[0].LastData()["details"]
+	c.Check(hasDetails, check.Equals, false)
 }
 
 func (stateSuite) TestEmptyStateWarnings(c *check.C) {
@@ -211,6 +438,36 @@ func (stateSuite) TestCheckpoint(c *check.C) {
 	c.Check(fmt.Sprintf("%q", ws), check.Equals, `["hello"]`)
 }
 
+func (stateSuite) TestWarningWithDetailCheckpointData(c *check.C) {
+	b := &fakeStateBackend{}
+	st := state.New(b)
+	st.Lock()
+
+	const key = "warning-with-detail"
+	const detail = "this warning contains details"
+	st.AddWarning(key, &state.AddWarningOptions{Details: detail, ShowAgainAfter: 2 * time.Hour})
+	_, t := st.PendingWarnings()
+	c.Assert(st.OkayWarnings(t), check.Equals, 1)
+	st.Unlock()
+
+	st2, err := state.ReadState(nil, bytes.NewReader(b.checkpoints[0]))
+	c.Assert(err, check.IsNil)
+	st2.Lock()
+	defer st2.Unlock()
+
+	notices := st2.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
+	c.Assert(notices, check.HasLen, 1)
+	c.Check(notices[0].Key(), check.Equals, key)
+	c.Check(notices[0].LastData()["details"], check.Equals, detail)
+
+	ws := st2.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	c.Check(ws[0].String(), check.Equals, key+": "+detail)
+	lastShown, err := ws[0].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(lastShown.Equal(t.UTC()), check.Equals, true)
+}
+
 func (stateSuite) TestWarningsSummaryReturnsLastLastAdded(c *check.C) {
 	st := state.New(nil)
 	st.Lock()
@@ -305,6 +562,21 @@ func (stateSuite) TestRemoveWarning(c *check.C) {
 	c.Assert(err, check.IsNil)
 	ws = st.AllWarnings()
 	c.Check(ws, check.HasLen, 0)
+}
+
+func (stateSuite) TestRemoveWarningWithDetail(c *check.C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	const key = "warning-with-detail"
+	st.AddWarning(key, &state.AddWarningOptions{Details: "this warning contains details"})
+
+	// Removal uses the generic key, not the details shown to the user.
+	c.Assert(st.RemoveWarning(key), check.IsNil)
+	c.Check(st.AllWarnings(), check.HasLen, 0)
+	c.Check(st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}}), check.HasLen, 0)
+	c.Assert(st.RemoveWarning(key), testutil.ErrorIs, state.ErrNoState)
 }
 
 func (stateSuite) TestWarningsReadWithoutStateLock(c *check.C) {

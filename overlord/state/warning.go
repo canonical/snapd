@@ -133,6 +133,9 @@ type Warning struct {
 }
 
 func (w *Warning) String() string {
+	if details := w.notice.lastData["details"]; details != "" {
+		return w.notice.key + ": " + details
+	}
 	return w.notice.key
 }
 
@@ -236,6 +239,11 @@ type AddWarningOptions struct {
 	// ShowAgainAfter defines how long after this warning was last shown we
 	// should allow it to be re-shown. Zero means always re-show.
 	ShowAgainAfter time.Duration
+
+	// Details gives a more detailed message which will be shown suffixed after
+	// the more generic warning message which can be common across warnings of a
+	// given type.
+	Details string
 }
 
 // AddWarning records a warning backed by a WarningNotice for the specified
@@ -257,14 +265,27 @@ func (s *State) AddWarning(message string, options *AddWarningOptions) {
 
 	addNoticeOptions := &AddNoticeOptions{
 		Data: map[string]string{},
-		// If the warning is not expired, preserve the last-shown value.
-		PreserveDataKeys: []string{"last-shown"},
 		// Always repeat warning notices. The ShowAgainAfter field in the warning
 		// options is really about when a warning should be re-shown to a user,
 		// and is unrelated to notice RepeatAfter. We always want to repeat the
 		// notice so that the warning data is up to date.
 		RepeatAfter: 0,
 		ExpireAfter: defaultWarningExpireAfter,
+	}
+	preserveLastShown := true
+	if existing, ok := s.notices[warningNoticeKey(message)]; ok {
+		if existing.lastData["details"] != options.Details {
+			preserveLastShown = false
+		}
+	}
+	if preserveLastShown {
+		// If the warning is not expired and the details have not changed,
+		// preserve the last-shown value.
+		addNoticeOptions.PreserveDataKeys = []string{"last-shown"}
+	}
+
+	if options.Details != "" {
+		addNoticeOptions.Data["details"] = options.Details
 	}
 
 	if options.ShowAgainAfter != 0 {
@@ -394,7 +415,7 @@ func (s *State) OkayWarnings(t time.Time) int {
 func (s *State) replaceWarningNoticeData(w *Warning, newData map[string]string) {
 	newNotice := w.notice.DeepCopy()
 	newNotice.lastData = newData
-	uniqueKey := warningNoticeKey(w.String())
+	uniqueKey := warningNoticeKey(w.notice.key)
 	s.notices[uniqueKey] = newNotice
 }
 

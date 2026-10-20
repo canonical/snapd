@@ -50,6 +50,7 @@ import (
 	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/store"
 	"github.com/snapcore/snapd/store/storetest"
+	"github.com/snapcore/snapd/strutil"
 	"github.com/snapcore/snapd/testutil"
 	"github.com/snapcore/snapd/timeutil"
 	userclient "github.com/snapcore/snapd/usersession/client"
@@ -1452,39 +1453,107 @@ func (s *autoRefreshTestSuite) TestMaybeAddRefreshInhibitNoticeWarningFallback(c
 	s.testMaybeAddRefreshInhibitNotice(c, markerInterfaceConnected, warningFallback)
 }
 
-func checkNoRefreshInhibitWarning(c *C, st *state.State) {
-	for _, warning := range st.AllWarnings() {
-		if strings.HasSuffix(warning.String(), "close running apps to continue refresh.") {
-			c.Error("inhibition warning found")
-			return
+func (s *autoRefreshTestSuite) TestMaybeAddRefreshInhibitNoticeWarningFallbackResetsLastShown(c *C) {
+	st := s.state
+	st.Lock()
+	defer st.Unlock()
+
+	restore := snapstate.MockHasActiveConnection(func(st *state.State, iface string) (bool, error) {
+		return false, nil
+	})
+	defer restore()
+
+	setInhibited := func(name naming.InstanceName, inhibited bool) {
+		var inhibitedTime *time.Time
+		if inhibited {
+			now := time.Now()
+			inhibitedTime = &now
 		}
+		snapstate.Set(st, name, &snapstate.SnapState{
+			Active: true,
+			Sequence: snapstatetest.NewSequenceFromSnapSideInfos([]*snap.SideInfo{
+				{RealName: name.String(), SnapID: name.String() + "-id", Revision: snap.R(1)},
+			}),
+			Current:              snap.R(1),
+			SnapType:             string(snap.TypeApp),
+			RefreshInhibitedTime: inhibitedTime,
+		})
 	}
+
+	setInhibited("some-snap", true)
+	c.Assert(snapstate.MaybeAddRefreshInhibitNotice(st), IsNil)
+
+	pending, t := st.PendingWarnings()
+	c.Assert(pending, HasLen, 1)
+	c.Assert(st.OkayWarnings(t), Equals, 1)
+
+	pending, _ = st.PendingWarnings()
+	c.Check(pending, HasLen, 0)
+
+	// Same set -> same details -> last-shown is preserved.
+	c.Assert(snapstate.MaybeAddRefreshInhibitNotice(st), IsNil)
+	pending, _ = st.PendingWarnings()
+	c.Check(pending, HasLen, 0)
+
+	// Changed set -> changed details -> warning is shown again.
+	setInhibited("some-snap", false)
+	setInhibited("some-other-snap", true)
+	c.Assert(snapstate.MaybeAddRefreshInhibitNotice(st), IsNil)
+
+	pending, _ = st.PendingWarnings()
+	c.Assert(pending, HasLen, 1)
+	c.Check(pending[0].String(), testutil.Contains, "some-other-snap")
+	c.Check(pending[0].String(), testutil.Contains, "close running apps to continue refresh")
+
+	// Still exactly one backing notice, keyed by the generic message.
+	notices := st.Notices(&state.NoticeFilter{
+		Types: []state.NoticeType{state.WarningNotice},
+		Keys:  []string{"cannot refresh snaps due to running apps"},
+	})
+	c.Assert(notices, HasLen, 1)
+}
+
+func checkNoRefreshInhibitWarning(c *C, st *state.State) {
+	notices := st.Notices(&state.NoticeFilter{
+		Types: []state.NoticeType{state.WarningNotice},
+		Keys:  []string{"cannot refresh snaps due to running apps"},
+	})
+	c.Assert(notices, HasLen, 0, Commentf("inhibition warning found"))
 }
 
 func checkRefreshInhibitWarning(c *C, st *state.State, snaps []string, warningTime time.Time) {
+	snapsCopy := append([]string(nil), snaps...)
+	sort.Strings(snapsCopy)
+	const key = "cannot refresh snaps due to running apps"
+	expectedDetails := fmt.Sprintf("(%s); close running apps to continue refresh.", strutil.Quoted(snapsCopy))
+	expectedMessage := key + ": " + expectedDetails
+
 	var inhibitionWarning *state.Warning
 	for _, warning := range st.AllWarnings() {
-		if !strings.HasSuffix(warning.String(), "close running apps to continue refresh.") {
+		if warning.String() != expectedMessage {
 			continue
 		}
-		if inhibitionWarning != nil {
-			c.Errorf("found multiple inhibition warnings")
-			return
-		}
+		c.Assert(inhibitionWarning, IsNil, Commentf("found multiple inhibition warnings"))
 		inhibitionWarning = warning
 	}
-
-	// There is always one warning
 	c.Assert(inhibitionWarning, NotNil)
+
 	w := warningToMap(c, inhibitionWarning)
-	c.Check(w["message"], Matches, "cannot refresh (.*) due running apps; close running apps to continue refresh.")
-	for _, snap := range snaps {
-		c.Check(w["message"], testutil.Contains, snap)
-	}
+	warningMessage := inhibitionWarning.String()
+	c.Check(w["message"], Equals, expectedMessage)
+	c.Check(warningMessage, Equals, expectedMessage)
 	c.Check(w["repeat-after"], Equals, "24h0m0s")
 	if !warningTime.IsZero() {
 		c.Check(w["last-added"], Equals, warningTime.UTC().Format(time.RFC3339Nano))
 	}
+	// The warning must stay keyed by its generic message; the snap list is
+	// only in the details.
+	notices := st.Notices(&state.NoticeFilter{
+		Types: []state.NoticeType{state.WarningNotice},
+		Keys:  []string{key},
+	})
+	c.Assert(notices, HasLen, 1)
+	c.Check(notices[0].LastData()["details"], Equals, expectedDetails)
 }
 
 // warningToMap converts a Warning to a map using a JSON marshal-unmarshal round trip.
