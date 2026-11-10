@@ -21,6 +21,7 @@ package cgroup
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -28,10 +29,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/snapcore/snapd/dirs"
 	"github.com/snapcore/snapd/logger"
 	"github.com/snapcore/snapd/sandbox/ebpf"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 // deviceMapAccessor abstracts iteration over device map entries.
@@ -41,8 +44,10 @@ type deviceMapAccessor interface {
 }
 
 var (
-	loadDeviceMapFunc                  = loadDeviceMapImpl
-	findActiveDeviceMapTagsForSnapFunc = ebpf.FindActiveDeviceMapTagsForSnap
+	loadDeviceMapFunc                   = loadDeviceMapImpl
+	findActiveDeviceMapTagsForSnapFunc  = ebpf.FindActiveDeviceMapTagsForSnap
+	findActiveDeviceMapPathsForSnapFunc = ebpf.FindActiveDeviceMapPathsForSnap
+	osRemove                            = os.Remove
 )
 
 func loadDeviceMapImpl(securityTag string) (deviceMapAccessor, error) {
@@ -208,4 +213,89 @@ func collectDevicesV1(securityTag string) ([]DeviceEntry, error) {
 	}
 
 	return entries, nil
+}
+
+// ErrDeviceCgroupV1Busy is returned when the device cgroup v1
+// hierarchy of a snap cannot be removed because it is still in use,
+// for instance when an application of the snap is still running.
+// It is only ever returned when the cgroup v1 hierarchy is in use;
+// removing the pinned BPF device map on cgroup v2 cannot fail with
+// a busy-like error.
+var ErrDeviceCgroupV1Busy = errors.New("device cgroup is still in use")
+
+// RemoveDeviceCgroup removes the device cgroup artifacts of the given
+// snap instance (v1 hierarchy directories or v2 pinned BPF maps).
+// It returns nil if there is nothing to clean up (missing artifacts are
+// not an error). If a v1 device cgroup is still in use, e.g. by a running
+// snap application, and there are no other cleanup errors, the returned
+// error matches ErrDeviceCgroupV1Busy. Non-busy errors take precedence.
+func RemoveDeviceCgroup(instanceName naming.InstanceName) error {
+	v, err := Version()
+	if err != nil {
+		return fmt.Errorf("cannot determine cgroup version: %w", err)
+	}
+	if v == V2 {
+		return removeDeviceCgroupV2(instanceName)
+	}
+	return removeDeviceCgroupV1(instanceName)
+}
+
+func removeDeviceCgroupV2(instanceName naming.InstanceName) error {
+	paths, err := findActiveDeviceMapPathsForSnapFunc(instanceName.String())
+	if err != nil {
+		return fmt.Errorf("cannot enumerate device maps for snap %q: %w", instanceName, err)
+	}
+	var firstErr error
+	for _, path := range paths {
+		// Attached programs keep the map alive via kernel refcounts,
+		// so no busy handling is needed.
+		if err := os.Remove(path); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			if firstErr == nil {
+				firstErr = fmt.Errorf("cannot remove %s: %w", path, err)
+			}
+		}
+	}
+	return firstErr
+}
+
+func removeDeviceCgroupV1(instanceName naming.InstanceName) error {
+	cgroupDevicesPath := filepath.Join(dirs.GlobalRootDir, "/sys/fs/cgroup/devices")
+	entries, err := os.ReadDir(cgroupDevicesPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("cannot read %s: %w", cgroupDevicesPath, err)
+	}
+	var firstErr error
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		tag, err := naming.ParseSecurityTag(e.Name())
+		if err != nil || tag.InstanceName() != instanceName.String() {
+			continue
+		}
+		path := filepath.Join(cgroupDevicesPath, e.Name())
+		err = osRemove(path)
+		if err == nil || os.IsNotExist(err) {
+			continue
+		}
+		switch {
+		case errors.Is(err, syscall.EBUSY):
+			// cgroupfs rmdir returns EBUSY when the cgroup still has
+			// processes in it or has child cgroups.
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%w: %v", ErrDeviceCgroupV1Busy, err)
+			}
+		case firstErr == nil || errors.Is(firstErr, ErrDeviceCgroupV1Busy):
+			// Keep the first non-busy error: unlike busy errors, the
+			// backend must propagate it.
+			firstErr = err
+		}
+	}
+	return firstErr
 }
