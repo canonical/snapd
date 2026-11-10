@@ -29,6 +29,7 @@ import (
 
 	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/overlord/fdestate"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 var systemSecurebootCmd = &Command{
@@ -45,7 +46,7 @@ var systemSecurebootCmd = &Command{
 		// TODO:FDEM: find a specialized interface for this, but for now assume that
 		// requests will come only from snaps plugging fwupd interface on the
 		// slot side, which also allows manipulation of EFI variables
-		Interfaces: []string{"fwupd"},
+		Interfaces: []naming.Interface{"fwupd"},
 	},
 }
 

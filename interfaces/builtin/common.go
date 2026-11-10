@@ -32,6 +32,7 @@ import (
 	"github.com/snapcore/snapd/interfaces/udev"
 	"github.com/snapcore/snapd/osutil"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 // evalSymlinks is either filepath.EvalSymlinks or a mocked function
@@ -65,7 +66,7 @@ var (
 )
 
 type commonInterface struct {
-	name    string
+	name    naming.Interface
 	summary string
 	docURL  string
 
@@ -115,7 +116,7 @@ type commonInterface struct {
 
 	serviceSnippets []interfaces.PlugServicesSnippet
 
-	conflictingConnectedInterfaces []string
+	conflictingConnectedInterfaces []naming.Interface
 
 	parallelInstancesPlugErr error
 	parallelInstancesSlotErr error
@@ -126,7 +127,7 @@ var _ = interfaces.ParallelInstancesPlugDefiner(&commonInterface{})
 var _ = interfaces.ParallelInstancesSlotDefiner(&commonInterface{})
 
 // Name returns the interface name.
-func (iface *commonInterface) Name() string {
+func (iface *commonInterface) Name() naming.Interface {
 	return iface.name
 }
 
@@ -252,7 +253,7 @@ func (iface *commonInterface) UDevConnectedPlug(spec *udev.Specification, plug *
 	return nil
 }
 
-func (iface *commonInterface) ConflictsWithOtherConnectedInterfaces() []string {
+func (iface *commonInterface) ConflictsWithOtherConnectedInterfaces() []naming.Interface {
 	return iface.conflictingConnectedInterfaces
 }
 

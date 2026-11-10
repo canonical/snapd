@@ -80,7 +80,7 @@ func newAuthzRecorder(user seclog.SnapdUser, peer seclog.Peer, endpoint seclog.E
 // connection also contributed, pass iface and the side the calling snap is
 // on. The stored reason is reason.WithInterface(iface, side). A later record
 // replaces any earlier outcome.
-func (rec *authzRecorder) recordGranted(reason seclog.GrantReason, iface string, side seclog.InterfaceSide) {
+func (rec *authzRecorder) recordGranted(reason seclog.GrantReason, iface naming.Interface, side seclog.InterfaceSide) {
 	rec.reasonDenied = ""
 	rec.reasonGranted = reason.WithInterface(iface, side)
 }

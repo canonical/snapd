@@ -34,6 +34,7 @@ import (
 	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/polkit"
 	"github.com/snapcore/snapd/seclog"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/testutil"
 )
 
@@ -266,7 +267,7 @@ plugs:
   snap-refresh-control:
 `)
 
-	var ac daemon.AccessChecker = daemon.InterfaceOpenAccess{Interfaces: []string{"snap-themes-control", "snap-refresh-control"}}
+	var ac daemon.AccessChecker = daemon.InterfaceOpenAccess{Interfaces: []naming.Interface{"snap-themes-control", "snap-refresh-control"}}
 
 	// Access with no ucred data is forbidden
 	c.Check(ac.CheckAccess(d, nil, nil, nil, newAuthzRecorder()), DeepEquals, errForbidden)
@@ -302,7 +303,7 @@ plugs:
 	c.Check(ac.CheckAccess(s.d, req, ucred, nil, newAuthzRecorder()), IsNil)
 	_, ifaces, err := daemon.UcrednetFromRequest(req)
 	c.Assert(err, IsNil)
-	c.Check(ifaces, DeepEquals, []string{"snap-themes-control"})
+	c.Check(ifaces, DeepEquals, []naming.Interface{"snap-themes-control"})
 
 	// Now connect both interfaces
 	st.Lock()
@@ -319,7 +320,7 @@ plugs:
 	c.Check(ac.CheckAccess(s.d, req, ucred, nil, newAuthzRecorder()), IsNil)
 	_, ifaces, err = daemon.UcrednetFromRequest(req)
 	c.Assert(err, IsNil)
-	c.Check(ifaces, testutil.DeepUnsortedMatches, []string{"snap-themes-control", "snap-refresh-control"})
+	c.Check(ifaces, testutil.DeepUnsortedMatches, []naming.Interface{"snap-themes-control", "snap-refresh-control"})
 
 	// A left over "undesired" connection does not grant access
 	st.Lock()
@@ -334,7 +335,7 @@ plugs:
 }
 
 func (s *accessSuite) TestInterfaceOpenAccess(c *C) {
-	var ac daemon.AccessChecker = daemon.InterfaceOpenAccess{Interfaces: []string{"snap-themes-control", "snap-interfaces-requests-control"}}
+	var ac daemon.AccessChecker = daemon.InterfaceOpenAccess{Interfaces: []naming.Interface{"snap-themes-control", "snap-interfaces-requests-control"}}
 
 	s.daemon(c)
 	// interfaceOpenAccess allows access if requireInterfaceApiAccess() succeeds
@@ -345,7 +346,7 @@ func (s *accessSuite) TestInterfaceOpenAccess(c *C) {
 		c.Check(d, Equals, s.d)
 		c.Check(u, Equals, ucred)
 		c.Check(reqs, DeepEquals, daemon.InterfaceAccessReqs{
-			Interfaces: []string{"snap-themes-control", "snap-interfaces-requests-control"},
+			Interfaces: []naming.Interface{"snap-themes-control", "snap-interfaces-requests-control"},
 			Plug:       true,
 		})
 		return daemon.InterfaceAccessMatch{}, nil
@@ -462,7 +463,7 @@ func (s *accessSuite) TestInterfaceProviderRootAccessCallsWithCorrectArgs(c *C) 
 	defer restore()
 
 	var ac daemon.AccessChecker = daemon.InterfaceProviderRootAccess{
-		Interfaces: []string{"fwupd"},
+		Interfaces: []naming.Interface{"fwupd"},
 	}
 
 	req := httptest.NewRequest("GET", "/", nil)
@@ -478,7 +479,7 @@ func (s *accessSuite) TestInterfaceProviderRootAccessCallsWithCorrectArgs(c *C) 
 		c.Check(d, Equals, s.d)
 		c.Check(u, Equals, ucred)
 		c.Check(reqs, DeepEquals, daemon.InterfaceAccessReqs{
-			Interfaces: []string{"fwupd"},
+			Interfaces: []naming.Interface{"fwupd"},
 			Slot:       true,
 		})
 		called++
@@ -525,7 +526,7 @@ plugs:
 	defer restore()
 
 	var ac daemon.AccessChecker = daemon.InterfaceProviderRootAccess{
-		Interfaces: []string{"fwupd"},
+		Interfaces: []naming.Interface{"fwupd"},
 	}
 
 	user := &auth.UserState{}
@@ -591,7 +592,7 @@ func (s *accessSuite) TestInterfaceRootAccessCallsWithCorrectArgs(c *C) {
 	defer restore()
 
 	var ac daemon.AccessChecker = daemon.InterfaceRootAccess{
-		Interfaces: []string{"fwupd"},
+		Interfaces: []naming.Interface{"fwupd"},
 	}
 
 	req := httptest.NewRequest("GET", "/", nil)
@@ -607,7 +608,7 @@ func (s *accessSuite) TestInterfaceRootAccessCallsWithCorrectArgs(c *C) {
 		c.Check(d, Equals, s.d)
 		c.Check(u, Equals, ucred)
 		c.Check(reqs, DeepEquals, daemon.InterfaceAccessReqs{
-			Interfaces: []string{"fwupd"},
+			Interfaces: []naming.Interface{"fwupd"},
 			Plug:       true,
 		})
 		called++
@@ -644,7 +645,7 @@ plugs:
 	defer restore()
 
 	var ac daemon.AccessChecker = daemon.InterfaceRootAccess{
-		Interfaces: []string{"fwupd"},
+		Interfaces: []naming.Interface{"fwupd"},
 	}
 
 	user := &auth.UserState{}
@@ -722,7 +723,7 @@ plugs:
 
 	var ac daemon.AccessChecker = daemon.InterfaceRootAccess{
 		Polkit:     "action-id",
-		Interfaces: []string{"fwupd"},
+		Interfaces: []naming.Interface{"fwupd"},
 	}
 
 	req := httptest.NewRequest("GET", "/", nil)
@@ -779,7 +780,7 @@ func (s *accessSuite) TestRequireInterfaceApiAccessErrorChecks(c *C) {
 	match, err = daemon.RequireInterfaceApiAccessImpl(d, req, nil, daemon.InterfaceAccessReqs{
 		Plug:       true,
 		Slot:       true,
-		Interfaces: []string{"foo"},
+		Interfaces: []naming.Interface{"foo"},
 	}, rec, daemon.AccessLevelOpen)
 	c.Check(match, DeepEquals, daemon.InterfaceAccessMatch{})
 	c.Check(err, DeepEquals, daemon.InternalError("snap cannot be specified on both sides of the connection"))
@@ -794,7 +795,7 @@ func (s *accessSuite) TestRequireInterfaceApiAccessErrorChecks(c *C) {
 	// this one actually reaches the credentials check
 	match, err = daemon.RequireInterfaceApiAccessImpl(d, req, nil, daemon.InterfaceAccessReqs{
 		Plug:       true,
-		Interfaces: []string{"foo"},
+		Interfaces: []naming.Interface{"foo"},
 	}, rec, daemon.AccessLevelAuthenticated)
 	c.Check(match, DeepEquals, daemon.InterfaceAccessMatch{})
 	c.Check(err, DeepEquals, errForbidden)
@@ -844,18 +845,18 @@ func (s *accessSuite) TestCheckAccessAuthzRecording(c *C) {
 	// A root endpoint that also checks an interface still denies as root.
 	// On snapd.socket the interface check is skipped, so this is only "not root".
 	rec = newAuthzRecorder()
-	ac = daemon.InterfaceRootAccess{Interfaces: []string{"desktop-launch"}}
+	ac = daemon.InterfaceRootAccess{Interfaces: []naming.Interface{"desktop-launch"}}
 	c.Check(ac.CheckAccess(nil, req, ucred, nil, rec), DeepEquals, errUnauthorized)
 	c.Check(daemon.AuthzDeniedReason(rec), Equals, seclog.DenialRootAuth)
 
 	rec = newAuthzRecorder()
-	ac = daemon.InterfaceProviderRootAccess{Interfaces: []string{"fwupd"}}
+	ac = daemon.InterfaceProviderRootAccess{Interfaces: []naming.Interface{"fwupd"}}
 	c.Check(ac.CheckAccess(nil, req, ucred, nil, rec), DeepEquals, errUnauthorized)
 	c.Check(daemon.AuthzDeniedReason(rec), Equals, seclog.DenialRootAuth)
 
 	// An authenticated endpoint that also checks an interface denies as user auth.
 	rec = newAuthzRecorder()
-	ac = daemon.InterfaceAuthenticatedAccess{Interfaces: []string{"desktop-launch"}}
+	ac = daemon.InterfaceAuthenticatedAccess{Interfaces: []naming.Interface{"desktop-launch"}}
 	c.Check(ac.CheckAccess(nil, req, ucred, nil, rec), DeepEquals, errUnauthorized)
 	c.Check(daemon.AuthzDeniedReason(rec), Equals, seclog.DenialUserAuth)
 
@@ -896,14 +897,14 @@ func (s *accessSuite) TestCheckAccessAuthzRecording(c *C) {
 
 	// An unresolved snap name never reaches the plug or slot check, so it is not audited.
 	rec = newAuthzRecorder()
-	ac = daemon.InterfaceAuthenticatedAccess{Interfaces: []string{"desktop-launch"}}
+	ac = daemon.InterfaceAuthenticatedAccess{Interfaces: []naming.Interface{"desktop-launch"}}
 	ucred = daemon.NewUcrednet("", "", 42, dirs.SnapSocket)
 	c.Check(ac.CheckAccess(nil, req, ucred, nil, rec), DeepEquals, daemon.Forbidden("cannot determine snap name"))
 	c.Check(daemon.AuthzDeniedReason(rec), Equals, seclog.DenialReason(""))
 	c.Check(daemon.AuthzGrantedReason(rec), Equals, seclog.GrantReason(""))
 
 	rec = newAuthzRecorder()
-	ac = daemon.InterfaceProviderRootAccess{Interfaces: []string{"fwupd"}}
+	ac = daemon.InterfaceProviderRootAccess{Interfaces: []naming.Interface{"fwupd"}}
 	c.Check(ac.CheckAccess(nil, req, ucred, nil, rec), DeepEquals, daemon.Forbidden("cannot determine snap name"))
 	c.Check(daemon.AuthzDeniedReason(rec), Equals, seclog.DenialReason(""))
 	c.Check(daemon.AuthzGrantedReason(rec), Equals, seclog.GrantReason(""))
@@ -912,13 +913,13 @@ func (s *accessSuite) TestCheckAccessAuthzRecording(c *C) {
 	// An internal interface error is not audited.
 	d := s.daemon(c)
 	rec = newAuthzRecorder()
-	ac = daemon.InterfaceAuthenticatedAccess{Interfaces: []string{"desktop-launch"}}
+	ac = daemon.InterfaceAuthenticatedAccess{Interfaces: []naming.Interface{"desktop-launch"}}
 	ucred = daemon.NewUcrednet("snap.some-snap.app", "", 42, dirs.SnapSocket)
 	c.Check(ac.CheckAccess(d, req, ucred, nil, rec), DeepEquals, errForbidden)
 	c.Check(daemon.AuthzDeniedReason(rec), Equals, seclog.DenialMissingInterfacePlug)
 
 	rec = newAuthzRecorder()
-	ac = daemon.InterfaceProviderRootAccess{Interfaces: []string{"fwupd"}}
+	ac = daemon.InterfaceProviderRootAccess{Interfaces: []naming.Interface{"fwupd"}}
 	c.Check(ac.CheckAccess(d, req, ucred, nil, rec), DeepEquals, errForbidden)
 	c.Check(daemon.AuthzDeniedReason(rec), Equals, seclog.DenialMissingInterfaceSlot)
 
@@ -937,7 +938,7 @@ func (s *accessSuite) TestCheckAccessAuthzRecording(c *C) {
 	})
 	st.Unlock()
 	rec = newAuthzRecorder()
-	ac = daemon.InterfaceRootAccess{Interfaces: []string{"desktop-launch", "home"}}
+	ac = daemon.InterfaceRootAccess{Interfaces: []naming.Interface{"desktop-launch", "home"}}
 	ucred = daemon.NewUcrednet("snap.some-snap.app", "", 0, dirs.SnapSocket)
 	c.Check(ac.CheckAccess(d, req, ucred, nil, rec), IsNil)
 	c.Check(daemon.AuthzGrantedReason(rec), Equals, seclog.GrantRootAuth.WithInterface("desktop-launch", seclog.InterfaceSidePlug))
@@ -951,7 +952,7 @@ func (s *accessSuite) TestCheckAccessAuthzRecording(c *C) {
 
 	// Interface connection contributes to the grant reason.
 	rec = newAuthzRecorder()
-	ac = daemon.InterfaceRootAccess{Interfaces: []string{"desktop-launch"}}
+	ac = daemon.InterfaceRootAccess{Interfaces: []naming.Interface{"desktop-launch"}}
 	restore = daemon.MockRequireInterfaceApiAccess(func(
 		d *daemon.Daemon, r *http.Request, u *daemon.Ucrednet, reqs daemon.InterfaceAccessReqs, _ *daemon.AuthzRecorder, _ daemon.AccessLevel,
 	) (daemon.InterfaceAccessMatch, *daemon.APIError) {
@@ -1152,14 +1153,14 @@ func (s *accessSuite) TestByActionAccessDefaultMustBeRoot(c *C) {
 
 	tcs := []testcase{
 		{ac: daemon.RootAccess{}, canBeDefault: true},
-		{ac: daemon.InterfaceRootAccess{Interfaces: []string{"iface"}}, canBeDefault: true},
-		{ac: daemon.InterfaceProviderRootAccess{Interfaces: []string{"iface"}}, canBeDefault: true},
+		{ac: daemon.InterfaceRootAccess{Interfaces: []naming.Interface{"iface"}}, canBeDefault: true},
+		{ac: daemon.InterfaceProviderRootAccess{Interfaces: []naming.Interface{"iface"}}, canBeDefault: true},
 
 		{ac: daemon.OpenAccess{}, canBeDefault: false},
 		{ac: daemon.AuthenticatedAccess{}, canBeDefault: false},
 		{ac: daemon.SnapAccess{}, canBeDefault: false},
-		{ac: daemon.InterfaceOpenAccess{Interfaces: []string{"iface"}}, canBeDefault: false},
-		{ac: daemon.InterfaceAuthenticatedAccess{Interfaces: []string{"iface"}}, canBeDefault: false},
+		{ac: daemon.InterfaceOpenAccess{Interfaces: []naming.Interface{"iface"}}, canBeDefault: false},
+		{ac: daemon.InterfaceAuthenticatedAccess{Interfaces: []naming.Interface{"iface"}}, canBeDefault: false},
 		{ac: daemon.ByActionAccess{Default: daemon.RootAccess{}}, canBeDefault: false},
 	}
 

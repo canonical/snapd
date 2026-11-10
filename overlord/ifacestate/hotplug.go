@@ -146,7 +146,7 @@ func (m *InterfaceManager) hotplugDeviceAdded(devinfo *hotplug.HotplugDeviceInfo
 	}
 
 	hotplugIfaces := m.repo.AllHotplugInterfaces()
-	gadgetSlotsByInterface := make(map[string][]*snap.SlotInfo)
+	gadgetSlotsByInterface := make(map[naming.Interface][]*snap.SlotInfo)
 	if gadget != nil {
 		for _, gadgetSlot := range gadget.Slots {
 			if _, ok := hotplugIfaces[gadgetSlot.Interface]; ok {
@@ -436,7 +436,7 @@ func hotplugSlotName(hotplugKey snap.HotplugKey, systemSnapInstanceName naming.I
 }
 
 // updateDevice creates tasks to disconnect slots of given device and update the slot in the repository.
-func updateDevice(st *state.State, ifaceName string, hotplugKey snap.HotplugKey, newAttrs map[string]any) *state.TaskSet {
+func updateDevice(st *state.State, ifaceName naming.Interface, hotplugKey snap.HotplugKey, newAttrs map[string]any) *state.TaskSet {
 	hotplugDisconnect := st.NewTask("hotplug-disconnect", fmt.Sprintf("Disable connections of interface %q, hotplug key %q", ifaceName, hotplugKey.ShortString()))
 	setHotplugAttrs(hotplugDisconnect, ifaceName, hotplugKey)
 
@@ -449,7 +449,7 @@ func updateDevice(st *state.State, ifaceName string, hotplugKey snap.HotplugKey,
 }
 
 // removeDevice creates tasks to disconnect slots of given device and remove affected slots.
-func removeDevice(st *state.State, ifaceName string, hotplugKey snap.HotplugKey) *state.TaskSet {
+func removeDevice(st *state.State, ifaceName naming.Interface, hotplugKey snap.HotplugKey) *state.TaskSet {
 	// hotplug-disconnect task will create hooks and disconnect the slot
 	hotplugDisconnect := st.NewTask("hotplug-disconnect", fmt.Sprintf("Disable connections of interface %q, hotplug key %q", ifaceName, hotplugKey.ShortString()))
 	setHotplugAttrs(hotplugDisconnect, ifaceName, hotplugKey)

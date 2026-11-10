@@ -1149,7 +1149,7 @@ type PlugInfo struct {
 	Snap *Info
 
 	Name      string
-	Interface string
+	Interface naming.Interface
 	Attrs     map[string]any
 	Label     string
 	Apps      map[string]*AppInfo
@@ -1191,7 +1191,7 @@ func getAttribute(snapName string, ifaceName string, attrs map[string]any, key s
 }
 
 func (plug *PlugInfo) Attr(key string, val any) error {
-	return getAttribute(plug.Snap.InstanceName().String(), plug.Interface, plug.Attrs, key, val)
+	return getAttribute(plug.Snap.InstanceName().String(), plug.Interface.String(), plug.Attrs, key, val)
 }
 
 func (plug *PlugInfo) Lookup(key string) (any, bool) {
@@ -1204,7 +1204,7 @@ func (plug *PlugInfo) String() string {
 }
 
 func (slot *SlotInfo) Attr(key string, val any) error {
-	return getAttribute(slot.Snap.InstanceName().String(), slot.Interface, slot.Attrs, key, val)
+	return getAttribute(slot.Snap.InstanceName().String(), slot.Interface.String(), slot.Attrs, key, val)
 }
 
 func (slot *SlotInfo) Lookup(key string) (any, bool) {
@@ -1257,7 +1257,7 @@ type SlotInfo struct {
 	Snap *Info
 
 	Name      string
-	Interface string
+	Interface naming.Interface
 	Attrs     map[string]any
 	Label     string
 	Apps      map[string]*AppInfo
@@ -2134,7 +2134,7 @@ var verToSnapDecl = []struct {
 // if that plug is of type confdb. If it's not or the information cannot be
 // found, returns an error.
 func ConfdbPlugAttrs(plug *PlugInfo) (account, dbSchema, view string, err error) {
-	if plug.Interface != "confdb" {
+	if plug.Interface != naming.InterfaceConfdb {
 		return "", "", "", fmt.Errorf("must be confdb plug: %s", plug.Interface)
 	}
 

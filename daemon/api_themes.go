@@ -47,8 +47,8 @@ var (
 		Path:        "/v2/accessories/themes",
 		GET:         checkThemes,
 		POST:        installThemes,
-		ReadAccess:  interfaceOpenAccess{Interfaces: []string{"snap-themes-control"}},
-		WriteAccess: interfaceAuthenticatedAccess{Interfaces: []string{"snap-themes-control"}, Polkit: polkitActionManage},
+		ReadAccess:  interfaceOpenAccess{Interfaces: []naming.Interface{"snap-themes-control"}},
+		WriteAccess: interfaceAuthenticatedAccess{Interfaces: []naming.Interface{"snap-themes-control"}, Polkit: polkitActionManage},
 	}
 )
 

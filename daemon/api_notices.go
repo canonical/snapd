@@ -32,7 +32,7 @@ import (
 	"github.com/snapcore/snapd/strutil"
 )
 
-var noticeReadInterfaces = map[state.NoticeType][]string{
+var noticeReadInterfaces = map[state.NoticeType][]naming.Interface{
 	state.ChangeUpdateNotice:                 {"snap-refresh-observe"},
 	state.RefreshInhibitNotice:               {"snap-refresh-observe"},
 	state.SnapRunInhibitNotice:               {"snap-refresh-observe"},
@@ -46,14 +46,14 @@ var (
 		GET:         getNotices,
 		POST:        postNotices,
 		Actions:     []string{"add"},
-		ReadAccess:  interfaceOpenAccess{Interfaces: []string{"snap-refresh-observe", "snap-interfaces-requests-control"}},
+		ReadAccess:  interfaceOpenAccess{Interfaces: []naming.Interface{"snap-refresh-observe", "snap-interfaces-requests-control"}},
 		WriteAccess: openAccess{},
 	}
 
 	noticeCmd = &Command{
 		Path:       "/v2/notices/{id}",
 		GET:        getNotice,
-		ReadAccess: interfaceOpenAccess{Interfaces: []string{"snap-refresh-observe", "snap-interfaces-requests-control"}},
+		ReadAccess: interfaceOpenAccess{Interfaces: []naming.Interface{"snap-refresh-observe", "snap-interfaces-requests-control"}},
 	}
 )
 
@@ -239,7 +239,7 @@ func sanitizeNoticeTypesFilter(queryTypes []string, r *http.Request) ([]state.No
 
 // allowedNoticeTypesForInterface returns a list of notice types that a snap
 // can read with connected interface.
-func allowedNoticeTypesForInterface(iface string) []state.NoticeType {
+func allowedNoticeTypesForInterface(iface naming.Interface) []state.NoticeType {
 	// Populate with notice types the snap can access through its plugged interfaces
 	var types []state.NoticeType
 	for noticeType, allowedInterfaces := range noticeReadInterfaces {

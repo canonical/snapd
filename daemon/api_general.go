@@ -45,6 +45,7 @@ import (
 	"github.com/snapcore/snapd/release"
 	"github.com/snapcore/snapd/sandbox"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/snapdtool"
 )
 
@@ -61,7 +62,7 @@ var (
 		GET:         sysInfo,
 		POST:        sysInfoPost,
 		Actions:     []string{"advise-system-key-mismatch"},
-		ReadAccess:  interfaceOpenAccess{Interfaces: []string{"snap-interfaces-requests-control"}},
+		ReadAccess:  interfaceOpenAccess{Interfaces: []naming.Interface{"snap-interfaces-requests-control"}},
 		WriteAccess: openAccess{},
 	}
 
@@ -80,14 +81,14 @@ var (
 		GET:         getChange,
 		POST:        abortChange,
 		Actions:     []string{"abort"},
-		ReadAccess:  interfaceOpenAccess{Interfaces: []string{"snap-refresh-observe", "ros-snapd-support"}},
+		ReadAccess:  interfaceOpenAccess{Interfaces: []naming.Interface{"snap-refresh-observe", "ros-snapd-support"}},
 		WriteAccess: authenticatedAccess{Polkit: polkitActionManage},
 	}
 
 	stateChangesCmd = &Command{
 		Path:       "/v2/changes",
 		GET:        getChanges,
-		ReadAccess: interfaceOpenAccess{Interfaces: []string{"snap-refresh-observe"}},
+		ReadAccess: interfaceOpenAccess{Interfaces: []naming.Interface{"snap-refresh-observe"}},
 	}
 
 	warningsCmd = &Command{

@@ -26,6 +26,7 @@ import (
 	"github.com/snapcore/snapd/asserts"
 	"github.com/snapcore/snapd/confdb"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 // The confdb interface can be plugged by snaps that want to access specific
@@ -103,7 +104,7 @@ func validateView(view string) error {
 func init() {
 	registerIface(&confdbInterface{
 		commonInterface: commonInterface{
-			name:                 "confdb",
+			name:                 naming.InterfaceConfdb,
 			summary:              confdbSummary,
 			baseDeclarationPlugs: confdbBaseDeclarationPlugs,
 			baseDeclarationSlots: confdbBaseDeclarationSlots,

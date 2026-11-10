@@ -44,6 +44,7 @@ import (
 	"github.com/snapcore/snapd/overlord/snapstate"
 	"github.com/snapcore/snapd/overlord/state"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/systemd"
 	"github.com/snapcore/snapd/testutil"
 )
@@ -180,8 +181,8 @@ func (s *appsSuite) SetUpTest(c *check.C) {
 }
 
 func (s *appsSuite) expectAppsAccess() {
-	s.expectReadAccess(daemon.InterfaceOpenAccess{Interfaces: []string{"ros-snapd-support"}})
-	s.expectWriteAccess(daemon.InterfaceAuthenticatedAccess{Interfaces: []string{"ros-snapd-support"}, Polkit: "io.snapcraft.snapd.manage"})
+	s.expectReadAccess(daemon.InterfaceOpenAccess{Interfaces: []naming.Interface{"ros-snapd-support"}})
+	s.expectWriteAccess(daemon.InterfaceAuthenticatedAccess{Interfaces: []naming.Interface{"ros-snapd-support"}, Polkit: "io.snapcraft.snapd.manage"})
 }
 
 func (s *appsSuite) TestSplitAppName(c *check.C) {

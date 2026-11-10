@@ -37,9 +37,9 @@ import (
 type Repository struct {
 	// Protects the internals from concurrent access.
 	m      sync.Mutex
-	ifaces map[string]Interface
+	ifaces map[naming.Interface]Interface
 	// subset of ifaces that implement HotplugDeviceAdded method
-	hotplugIfaces map[string]Interface
+	hotplugIfaces map[naming.Interface]Interface
 	// indexed by [instanceName][plugName]
 	plugs map[naming.InstanceName]map[string]*snap.PlugInfo
 	slots map[naming.InstanceName]map[string]*snap.SlotInfo
@@ -52,7 +52,7 @@ type Repository struct {
 	appSets map[naming.InstanceName]*SnapAppSet
 	// indexed by [ifaceName1][ifaceName2] indicates that interface "ifaceName1"
 	// cannot be connected if interface "ifaceName2" already has a connection
-	conflictingConnectedInterfaces map[string]map[string]bool
+	conflictingConnectedInterfaces map[naming.Interface]map[naming.Interface]bool
 }
 
 // defaultIfaceDocURLTemplate is used as template for generating the default interface
@@ -62,14 +62,14 @@ const defaultIfaceDocURLTemplate = "https://snapcraft.io/docs/%s-interface"
 // NewRepository creates an empty plug repository.
 func NewRepository() *Repository {
 	repo := &Repository{
-		ifaces:                         make(map[string]Interface),
-		hotplugIfaces:                  make(map[string]Interface),
+		ifaces:                         make(map[naming.Interface]Interface),
+		hotplugIfaces:                  make(map[naming.Interface]Interface),
 		plugs:                          make(map[naming.InstanceName]map[string]*snap.PlugInfo),
 		slots:                          make(map[naming.InstanceName]map[string]*snap.SlotInfo),
 		slotPlugs:                      make(map[*snap.SlotInfo]map[*snap.PlugInfo]*Connection),
 		plugSlots:                      make(map[*snap.PlugInfo]map[*snap.SlotInfo]*Connection),
 		appSets:                        make(map[naming.InstanceName]*SnapAppSet),
-		conflictingConnectedInterfaces: make(map[string]map[string]bool),
+		conflictingConnectedInterfaces: make(map[naming.Interface]map[naming.Interface]bool),
 	}
 
 	return repo
@@ -77,18 +77,18 @@ func NewRepository() *Repository {
 
 func ResetRepository(repo *Repository) {
 	osutil.MustBeTestBinary("cannot use the ResetRepository method outside of tests")
-	repo.ifaces = make(map[string]Interface)
-	repo.hotplugIfaces = make(map[string]Interface)
+	repo.ifaces = make(map[naming.Interface]Interface)
+	repo.hotplugIfaces = make(map[naming.Interface]Interface)
 	repo.plugs = make(map[naming.InstanceName]map[string]*snap.PlugInfo)
 	repo.slots = make(map[naming.InstanceName]map[string]*snap.SlotInfo)
 	repo.slotPlugs = make(map[*snap.SlotInfo]map[*snap.PlugInfo]*Connection)
 	repo.plugSlots = make(map[*snap.PlugInfo]map[*snap.SlotInfo]*Connection)
 	repo.appSets = make(map[naming.InstanceName]*SnapAppSet)
-	repo.conflictingConnectedInterfaces = map[string]map[string]bool{}
+	repo.conflictingConnectedInterfaces = map[naming.Interface]map[naming.Interface]bool{}
 }
 
 // Interface returns an interface with a given name.
-func (r *Repository) Interface(interfaceName string) Interface {
+func (r *Repository) Interface(interfaceName naming.Interface) Interface {
 	r.m.Lock()
 	defer r.m.Unlock()
 
@@ -101,7 +101,7 @@ func (r *Repository) AddInterface(i Interface) error {
 	defer r.m.Unlock()
 
 	interfaceName := i.Name()
-	if err := snap.ValidateInterfaceName(interfaceName); err != nil {
+	if err := interfaceName.Validate(); err != nil {
 		return err
 	}
 	if _, ok := r.ifaces[interfaceName]; ok {
@@ -120,10 +120,10 @@ func (r *Repository) AddInterface(i Interface) error {
 			}
 
 			if r.conflictingConnectedInterfaces[interfaceName] == nil {
-				r.conflictingConnectedInterfaces[interfaceName] = make(map[string]bool)
+				r.conflictingConnectedInterfaces[interfaceName] = make(map[naming.Interface]bool)
 			}
 			if r.conflictingConnectedInterfaces[otherInterfaceName] == nil {
-				r.conflictingConnectedInterfaces[otherInterfaceName] = make(map[string]bool)
+				r.conflictingConnectedInterfaces[otherInterfaceName] = make(map[naming.Interface]bool)
 			}
 			if r.conflictingConnectedInterfaces[interfaceName][otherInterfaceName] {
 				// mutually exclusive connection relation was already defined in one of the
@@ -153,11 +153,11 @@ func (r *Repository) AllInterfaces() []Interface {
 }
 
 // AllHotplugInterfaces returns all interfaces that handle hotplug events.
-func (r *Repository) AllHotplugInterfaces() map[string]Interface {
+func (r *Repository) AllHotplugInterfaces() map[naming.Interface]Interface {
 	r.m.Lock()
 	defer r.m.Unlock()
 
-	ifaces := make(map[string]Interface)
+	ifaces := make(map[naming.Interface]Interface)
 	for _, iface := range r.hotplugIfaces {
 		ifaces[iface.Name()] = iface
 	}
@@ -184,7 +184,7 @@ func (r *Repository) interfaceInfo(iface Interface, opts *InfoOptions) *Info {
 	si := StaticInfoOf(iface)
 	ifaceName := iface.Name()
 	ii := &Info{
-		Name:    ifaceName,
+		Name:    ifaceName.String(),
 		Summary: si.Summary,
 	}
 	if opts != nil && opts.Doc {
@@ -230,9 +230,9 @@ func (r *Repository) Info(opts *InfoOptions) []*Info {
 	defer r.m.Unlock()
 
 	// If necessary compute the set of interfaces with any connections.
-	var connected map[string]bool
+	var connected map[naming.Interface]bool
 	if opts != nil && opts.Connected {
-		connected = make(map[string]bool)
+		connected = make(map[naming.Interface]bool)
 		for _, plugMap := range r.slotPlugs {
 			for plug, conn := range plugMap {
 				if conn != nil {
@@ -253,10 +253,9 @@ func (r *Repository) Info(opts *InfoOptions) []*Info {
 	var names []string
 	if opts == nil || len(opts.Names) == 0 {
 		for _, iface := range r.ifaces {
-			name := iface.Name()
-			if connected == nil || connected[name] {
+			if connected == nil || connected[iface.Name()] {
 				// Optionally filter out interfaces without connections.
-				names = append(names, name)
+				names = append(names, iface.Name().String())
 			}
 		}
 	} else {
@@ -268,8 +267,8 @@ func (r *Repository) Info(opts *InfoOptions) []*Info {
 	// Query each interface we are interested in.
 	infos := make([]*Info, 0, len(names))
 	for _, name := range names {
-		if iface, ok := r.ifaces[name]; ok {
-			if connected == nil || connected[name] {
+		if iface, ok := r.ifaces[naming.Interface(name)]; ok {
+			if connected == nil || connected[iface.Name()] {
 				infos = append(infos, r.interfaceInfo(iface, opts))
 			}
 		}
@@ -293,8 +292,8 @@ func (r *Repository) AddBackend(backend SecurityBackend) error {
 }
 
 // AllPlugs returns all plugs of the given interface.
-// If interfaceName is the empty string, all plugs are returned.
-func (r *Repository) AllPlugs(interfaceName string) []*snap.PlugInfo {
+// If interfaceName is empty, all plugs are returned.
+func (r *Repository) AllPlugs(interfaceName naming.Interface) []*snap.PlugInfo {
 	r.m.Lock()
 	defer r.m.Unlock()
 
@@ -375,8 +374,8 @@ func (r *Repository) Connection(connRef *ConnRef) (*Connection, error) {
 }
 
 // AllSlots returns all slots of the given interface.
-// If interfaceName is the empty string, all slots are returned.
-func (r *Repository) AllSlots(interfaceName string) []*snap.SlotInfo {
+// If interfaceName is empty, all slots are returned.
+func (r *Repository) AllSlots(interfaceName naming.Interface) []*snap.SlotInfo {
 	r.m.Lock()
 	defer r.m.Unlock()
 
@@ -767,7 +766,7 @@ func (r *Repository) connected(instanceName naming.InstanceName, plugOrSlotName 
 }
 
 // ConnectionsForHotplugKey returns all hotplug connections for given interface name and hotplug key.
-func (r *Repository) ConnectionsForHotplugKey(ifaceName string, hotplugKey snap.HotplugKey) ([]*ConnRef, error) {
+func (r *Repository) ConnectionsForHotplugKey(ifaceName naming.Interface, hotplugKey snap.HotplugKey) ([]*ConnRef, error) {
 	r.m.Lock()
 	defer r.m.Unlock()
 
@@ -790,7 +789,7 @@ func (r *Repository) ConnectionsForHotplugKey(ifaceName string, hotplugKey snap.
 
 // SlotForHotplugKey returns a hotplug slot for given interface name and hotplug key or nil
 // if there is no slot.
-func (r *Repository) SlotForHotplugKey(ifaceName string, hotplugKey snap.HotplugKey) (*snap.SlotInfo, error) {
+func (r *Repository) SlotForHotplugKey(ifaceName naming.Interface, hotplugKey snap.HotplugKey) (*snap.SlotInfo, error) {
 	r.m.Lock()
 	defer r.m.Unlock()
 
@@ -809,7 +808,7 @@ func (r *Repository) SlotForHotplugKey(ifaceName string, hotplugKey snap.Hotplug
 
 // UpdateHotplugSlotAttrs updates static attributes of hotplug slot associated with given hotplugkey, and returns the resulting
 // slot. Slots can only be updated if not connected to any plug.
-func (r *Repository) UpdateHotplugSlotAttrs(ifaceName string, hotplugKey snap.HotplugKey, staticAttrs map[string]any) (*snap.SlotInfo, error) {
+func (r *Repository) UpdateHotplugSlotAttrs(ifaceName naming.Interface, hotplugKey snap.HotplugKey, staticAttrs map[string]any) (*snap.SlotInfo, error) {
 	r.m.Lock()
 	defer r.m.Unlock()
 

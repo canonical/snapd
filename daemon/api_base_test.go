@@ -113,11 +113,11 @@ type apiBaseSuite struct {
 	missingChangeRegistrations sync.Map
 }
 
-func addUcrednet(r *http.Request, securityTag string, uid uint32, socket string, ifaces ...string) {
+func addUcrednet(r *http.Request, securityTag string, uid uint32, socket string, ifaces ...naming.Interface) {
 	daemon.AddUcrednetToRequest(r, daemon.NewUcrednet(securityTag, "", uid, socket), ifaces...)
 }
 
-func requestWithUcrednet(ucred *daemon.Ucrednet, ifaces ...string) *http.Request {
+func requestWithUcrednet(ucred *daemon.Ucrednet, ifaces ...naming.Interface) *http.Request {
 	r := &http.Request{}
 	daemon.AddUcrednetToRequest(r, ucred, ifaces...)
 	return r

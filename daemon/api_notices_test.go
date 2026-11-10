@@ -35,6 +35,7 @@ import (
 	"github.com/snapcore/snapd/overlord/snapstate/snapstatetest"
 	"github.com/snapcore/snapd/overlord/state"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/testutil"
 )
 
@@ -50,7 +51,7 @@ func (s *noticesSuite) SetUpTest(c *C) {
 	dirstest.MustMockDefaultLibExecDir(dirs.GlobalRootDir)
 	dirs.SetRootDir(dirs.GlobalRootDir)
 
-	s.expectReadAccess(daemon.InterfaceOpenAccess{Interfaces: []string{"snap-refresh-observe", "snap-interfaces-requests-control"}})
+	s.expectReadAccess(daemon.InterfaceOpenAccess{Interfaces: []naming.Interface{"snap-refresh-observe", "snap-interfaces-requests-control"}})
 	s.expectWriteAccess(daemon.OpenAccess{})
 }
 
@@ -369,7 +370,7 @@ func (s *noticesSuite) TestNoticesFilterTypesForSnapForbidden(c *C) {
 	rsp = s.errorReq(c, req, nil, actionIsExpected)
 	c.Check(rsp.Status, Equals, 403)
 
-	for _, iface := range []string{"snap-themes-control", "snap-interfaces-requests-control"} {
+	for _, iface := range []naming.Interface{"snap-themes-control", "snap-interfaces-requests-control"} {
 		// neither interface gives access to change-update notices.
 		req, err = http.NewRequest("GET", "/v2/notices?types=change-update", nil)
 		c.Assert(err, IsNil)
@@ -748,12 +749,12 @@ func (s *noticesSuite) TestSanitizeNoticeTypesFilterDuplicateDefaultTypes(c *C) 
 		state.NoticeType("bar"),
 		state.NoticeType("baz"),
 	}
-	ifaces := []string{
+	ifaces := []naming.Interface{
 		"abc",
 		"xyz",
 		"123",
 	}
-	fakeNoticeReadInterfaces := map[state.NoticeType][]string{
+	fakeNoticeReadInterfaces := map[state.NoticeType][]naming.Interface{
 		types[0]: {ifaces[0], ifaces[1]},
 		types[1]: {ifaces[1], ifaces[2]},
 		types[2]: {ifaces[2]},
@@ -779,12 +780,12 @@ func (s *noticesSuite) TestNoticeTypesViewableBySnap(c *C) {
 		state.NoticeType("bar"),
 		state.NoticeType("baz"),
 	}
-	ifaces := []string{
+	ifaces := []naming.Interface{
 		"abc",
 		"xyz",
 		"123",
 	}
-	fakeNoticeReadInterfaces := map[state.NoticeType][]string{
+	fakeNoticeReadInterfaces := map[state.NoticeType][]naming.Interface{
 		types[0]: {ifaces[0], ifaces[1]},
 		types[1]: {ifaces[1], ifaces[2]},
 		types[2]: {ifaces[2]},

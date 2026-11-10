@@ -34,6 +34,7 @@ import (
 	"github.com/snapcore/snapd/interfaces/systemd"
 	"github.com/snapcore/snapd/interfaces/udev"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 // TestInterface is a interface for various kind of tests.
@@ -174,17 +175,17 @@ type TestConflictingConnectionInterface struct {
 	TestInterface
 
 	// Support for defining conflicting interface connections.
-	ConflictingConnectedInterfaces []string
+	ConflictingConnectedInterfaces []naming.Interface
 }
 
 // String() returns the same value as Name().
 func (t *TestInterface) String() string {
-	return t.Name()
+	return t.Name().String()
 }
 
 // Name returns the name of the test interface.
-func (t *TestInterface) Name() string {
-	return t.InterfaceName
+func (t *TestInterface) Name() naming.Interface {
+	return naming.Interface(t.InterfaceName)
 }
 
 func (t *TestInterface) StaticInfo() interfaces.StaticInfo {
@@ -635,6 +636,6 @@ func (t *TestSymlinksInterface) TrackedDirectories() []string {
 
 // Support for defining conflicting interface connections.
 
-func (t *TestConflictingConnectionInterface) ConflictsWithOtherConnectedInterfaces() []string {
+func (t *TestConflictingConnectionInterface) ConflictsWithOtherConnectedInterfaces() []naming.Interface {
 	return t.ConflictingConnectedInterfaces
 }

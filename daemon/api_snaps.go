@@ -71,7 +71,7 @@ var (
 			switchCmdAction, holdCmdAction, unholdCmdAction,
 			removeCmdAction, enableCmdAction, disableCmdAction,
 		},
-		ReadAccess:  interfaceOpenAccess{Interfaces: []string{"snap-interfaces-requests-control", "snap-refresh-observe", "desktop-launch"}},
+		ReadAccess:  interfaceOpenAccess{Interfaces: []naming.Interface{"snap-interfaces-requests-control", "snap-refresh-observe", "desktop-launch"}},
 		WriteAccess: authenticatedAccess{Polkit: polkitActionManage},
 	}
 
@@ -85,7 +85,7 @@ var (
 			snapshotCmdAction, removeCmdAction, enableCmdAction,
 			disableCmdAction,
 		},
-		ReadAccess:  interfaceOpenAccess{Interfaces: []string{"snap-refresh-observe", "desktop-launch"}},
+		ReadAccess:  interfaceOpenAccess{Interfaces: []naming.Interface{"snap-refresh-observe", "desktop-launch"}},
 		WriteAccess: authenticatedAccess{Polkit: polkitActionManage},
 	}
 )

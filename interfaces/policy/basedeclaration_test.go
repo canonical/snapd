@@ -32,6 +32,7 @@ import (
 	"github.com/snapcore/snapd/interfaces/policy"
 	"github.com/snapcore/snapd/release"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/snap/snaptest"
 	"github.com/snapcore/snapd/strutil"
 	"github.com/snapcore/snapd/testutil"
@@ -53,7 +54,7 @@ func (s *baseDeclSuite) TearDownSuite(c *C) {
 	s.restoreSanitize()
 }
 
-func (s *baseDeclSuite) connectCand(c *C, iface, slotYaml, plugYaml string) *policy.ConnectCandidate {
+func (s *baseDeclSuite) connectCand(c *C, iface naming.Interface, slotYaml, plugYaml string) *policy.ConnectCandidate {
 	if slotYaml == "" {
 		slotYaml = fmt.Sprintf(`name: slot-snap
 version: 0
@@ -69,8 +70,8 @@ plugs:
 `, iface)
 	}
 
-	slot, _ := ifacetest.MockConnectedSlot(c, slotYaml, nil, iface)
-	plug, _ := ifacetest.MockConnectedPlug(c, plugYaml, nil, iface)
+	slot, _ := ifacetest.MockConnectedSlot(c, slotYaml, nil, iface.String())
+	plug, _ := ifacetest.MockConnectedPlug(c, plugYaml, nil, iface.String())
 
 	return &policy.ConnectCandidate{
 		Plug:            plug,
@@ -79,7 +80,7 @@ plugs:
 	}
 }
 
-func (s *baseDeclSuite) installSlotCand(c *C, iface string, snapType snap.Type, yaml string) *policy.InstallCandidate {
+func (s *baseDeclSuite) installSlotCand(c *C, iface naming.Interface, snapType snap.Type, yaml string) *policy.InstallCandidate {
 	if yaml == "" {
 		yaml = fmt.Sprintf(`name: install-slot-snap
 version: 0
@@ -95,7 +96,7 @@ slots:
 	}
 }
 
-func (s *baseDeclSuite) installPlugCand(c *C, iface string, snapType snap.Type, yaml string) *policy.InstallCandidate {
+func (s *baseDeclSuite) installPlugCand(c *C, iface naming.Interface, snapType snap.Type, yaml string) *policy.InstallCandidate {
 	if yaml == "" {
 		yaml = fmt.Sprintf(`name: install-plug-snap
 version: 0
@@ -142,7 +143,7 @@ func (s *baseDeclSuite) TestAutoConnection(c *C) {
 
 	// these have more complex or in flux policies and have their
 	// own separate tests
-	snowflakes := map[string]bool{
+	snowflakes := map[naming.Interface]bool{
 		"content":                  true,
 		"core-support":             true,
 		"cuda-driver-libs":         true,
@@ -167,7 +168,7 @@ func (s *baseDeclSuite) TestAutoConnection(c *C) {
 	}
 
 	// these simply auto-connect, anything else doesn't
-	autoconnect := map[string]bool{
+	autoconnect := map[naming.Interface]bool{
 		"accel":                   true,
 		"audio-playback":          true,
 		"browser-support":         true,
@@ -194,7 +195,7 @@ func (s *baseDeclSuite) TestAutoConnection(c *C) {
 			continue
 		}
 		expected := autoconnect[iface.Name()]
-		comm := Commentf(iface.Name())
+		comm := Commentf(iface.Name().String())
 
 		// check base declaration
 		cand := s.connectCand(c, iface.Name(), "", "")
@@ -212,7 +213,7 @@ func (s *baseDeclSuite) TestAutoConnectionImplicitSlotOnly(c *C) {
 	all := builtin.Interfaces()
 
 	// these auto-connect only with an implicit slot
-	autoconnect := map[string]bool{
+	autoconnect := map[naming.Interface]bool{
 		"desktop":                true,
 		"screen-inhibit-control": true,
 		"upower-observe":         true,
@@ -222,7 +223,7 @@ func (s *baseDeclSuite) TestAutoConnectionImplicitSlotOnly(c *C) {
 		if !autoconnect[iface.Name()] {
 			continue
 		}
-		comm := Commentf(iface.Name())
+		comm := Commentf(iface.Name().String())
 
 		// check base declaration
 		cand := s.connectCand(c, iface.Name(), fmt.Sprintf(`name: snapd
@@ -242,7 +243,7 @@ func (s *baseDeclSuite) TestAutoConnectPlugSlot(c *C) {
 
 	// these have more complex or in flux policies and have their
 	// own separate tests
-	snowflakes := map[string]bool{
+	snowflakes := map[naming.Interface]bool{
 		"classic-support": true,
 		"content":         true,
 		"cups-control":    true,
@@ -776,7 +777,7 @@ plugs:
 
 	all := builtin.Interfaces()
 	// these are a mixture interfaces that the snap plugs
-	plugged := map[string]bool{
+	plugged := map[naming.Interface]bool{
 		"network-bind":          true,
 		"network-control":       true,
 		"kernel-module-control": true,
@@ -805,7 +806,7 @@ plugs:
 // ATM a nil entry means even stricter rules that would need be tested
 // separately and whose implementation is in flux for now
 var (
-	slotInstallation = map[string][]string{
+	slotInstallation = map[naming.Interface][]string{
 		// other
 		"adb-support":               {"core"},
 		"audio-playback":            {"app", "core"},
@@ -905,7 +906,7 @@ var (
 		"vulkan-driver-libs":       nil,
 	}
 
-	restrictedPlugInstallation = map[string][]string{
+	restrictedPlugInstallation = map[naming.Interface][]string{
 		"core-support": {"core"},
 	}
 
@@ -1077,7 +1078,7 @@ slots:
 func (s *baseDeclSuite) TestPlugInstallation(c *C) {
 	all := builtin.Interfaces()
 
-	restricted := map[string]bool{
+	restricted := map[naming.Interface]bool{
 		"auditd-support":                   true,
 		"block-devices":                    true,
 		"checkbox-support":                 true,
@@ -1182,7 +1183,7 @@ func (s *baseDeclSuite) TestConnection(c *C) {
 
 	// connecting with these interfaces needs to be allowed on
 	// case-by-case basis
-	noconnect := map[string]bool{
+	noconnect := map[naming.Interface]bool{
 		"content":                   true,
 		"cups":                      true,
 		"custom-device":             true,
@@ -1213,7 +1214,7 @@ func (s *baseDeclSuite) TestConnection(c *C) {
 
 	for _, iface := range all {
 		expected := !noconnect[iface.Name()]
-		comm := Commentf(iface.Name())
+		comm := Commentf(iface.Name().String())
 
 		// check base declaration
 		cand := s.connectCand(c, iface.Name(), "", "")
@@ -1231,7 +1232,7 @@ func (s *baseDeclSuite) TestConnectionImplicitSlotOnly(c *C) {
 	all := builtin.Interfaces()
 
 	// these allow connect only with an implicit slot
-	autoconnect := map[string]bool{
+	autoconnect := map[naming.Interface]bool{
 		"desktop":                true,
 		"qualcomm-ipc-router":    true,
 		"screen-inhibit-control": true,
@@ -1242,7 +1243,7 @@ func (s *baseDeclSuite) TestConnectionImplicitSlotOnly(c *C) {
 		if !autoconnect[iface.Name()] {
 			continue
 		}
-		comm := Commentf(iface.Name())
+		comm := Commentf(iface.Name().String())
 
 		// check base declaration
 		cand := s.connectCand(c, iface.Name(), fmt.Sprintf(`name: snapd
@@ -1264,7 +1265,7 @@ func (s *baseDeclSuite) TestConnectionOnClassic(c *C) {
 
 	// connecting with these interfaces needs to be allowed on
 	// case-by-case basis when not on classic
-	noconnect := map[string]bool{
+	noconnect := map[naming.Interface]bool{
 		"audio-record":    true,
 		"modem-manager":   true,
 		"network-manager": true,
@@ -1279,7 +1280,7 @@ func (s *baseDeclSuite) TestConnectionOnClassic(c *C) {
 				continue
 			}
 			expected := onClassic
-			comm := Commentf(iface.Name())
+			comm := Commentf(iface.Name().String())
 
 			// check base declaration
 			cand := s.connectCand(c, iface.Name(), "", "")
@@ -1317,7 +1318,7 @@ func (s *baseDeclSuite) TestConnectionImplicitOnClassicOrAppSnap(c *C) {
 	//
 	// connecting with these interfaces needs to be allowed on
 	// case-by-case basis when not on classic
-	ifaces := map[string]bool{
+	ifaces := map[naming.Interface]bool{
 		"audio-playback":  true,
 		"audio-record":    true,
 		"cups-control":    true,
@@ -1331,7 +1332,7 @@ func (s *baseDeclSuite) TestConnectionImplicitOnClassicOrAppSnap(c *C) {
 		if !ifaces[iface.Name()] {
 			continue
 		}
-		comm := Commentf(iface.Name())
+		comm := Commentf(iface.Name().String())
 
 		// verify the interface is setup as expected wrt
 		// implicitOnCore, implicitOnClassic, no plugs and has
@@ -1396,7 +1397,7 @@ func (s *baseDeclSuite) TestValidity(c *C) {
 	// these interfaces have rules both for the slots and plugs side
 	// given how the rules work this can be delicate,
 	// listed here to make sure that was a conscious decision
-	bothSides := map[string]bool{
+	bothSides := map[naming.Interface]bool{
 		"auditd-support":                   true,
 		"block-devices":                    true,
 		"audio-playback":                   true,

@@ -1724,7 +1724,7 @@ var isSnapVerified = func(st *state.State, snapID string) bool {
 	return acc.Validation() == "verified"
 }
 
-func getAllowOptionAsString(inter string, tr *config.Transaction) (string, error) {
+func getAllowOptionAsString(inter naming.Interface, tr *config.Transaction) (string, error) {
 	var value any
 	option := fmt.Sprintf("interface.%s.allow-auto-connection", inter)
 	err := tr.Get("core", option, &value)
@@ -2430,12 +2430,12 @@ func (m *InterfaceManager) doHotplugAddSlot(task *state.Task, _ *tomb.Tomb) erro
 	}
 
 	// New slot.
-	slotName := hotplugSlotName(hotplugKey, systemSnap.InstanceName(), proposedSlot.Name, iface.Name(), &devinfo, m.repo, stateSlots)
+	slotName := hotplugSlotName(hotplugKey, systemSnap.InstanceName(), proposedSlot.Name, iface.Name().String(), &devinfo, m.repo, stateSlots)
 	newSlot := &snap.SlotInfo{
 		Name:       slotName,
 		Label:      proposedSlot.Label,
 		Snap:       systemSnap,
-		Interface:  iface.Name(),
+		Interface:  naming.Interface(iface.Name()),
 		Attrs:      proposedSlot.Attrs,
 		HotplugKey: hotplugKey,
 	}

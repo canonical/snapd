@@ -23,10 +23,17 @@ import (
 	"github.com/snapcore/snapd/interfaces/apparmor"
 	prompting_errors "github.com/snapcore/snapd/interfaces/prompting/errors"
 	"github.com/snapcore/snapd/sandbox/apparmor/notify"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 var (
-	apparmorInterfaceForMetadataTag = apparmor.InterfaceForMetadataTag
+	// apparmorInterfaceForMetadataTag wraps apparmor.InterfaceForMetadataTag,
+	// which deals in plain strings as tags come from the kernel, to return
+	// a typed interface name.
+	apparmorInterfaceForMetadataTag = func(tag string) (naming.Interface, bool) {
+		iface, ok := apparmor.InterfaceForMetadataTag(tag)
+		return naming.Interface(iface), ok
+	}
 )
 
 // interfaceFromTagsets returns the interface associated with all of the given
@@ -43,7 +50,7 @@ var (
 //
 // If one interface is associated with tags in the tagsets but those tags are
 // not found in every tagset, then returns ErrNoCommonInterface.
-func interfaceFromTagsets(tagsets notify.TagsetMap) (iface string, err error) {
+func interfaceFromTagsets(tagsets notify.TagsetMap) (iface naming.Interface, err error) {
 	if len(tagsets) == 0 {
 		return "", prompting_errors.ErrNoInterfaceTags
 	}
@@ -52,15 +59,15 @@ func interfaceFromTagsets(tagsets notify.TagsetMap) (iface string, err error) {
 	for _, tagset := range tagsets {
 		thisPermHasNoInterfaces := true
 		for _, tag := range tagset {
-			tagIface, ok := apparmorInterfaceForMetadataTag(tag)
+			ifaceTag, ok := apparmorInterfaceForMetadataTag(tag)
 			if !ok {
 				continue
 			}
-			if iface != "" && tagIface != iface {
+			if iface != "" && ifaceTag != iface {
 				// We already saw a different interface
 				return "", prompting_errors.ErrMultipleInterfaces
 			}
-			iface = tagIface
+			iface = ifaceTag
 			thisPermHasNoInterfaces = false
 		}
 		if thisPermHasNoInterfaces {

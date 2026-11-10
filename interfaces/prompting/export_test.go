@@ -20,6 +20,7 @@
 package prompting
 
 import (
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/testutil"
 )
 
@@ -41,6 +42,6 @@ var (
 	AbstractPermissionsToAppArmorPermissions   = abstractPermissionsToAppArmorPermissions
 )
 
-func MockApparmorInterfaceForMetadataTag(f func(tag string) (string, bool)) (restore func()) {
+func MockApparmorInterfaceForMetadataTag(f func(tag string) (naming.Interface, bool)) (restore func()) {
 	return testutil.Mock(&apparmorInterfaceForMetadataTag, f)
 }

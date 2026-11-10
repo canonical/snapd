@@ -42,6 +42,7 @@ import (
 	"github.com/snapcore/snapd/release"
 	"github.com/snapcore/snapd/secboot"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 type systemsReadAccess struct {
@@ -51,7 +52,7 @@ func (a systemsReadAccess) CheckAccess(d *Daemon, r *http.Request, ucred *ucredn
 	query := r.URL.Query()
 	if query.Get("running") == "true" {
 		return interfaceRootAccess{
-			Interfaces: []string{"snap-fde-control"},
+			Interfaces: []naming.Interface{"snap-fde-control"},
 			Polkit:     polkitActionManageFDE,
 		}.CheckAccess(d, r, ucred, user, rec)
 	}
@@ -73,15 +74,15 @@ var systemsCmd = &Command{
 	WriteAccess: byActionAccess{
 		ByAction: map[string]accessChecker{
 			"fix-encryption-support": interfaceRootAccess{
-				Interfaces: []string{"snap-fde-control"},
+				Interfaces: []naming.Interface{"snap-fde-control"},
 				Polkit:     polkitActionManageFDE,
 			},
 			"generate-recovery-key": interfaceRootAccess{
-				Interfaces: []string{"snap-fde-control"},
+				Interfaces: []naming.Interface{"snap-fde-control"},
 				Polkit:     polkitActionManageFDE,
 			},
 			"reprovision": interfaceRootAccess{
-				Interfaces: []string{"snap-fde-control"},
+				Interfaces: []naming.Interface{"snap-fde-control"},
 				Polkit:     polkitActionManageFDE,
 			},
 		},

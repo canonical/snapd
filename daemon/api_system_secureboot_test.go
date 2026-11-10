@@ -32,6 +32,7 @@ import (
 	"github.com/snapcore/snapd/daemon"
 	"github.com/snapcore/snapd/overlord/fdestate"
 	"github.com/snapcore/snapd/overlord/state"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 var _ = Suite(&systemSecurebootSuite{})
@@ -45,7 +46,7 @@ func (s *systemSecurebootSuite) SetUpTest(c *C) {
 
 	s.expectRootAccess()
 	s.expectWriteAccess(daemon.InterfaceProviderRootAccess{
-		Interfaces: []string{"fwupd"},
+		Interfaces: []naming.Interface{"fwupd"},
 	})
 
 	s.AddCleanup(daemon.MockFdestateEFISecurebootDBUpdatePrepare(func(st *state.State, db fdestate.EFISecurebootKeyDatabase, payloads [][]byte) error {

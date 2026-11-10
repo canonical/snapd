@@ -24,14 +24,15 @@ import (
 	"time"
 
 	"github.com/snapcore/snapd/release"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 // BaseDeclaration holds a base-declaration assertion, declaring the policies
 // (to start with interface ones) applying to all snaps of a series.
 type BaseDeclaration struct {
 	AssertionBase
-	plugRules map[string]*PlugRule
-	slotRules map[string]*SlotRule
+	plugRules map[naming.Interface]*PlugRule
+	slotRules map[naming.Interface]*SlotRule
 	timestamp time.Time
 }
 
@@ -47,13 +48,13 @@ func (basedcl *BaseDeclaration) Timestamp() time.Time {
 
 // PlugRule returns the plug-side rule about the given interface if one was
 // included in the plugs stanza of the declaration, otherwise it returns nil.
-func (basedcl *BaseDeclaration) PlugRule(interfaceName string) *PlugRule {
+func (basedcl *BaseDeclaration) PlugRule(interfaceName naming.Interface) *PlugRule {
 	return basedcl.plugRules[interfaceName]
 }
 
 // SlotRule returns the slot-side rule about the given interface if one was
 // included in the slots stanza of the declaration, otherwise it returns nil.
-func (basedcl *BaseDeclaration) SlotRule(interfaceName string) *SlotRule {
+func (basedcl *BaseDeclaration) SlotRule(interfaceName naming.Interface) *SlotRule {
 	return basedcl.slotRules[interfaceName]
 }
 
@@ -69,14 +70,14 @@ func (basedcl *BaseDeclaration) CheckConsistency(db RODatabase, acck *AccountKey
 var _ ConsistencyChecker = (*BaseDeclaration)(nil)
 
 func assembleBaseDeclaration(assert AssertionBase) (Assertion, error) {
-	var plugRules map[string]*PlugRule
+	var plugRules map[naming.Interface]*PlugRule
 	plugs, err := checkMap(assert.headers, "plugs")
 	if err != nil {
 		return nil, err
 	}
 	if plugs != nil {
-		plugRules = make(map[string]*PlugRule, len(plugs))
-		err := compilePlugRules(plugs, func(iface string, rule *PlugRule) {
+		plugRules = make(map[naming.Interface]*PlugRule, len(plugs))
+		err := compilePlugRules(plugs, func(iface naming.Interface, rule *PlugRule) {
 			plugRules[iface] = rule
 		})
 		if err != nil {
@@ -84,14 +85,14 @@ func assembleBaseDeclaration(assert AssertionBase) (Assertion, error) {
 		}
 	}
 
-	var slotRules map[string]*SlotRule
+	var slotRules map[naming.Interface]*SlotRule
 	slots, err := checkMap(assert.headers, "slots")
 	if err != nil {
 		return nil, err
 	}
 	if slots != nil {
-		slotRules = make(map[string]*SlotRule, len(slots))
-		err := compileSlotRules(slots, func(iface string, rule *SlotRule) {
+		slotRules = make(map[naming.Interface]*SlotRule, len(slots))
+		err := compileSlotRules(slots, func(iface naming.Interface, rule *SlotRule) {
 			slotRules[iface] = rule
 		})
 		if err != nil {

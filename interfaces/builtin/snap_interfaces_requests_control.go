@@ -23,6 +23,7 @@ import (
 	"fmt"
 
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 const snapPromptingControlSummary = `allows use of snapd's prompting API and access to prompting-related notice types`
@@ -98,7 +99,7 @@ func (iface *requestsControlInterface) BeforePreparePlug(plug *snap.PlugInfo) er
 func init() {
 	registerIface(&requestsControlInterface{
 		commonInterface{
-			name:                  "snap-interfaces-requests-control",
+			name:                  naming.InterfaceSnapInterfacesRequestsControl,
 			summary:               snapPromptingControlSummary,
 			implicitOnCore:        true,
 			implicitOnClassic:     true,

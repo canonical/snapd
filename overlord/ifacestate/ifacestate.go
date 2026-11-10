@@ -619,7 +619,7 @@ func InterfacesRequestsControlHandlerServices(st *state.State) ([]*snap.AppInfo,
 	var handlers []*snap.AppInfo
 
 	for connId, connState := range conns {
-		if connState.Interface != "snap-interfaces-requests-control" || !connState.Active() {
+		if connState.Interface != naming.InterfaceSnapInterfacesRequestsControl || !connState.Active() {
 			continue
 		}
 

@@ -27,6 +27,7 @@ import (
 
 	"github.com/snapcore/snapd/daemon"
 	"github.com/snapcore/snapd/overlord/hookstate/ctlcmd"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 var _ = Suite(&accessoriesSuite{})
@@ -36,7 +37,7 @@ type accessoriesSuite struct {
 }
 
 func (s *accessoriesSuite) expectThemesAccess() {
-	s.expectReadAccess(daemon.InterfaceOpenAccess{Interfaces: []string{"snap-themes-control"}})
+	s.expectReadAccess(daemon.InterfaceOpenAccess{Interfaces: []naming.Interface{"snap-themes-control"}})
 }
 
 func (s *accessoriesSuite) TestChangeInfo(c *C) {

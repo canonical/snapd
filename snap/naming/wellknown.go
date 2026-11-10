@@ -56,6 +56,14 @@ func WellKnownSnapID(snapName string) string {
 	return wellKnownSnapIDs[snapName]
 }
 
+const (
+	// InterfaceConfdb is the name of the well-known confdb interface.
+	InterfaceConfdb = Interface("confdb")
+	// InterfaceSnapInterfacesRequestsControl is the name of the well-known
+	// snap-interfaces-requests-control interface.
+	InterfaceSnapInterfacesRequestsControl = Interface("snap-interfaces-requests-control")
+)
+
 func UseStagingIDs(staging bool) (restore func()) {
 	old := wellKnownSnapIDs
 	if staging {

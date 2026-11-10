@@ -42,6 +42,7 @@ import (
 	"github.com/snapcore/snapd/sandbox/apparmor"
 	"github.com/snapcore/snapd/sandbox/apparmor/notify"
 	"github.com/snapcore/snapd/sandbox/apparmor/notify/listener"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/testutil"
 )
 
@@ -292,7 +293,7 @@ func (*listenerSuite) TestRunSimple(c *C) {
 		notify.FilePermission(0b0010): notify.MetadataTags{"tag3"},
 		notify.FilePermission(0b0001): notify.MetadataTags{"tag4"},
 	}
-	iface := "home"
+	iface := naming.Interface("home")
 
 	// simulate user only explicitly giving permission for read
 	response := []string{"read"}

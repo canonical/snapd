@@ -31,6 +31,7 @@ import (
 	"github.com/snapcore/snapd/daemon"
 	"github.com/snapcore/snapd/overlord/snapstate/backend"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/testutil"
 )
 
@@ -41,7 +42,7 @@ type iconsSuite struct {
 }
 
 func (s *iconsSuite) expectIconsReadAccess() {
-	s.expectReadAccess(daemon.InterfaceOpenAccess{Interfaces: []string{"desktop-launch", "snap-interfaces-requests-control", "snap-refresh-observe"}})
+	s.expectReadAccess(daemon.InterfaceOpenAccess{Interfaces: []naming.Interface{"desktop-launch", "snap-interfaces-requests-control", "snap-refresh-observe"}})
 }
 
 func (s *iconsSuite) TestSnapIconGet(c *check.C) {

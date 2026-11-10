@@ -200,19 +200,19 @@ func (s *RepositorySuite) TestAddInterfaceInvalidName(c *C) {
 func (s *RepositorySuite) TestAddInterfaceConflictingConnectedInterfacesErrors(c *C) {
 	iface1 := &ifacetest.TestConflictingConnectionInterface{
 		TestInterface:                  ifacetest.TestInterface{InterfaceName: "interface-1"},
-		ConflictingConnectedInterfaces: []string{"interface-2", "interface-3"},
+		ConflictingConnectedInterfaces: []naming.Interface{"interface-2", "interface-3"},
 	}
 	iface2 := &ifacetest.TestConflictingConnectionInterface{
 		TestInterface:                  ifacetest.TestInterface{InterfaceName: "interface-2"},
-		ConflictingConnectedInterfaces: []string{"interface-1"},
+		ConflictingConnectedInterfaces: []naming.Interface{"interface-1"},
 	}
 	iface3 := &ifacetest.TestConflictingConnectionInterface{
 		TestInterface:                  ifacetest.TestInterface{InterfaceName: "interface-3"},
-		ConflictingConnectedInterfaces: []string{"interface-2", "interface-4"},
+		ConflictingConnectedInterfaces: []naming.Interface{"interface-2", "interface-4"},
 	}
 	iface4 := &ifacetest.TestConflictingConnectionInterface{
 		TestInterface:                  ifacetest.TestInterface{InterfaceName: "interface-4"},
-		ConflictingConnectedInterfaces: []string{"interface-4"},
+		ConflictingConnectedInterfaces: []naming.Interface{"interface-4"},
 	}
 
 	c.Check(s.testRepo.AddInterface(iface1), IsNil)
@@ -1139,7 +1139,7 @@ func (s *RepositorySuite) TestConnectFailsWhenSlotAndPlugAreIncompatible(c *C) {
 func (s *RepositorySuite) TestConnectFailsForConflictingInterfaceConnections(c *C) {
 	conflictingInterface := &ifacetest.TestConflictingConnectionInterface{
 		TestInterface:                  ifacetest.TestInterface{InterfaceName: "conflicting-interface"},
-		ConflictingConnectedInterfaces: []string{"interface"},
+		ConflictingConnectedInterfaces: []naming.Interface{"interface"},
 	}
 	err := s.testRepo.AddInterface(conflictingInterface)
 	c.Assert(err, IsNil)
@@ -1602,7 +1602,7 @@ slots:
 	candidateSlots, arities := repo.AutoConnectCandidateSlots("consumer", "auto", policyCheck)
 	c.Assert(candidateSlots, HasLen, 1)
 	c.Check(candidateSlots[0].Snap.InstanceName().String(), Equals, "producer")
-	c.Check(candidateSlots[0].Interface, Equals, "auto")
+	c.Check(string(candidateSlots[0].Interface), Equals, "auto")
 	c.Check(candidateSlots[0].Name, Equals, "auto")
 	c.Assert(arities, HasLen, 1)
 	c.Check(arities[0].SlotsPerPlugAny(), Equals, false)
@@ -1610,7 +1610,7 @@ slots:
 	candidatePlugs := repo.AutoConnectCandidatePlugs("producer", "auto", policyCheck)
 	c.Assert(candidatePlugs, HasLen, 1)
 	c.Check(candidatePlugs[0].Snap.InstanceName().String(), Equals, "consumer")
-	c.Check(candidatePlugs[0].Interface, Equals, "auto")
+	c.Check(string(candidatePlugs[0].Interface), Equals, "auto")
 	c.Check(candidatePlugs[0].Name, Equals, "auto")
 }
 
@@ -1661,7 +1661,7 @@ plugs:
 	candidateSlots, arities := repo.AutoConnectCandidateSlots("consumer1", "auto", policyCheck)
 	c.Assert(candidateSlots, HasLen, 1)
 	c.Check(candidateSlots[0].Snap.InstanceName().String(), Equals, "producer")
-	c.Check(candidateSlots[0].Interface, Equals, "auto")
+	c.Check(string(candidateSlots[0].Interface), Equals, "auto")
 	c.Check(candidateSlots[0].Name, Equals, "auto")
 	c.Assert(arities, HasLen, 1)
 	c.Check(arities[0].SlotsPerPlugAny(), Equals, false)
@@ -1669,7 +1669,7 @@ plugs:
 	candidateSlots, arities = repo.AutoConnectCandidateSlots("consumer2", "auto", policyCheck)
 	c.Assert(candidateSlots, HasLen, 1)
 	c.Check(candidateSlots[0].Snap.InstanceName().String(), Equals, "producer")
-	c.Check(candidateSlots[0].Interface, Equals, "auto")
+	c.Check(string(candidateSlots[0].Interface), Equals, "auto")
 	c.Check(candidateSlots[0].Name, Equals, "auto")
 	c.Assert(arities, HasLen, 1)
 	c.Check(arities[0].SlotsPerPlugAny(), Equals, true)
@@ -1725,7 +1725,7 @@ plugs:
 	c.Assert(candidateSlots, HasLen, 2)
 	c.Assert(arities, HasLen, 2)
 	for i, candSlot := range candidateSlots {
-		c.Check(candSlot.Interface, Equals, "auto")
+		c.Check(string(candSlot.Interface), Equals, "auto")
 		c.Check(candSlot.Name, Equals, "auto")
 		producerName := candSlot.Snap.InstanceName().String()
 		// SideArities match
