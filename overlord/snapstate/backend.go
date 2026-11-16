@@ -125,6 +125,7 @@ type managerBackend interface {
 	DiscardSnapNamespace(instanceName naming.InstanceName) error
 	DiscardLockedSnapNamespace(instanceName naming.InstanceName) error
 	RemoveSnapInhibitLock(instanceName naming.InstanceName, stateUnlocker runinhibit.Unlocker) error
+	RemoveSnapFreezerCgroup(instanceName naming.InstanceName, stateUnlocker func() (relock func())) error
 	RemoveAllSnapAppArmorProfiles() error
 	RemoveKernelSnapSetup(instanceName naming.InstanceName, rev snap.Revision, meter progress.Meter) error
 
