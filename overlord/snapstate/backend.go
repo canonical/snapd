@@ -82,6 +82,7 @@ type StoreService interface {
 	CleanupDownloadArtifacts(targetFn string, dl *snap.DownloadInfo) error
 
 	ExchangeMessages(ctx context.Context, req *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error)
+	UploadConfdbControl(ctx context.Context, cc *asserts.ConfdbControl) error
 }
 
 type managerBackend interface {

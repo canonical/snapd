@@ -1,6 +1,6 @@
 // -*- Mode: Go; indent-tabs-mode: t -*-
 /*
- * Copyright (C) 2023-2024 Canonical Ltd
+ * Copyright (C) 2023-2026 Canonical Ltd
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -871,6 +871,17 @@ func (s *confdbControlSuite) prereqs(c *C) {
 	s.st.Unlock()
 }
 
+func (s *confdbControlSuite) uploadChanges() []*state.Change {
+	var chgs []*state.Change
+	for _, chg := range s.st.Changes() {
+		if chg.Kind() == "upload-confdb-control" {
+			chgs = append(chgs, chg)
+		}
+	}
+
+	return chgs
+}
+
 func (s *confdbControlSuite) TestConfdbFlagNotEnabled(c *C) {
 	req, err := http.NewRequest("POST", "/v2/confdb", nil)
 	c.Assert(err, IsNil)
@@ -940,6 +951,13 @@ func (s *confdbControlSuite) TestConfdbControlActionOK(c *C) {
 	cc := a.(*asserts.ConfdbControl)
 	ctrl := cc.Control()
 	c.Check(ctrl.Groups(), DeepEquals, []any{jane})
+
+	chgs := s.uploadChanges()
+	c.Assert(chgs, HasLen, 1)
+	tasks := chgs[0].Tasks()
+	c.Assert(tasks, HasLen, 1)
+	c.Check(tasks[0].Kind(), Equals, "upload-confdb-control")
+	c.Check(tasks[0].Status(), Equals, state.DoStatus)
 	s.st.Unlock()
 }
 
@@ -954,6 +972,10 @@ func (s *confdbControlSuite) TestConfdbControlActionSigningErr(c *C) {
 	rspe := s.errorReq(c, req, nil, actionIsExpected)
 	c.Check(rspe.Status, Equals, 500)
 	c.Check(rspe.Message, Equals, "cannot sign confdb-control without device key")
+
+	s.st.Lock()
+	defer s.st.Unlock()
+	c.Check(s.uploadChanges(), HasLen, 0)
 }
 
 func (s *confdbControlSuite) TestConfdbControlActionAckErr(c *C) {
@@ -1000,6 +1022,10 @@ func (s *confdbControlSuite) TestConfdbControlActionAckErr(c *C) {
 		Equals,
 		`cannot check no-authority assertion type "confdb-control": confdb-control's signing key doesn't match the device key`,
 	)
+
+	s.st.Lock()
+	defer s.st.Unlock()
+	c.Check(s.uploadChanges(), HasLen, 0)
 }
 
 func (s *confdbControlSuite) TestConfdbControlActionInvalidRequest(c *C) {
@@ -1032,5 +1058,9 @@ func (s *confdbControlSuite) TestConfdbControlActionInvalidRequest(c *C) {
 		rspe := s.errorReq(c, req, nil, actionExpectedBool(!strings.Contains(tc.errMsg, "unknown action")))
 		c.Check(rspe.Status, Equals, 400)
 		c.Check(rspe.Message, Equals, tc.errMsg)
+
+		s.st.Lock()
+		c.Check(s.uploadChanges(), HasLen, 0)
+		s.st.Unlock()
 	}
 }

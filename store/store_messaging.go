@@ -1,7 +1,7 @@
 // -*- Mode: Go; indent-tabs-mode: t -*-
 
 /*
- * Copyright (C) 2025 Canonical Ltd
+ * Copyright (C) 2025-2026 Canonical Ltd
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -25,10 +25,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/snapcore/snapd/asserts"
 )
 
 const (
-	messagesEndpointPath = "v2/messages"
+	messagesEndpointPath      = "v2/messages"
+	confdbControlEndpointPath = "v2/messages/confdb-control"
 )
 
 // MessageExchangeRequest contains parameters for polling & sending messages to the Store.
@@ -119,6 +122,7 @@ func (s *Store) ExchangeMessages(ctx context.Context, req *MessageExchangeReques
 		ContentType: jsonContentType,
 		Data:        reqData,
 		Accept:      jsonContentType,
+		APILevel:    apiV2Endps,
 	}
 
 	var resp MessageExchangeResponse
@@ -137,4 +141,49 @@ func (s *Store) ExchangeMessages(ctx context.Context, req *MessageExchangeReques
 	}
 
 	return &resp, nil
+}
+
+// UploadConfdbControl calls the store's /v2/messages/confdb-control endpoint to
+// upload the device's confdb-control assertion.
+func (s *Store) UploadConfdbControl(ctx context.Context, cc *asserts.ConfdbControl) error {
+	if cc == nil {
+		return fmt.Errorf("confdb-control assertion cannot be nil")
+	}
+
+	reqData, err := json.Marshal(struct {
+		Assertion string `json:"assertion"`
+	}{Assertion: string(asserts.Encode(cc))})
+	if err != nil {
+		return fmt.Errorf("cannot marshal confdb-control upload: %w", err)
+	}
+
+	url, err := s.endpointURL(confdbControlEndpointPath, nil)
+	if err != nil {
+		return fmt.Errorf("cannot build confdb-control endpoint URL: %w", err)
+	}
+
+	reqOptions := &requestOptions{
+		Method:      "POST",
+		URL:         url,
+		ContentType: jsonContentType,
+		Data:        reqData,
+		Accept:      jsonContentType,
+		APILevel:    apiV2Endps,
+	}
+
+	var errResp messageQueueError
+	httpResp, err := s.retryRequestDecodeJSON(ctx, reqOptions, nil, nil, &errResp)
+	if err != nil {
+		return fmt.Errorf("cannot upload confdb-control assertion: %w", err)
+	}
+
+	if httpResp.StatusCode != 200 {
+		if len(errResp.ErrorList) > 0 {
+			return fmt.Errorf("cannot upload confdb-control assertion: %w (status: %d)", &errResp, httpResp.StatusCode)
+		}
+
+		return respToError(httpResp, "upload confdb-control assertion")
+	}
+
+	return nil
 }
