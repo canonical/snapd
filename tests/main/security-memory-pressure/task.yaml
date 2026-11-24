@@ -1,0 +1,40 @@
+summary: A snap can arm PSI triggers on its own cgroup's memory pressure
+
+details: |
+    The kernel signals a PSI trigger armed on a cgroup's memory.pressure
+    when the cgroup stalls on memory, so an app can shed memory early
+    instead of polling. Arming one means opening the file for writing.
+    Check that a strictly confined snap can read and arm its own
+    memory.pressure, and cannot reach the pressure of the slice above it.
+
+systems:
+    # PSI and cgroup v2 are required.
+    - -ubuntu-14.04-*
+    - -ubuntu-16.04-*
+    - -ubuntu-18.04-*
+
+skip:
+    - reason: The system does not have strict confinement
+      if: |
+        [ "$(snap debug confinement)" != strict ]
+    - reason: The kernel does not expose PSI
+      if: |
+        ! [ -r /proc/pressure/memory ]
+
+prepare: |
+    "$TESTSTOOLS"/snaps-state install-local test-snapd-sh
+
+execute: |
+    #shellcheck disable=SC2016
+    own='f=/sys/fs/cgroup$(sed -n "s/^0:://p" /proc/self/cgroup)/memory.pressure'
+
+    echo "The snap can read its own memory pressure"
+    test-snapd-sh.sh -c "$own; cat \$f" | MATCH '^some avg10='
+
+    echo "The snap can arm a trigger on it"
+    test-snapd-sh.sh -c "$own; exec 3<>\$f && printf 'some 150000 2000000' >&3 && echo armed" | MATCH '^armed$'
+
+    echo "The snap cannot reach the pressure of its parent slice"
+    #shellcheck disable=SC2016
+    parent='f=$(dirname /sys/fs/cgroup$(sed -n "s/^0:://p" /proc/self/cgroup))/memory.pressure'
+    not test-snapd-sh.sh -c "$parent; cat \$f"

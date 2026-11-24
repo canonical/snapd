@@ -299,6 +299,11 @@ var templateCommon = `
   /sys/fs/cgroup/{system,user}.slice/{,**/}snap.@{SNAP_INSTANCE_NAME}{,.*}/memory.max r,
   /sys/fs/cgroup/{system,user}.slice/{,**/}snap.@{SNAP_INSTANCE_NAME}{,.*}/memory.high r,
   /sys/fs/cgroup/{system,user}.slice/{,**/}snap.@{SNAP_INSTANCE_NAME}{,.*}/memory.stat r,
+  # Read and arm PSI triggers on the snap's own pressure, as systemd's
+  # MemoryPressureWatch= and sd_event_add_memory_pressure() do, so an app
+  # can shed memory before its cgroup stalls. Arming needs write access.
+  # https://docs.kernel.org/accounting/psi.html
+  /sys/fs/cgroup/{system,user}.slice/{,**/}snap.@{SNAP_INSTANCE_NAME}{,.*}/memory.pressure rw,
   /sys/fs/cgroup/{system,user}.slice/{,**/}snap.@{SNAP_INSTANCE_NAME}{,.*}/cpu.max r,
   /sys/fs/cgroup/{system,user}.slice/{,**/}snap.@{SNAP_INSTANCE_NAME}{,.*}/cpu.weight r,
 
