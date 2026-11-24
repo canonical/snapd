@@ -22,7 +22,9 @@ package daemon
 import (
 	"errors"
 	"net/http"
+	"path/filepath"
 
+	"github.com/snapcore/snapd/osutil"
 	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/overlord/snapstate"
 	"github.com/snapcore/snapd/overlord/state"
@@ -62,11 +64,20 @@ func iconGet(st *state.State, name string) Response {
 		return NotFound("snap has no current revision")
 	}
 
-	icon := snapIcon(snap.MinimalPlaceInfo(naming.InstanceName(name), sideInfo.Revision), sideInfo.SnapID)
+	info := snap.MinimalPlaceInfo(naming.InstanceName(name), sideInfo.Revision)
+	icon, root := snapIcon(info, sideInfo.SnapID)
 
 	if icon == "" {
 		return NotFound("local snap has no icon")
 	}
 
-	return fileResponse(icon)
+	// Open the icon so that it is verified to resolve within its root (the
+	// snap's mounted payload, or the icons install directory for the
+	// fallback), and serve from that verified descriptor.
+	f, err := osutil.OpenContained(root, icon)
+	if err != nil {
+		return NotFound("local snap has no icon")
+	}
+
+	return verifiedFileResponse{f: f, name: filepath.Base(icon)}
 }

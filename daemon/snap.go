@@ -30,6 +30,7 @@ import (
 
 	"github.com/snapcore/snapd/client"
 	"github.com/snapcore/snapd/client/clientutil"
+	"github.com/snapcore/snapd/dirs"
 	"github.com/snapcore/snapd/logger"
 	"github.com/snapcore/snapd/osutil"
 	"github.com/snapcore/snapd/overlord/assertstate"
@@ -247,7 +248,7 @@ func mapLocal(about aboutSnap, sd clientutil.StatusDecorator) *client.Snap {
 	}
 	result.InstalledSize = localSnap.Size
 
-	if icon := snapIcon(localSnap, localSnap.SnapID); icon != "" {
+	if icon, _ := snapIcon(localSnap, localSnap.SnapID); icon != "" {
 		result.Icon = icon
 	}
 
@@ -347,27 +348,29 @@ func fillComponentInfo(about aboutSnap) []client.Component {
 
 // snapIcon tries to find the icon inside the snap at meta/gui/icon.*, and if
 // the snap does not ship an icon there, then tries to find the fallback icon
-// in the icons install directory.
-func snapIcon(info snap.PlaceInfo, snapID string) string {
+// in the icons install directory. It returns the icon path and the root the
+// icon must be contained within: the snap's mounted payload for an icon
+// shipped inside the snap, or the icons install directory for the fallback.
+func snapIcon(info snap.PlaceInfo, snapID string) (icon, root string) {
 	// Look in the snap itself
 	found, _ := filepath.Glob(filepath.Join(info.MountDir(), "meta", "gui", "icon.*"))
 	// Prioritize svg if it exists, else png, else whatever we can get
 	for _, filetype := range []string{".svg", ".png"} {
 		for _, filename := range found {
 			if strings.HasSuffix(filename, filetype) {
-				return filename
+				return filename, info.MountDir()
 			}
 		}
 	}
 	if len(found) > 0 {
-		return found[0]
+		return found[0], info.MountDir()
 	}
 
 	// Look in the snap icons directory as a fallback
 	if fallback := snapstate.IconInstallFilename(snapID); fallback != "" && osutil.FileExists(fallback) {
-		return fallback
+		return fallback, dirs.SnapIconsDir
 	}
 
 	// Didn't find an icon
-	return ""
+	return "", ""
 }

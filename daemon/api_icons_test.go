@@ -208,6 +208,83 @@ func (s *iconsSuite) TestSnapIconGetNoApp(c *check.C) {
 
 func (s *iconsSuite) TestNotInstalledSnapIcon(c *check.C) {
 	info := &snap.Info{SuggestedName: "notInstalledSnap", Media: []snap.MediaInfo{{Type: "icon", URL: "icon.svg"}}}
-	iconfile := daemon.SnapIcon(info, "notInstalledSnapID")
+	iconfile, _ := daemon.SnapIcon(info, "notInstalledSnapID")
 	c.Check(iconfile, check.Equals, "")
+}
+
+func (s *iconsSuite) TestSnapIconGetOutsideMountDirNotServed(c *check.C) {
+	s.expectIconsReadAccess()
+	d := s.daemon(c)
+
+	info := s.mkInstalledInState(c, d, "foo", "bar", "v1", snap.R(10), true, "")
+
+	// a file outside the snap's mounted payload
+	outside := filepath.Join(c.MkDir(), "outside.txt")
+	c.Assert(os.WriteFile(outside, []byte("sensitive"), 0o644), check.IsNil)
+
+	// meta/gui is a symlink into a data dir, whose icon points outside the snap
+	mountDir := info.MountDir()
+	c.Assert(os.RemoveAll(filepath.Join(mountDir, "meta", "gui")), check.IsNil)
+	c.Assert(os.MkdirAll(filepath.Join(mountDir, "data"), 0o755), check.IsNil)
+	c.Assert(os.Symlink("../data", filepath.Join(mountDir, "meta", "gui")), check.IsNil)
+	c.Assert(os.Symlink(outside, filepath.Join(mountDir, "data", "icon.svg")), check.IsNil)
+
+	req, err := http.NewRequest("GET", "/v2/icons/foo/icon", nil)
+	c.Assert(err, check.IsNil)
+
+	rec := httptest.NewRecorder()
+
+	s.req(c, req, nil, actionIsExpected).ServeHTTP(rec, req)
+	c.Check(rec.Code, check.Equals, 404)
+	c.Check(rec.Body.String(), check.Not(testutil.Contains), "sensitive")
+}
+
+func (s *iconsSuite) TestSnapIconGetAbsoluteSymlinkNotServed(c *check.C) {
+	s.expectIconsReadAccess()
+	d := s.daemon(c)
+
+	info := s.mkInstalledInState(c, d, "foo", "bar", "v1", snap.R(10), true, "")
+
+	// a file outside the snap's mounted payload
+	outside := filepath.Join(c.MkDir(), "outside.txt")
+	c.Assert(os.WriteFile(outside, []byte("sensitive"), 0o644), check.IsNil)
+
+	// the icon itself is a symlink pointing outside the snap
+	iconPath := filepath.Join(info.MountDir(), "meta", "gui", "icon.svg")
+	c.Assert(os.RemoveAll(iconPath), check.IsNil)
+	c.Assert(os.Symlink(outside, iconPath), check.IsNil)
+
+	req, err := http.NewRequest("GET", "/v2/icons/foo/icon", nil)
+	c.Assert(err, check.IsNil)
+
+	rec := httptest.NewRecorder()
+
+	s.req(c, req, nil, actionIsExpected).ServeHTTP(rec, req)
+	c.Check(rec.Code, check.Equals, 404)
+	c.Check(rec.Body.String(), check.Not(testutil.Contains), "sensitive")
+}
+
+func (s *iconsSuite) TestSnapIconGetPathSwapAfterOpenStillServesOriginal(c *check.C) {
+	s.expectIconsReadAccess()
+	d := s.daemon(c)
+
+	info := s.mkInstalledInState(c, d, "foo", "bar", "v1", snap.R(10), true, "")
+
+	req, err := http.NewRequest("GET", "/v2/icons/foo/icon", nil)
+	c.Assert(err, check.IsNil)
+
+	// The handler opens and verifies the icon. Serving has not happened yet.
+	rsp := s.req(c, req, nil, actionIsExpected)
+
+	outside := filepath.Join(c.MkDir(), "outside.txt")
+	c.Assert(os.WriteFile(outside, []byte("sensitive"), 0o644), check.IsNil)
+	iconPath := filepath.Join(info.MountDir(), "meta", "gui", "icon.svg")
+	c.Assert(os.RemoveAll(iconPath), check.IsNil)
+	c.Assert(os.Symlink(outside, iconPath), check.IsNil)
+
+	rec := httptest.NewRecorder()
+	rsp.ServeHTTP(rec, req)
+	c.Check(rec.Code, check.Equals, 200)
+	c.Check(rec.Body.String(), check.Equals, "yadda icon")
+	c.Check(rec.Body.String(), check.Not(testutil.Contains), "sensitive")
 }

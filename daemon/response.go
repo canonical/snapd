@@ -26,6 +26,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -268,6 +269,26 @@ func (f fileResponse) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	filename := fmt.Sprintf("attachment; filename=%s", filepath.Base(string(f)))
 	w.Header().Add("Content-Disposition", filename)
 	http.ServeFile(w, r, string(f))
+}
+
+// A verifiedFileResponse serves an already-opened file whose containment has
+// been verified by the caller. It serves from the descriptor itself rather
+// than re-walking a path, so the verified content is what is actually served.
+type verifiedFileResponse struct {
+	f    *os.File
+	name string
+}
+
+// ServeHTTP from the Response interface
+func (r verifiedFileResponse) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	defer r.f.Close()
+	filename := fmt.Sprintf("attachment; filename=%s", filepath.Base(r.name))
+	w.Header().Add("Content-Disposition", filename)
+	modtime := time.Time{}
+	if st, err := r.f.Stat(); err == nil {
+		modtime = st.ModTime()
+	}
+	http.ServeContent(w, req, r.name, modtime, r.f)
 }
 
 // A journalLineReaderSeqResponse's ServeHTTP method reads lines (presumed to
