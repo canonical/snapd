@@ -26,8 +26,7 @@
 #include "../libsnap-confine-private/string-utils.h"
 #include "../libsnap-confine-private/utils.h"
 
-void sc_init_invocation(sc_invocation *inv, const struct sc_args *args, const char *snap_instance,
-                        const char *snap_component) {
+void sc_verify_security_tag(const struct sc_args *args, const char *snap_instance, const char *snap_component) {
     /* Snap instance name is conveyed via untrusted environment. It may be
      * unset (typically when experimenting with snap-confine by hand). It
      * must also be a valid snap instance name. */
@@ -54,6 +53,16 @@ void sc_init_invocation(sc_invocation *inv, const struct sc_args *args, const ch
     if (!sc_security_tag_validate(security_tag, snap_instance, component_name)) {
         die("security tag %s not allowed", security_tag);
     }
+}
+
+void sc_init_invocation(sc_invocation *inv, const struct sc_args *args, const char *snap_instance,
+                        const char *snap_component) {
+    /* Validate the security tag conveyed via untrusted command line. main()
+     * performs the same validation right after parsing command line
+     * arguments, so that no work is performed for an invalid tag; repeat it
+     * here to keep this function self-contained. */
+    sc_verify_security_tag(args, snap_instance, snap_component);
+    const char *security_tag = sc_args_security_tag(args);
 
     /* The base snap name is conveyed via untrusted, optional, command line
      * argument. It may be omitted where it implies the "core" snap is the

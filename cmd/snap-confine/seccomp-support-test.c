@@ -21,6 +21,8 @@
 #include <glib.h>
 #include <glib/gstdio.h>
 
+#include "../libsnap-confine-private/test-utils.h"  // For rm_rf_tmp
+
 static void make_seccomp_profile(struct sc_seccomp_file_header *hdr, int *fd, char **fname) {
     *fd = g_file_open_tmp(NULL, fname, NULL);
     g_assert_true(*fd > 0);
@@ -144,7 +146,161 @@ static void test_must_read_and_validate_header_from_file__len_deny_no_multiplier
     must_read_and_validate_header_from_file_dies_with(hdr, expected_err);
 }
 
+/* Create a directory layout root/.../bpf and place a "<tag>.src" file in it,
+ * returning the bpf dir in out_bpf_dir (if not NULL). */
+static char *make_seccomp_profiles_dir(const char *tag, char **out_bpf_dir) {
+    char *root = g_dir_make_tmp("snapd-seccomp-test-XXXXXX", NULL);
+    g_assert_nonnull(root);
+    char *bpf_dir = g_build_filename(root, "var", "lib", "snapd", "seccomp", "bpf", NULL);
+    g_assert_cmpint(g_mkdir_with_parents(bpf_dir, 0755), ==, 0);
+    if (tag != NULL) {
+        char *profile = g_build_filename(bpf_dir, tag, NULL);
+        g_assert_true(g_file_set_contents(profile, "ALLOW\n", -1, NULL));
+        g_free(profile);
+    }
+    if (out_bpf_dir != NULL) {
+        *out_bpf_dir = bpf_dir;
+    } else {
+        g_free(bpf_dir);
+    }
+    return root;
+}
+
+static void test_seccomp_stat_has_strict_perms(void) {
+    struct stat st = {0};
+
+    /* root-owned, not writable by other */
+    st.st_uid = 0;
+    st.st_gid = 0;
+    st.st_mode = S_IFREG | 0644;
+    g_assert_true(sc_seccomp_stat_has_strict_perms(&st));
+    st.st_mode = S_IFDIR | 0755;
+    g_assert_true(sc_seccomp_stat_has_strict_perms(&st));
+    st.st_mode = S_IFDIR | 0700;
+    g_assert_true(sc_seccomp_stat_has_strict_perms(&st));
+
+    /* not root-owned */
+    st.st_uid = 1000;
+    st.st_gid = 0;
+    st.st_mode = S_IFREG | 0644;
+    g_assert_false(sc_seccomp_stat_has_strict_perms(&st));
+    st.st_uid = 0;
+    st.st_gid = 1000;
+    g_assert_false(sc_seccomp_stat_has_strict_perms(&st));
+
+    /* writable by other */
+    st.st_uid = 0;
+    st.st_gid = 0;
+    st.st_mode = S_IFREG | 0646;
+    g_assert_false(sc_seccomp_stat_has_strict_perms(&st));
+    st.st_mode = S_IFDIR | 0777;
+    g_assert_false(sc_seccomp_stat_has_strict_perms(&st));
+}
+
+static void test_probe_security_tag_seccomp_profile__happy(void) {
+    if (geteuid() != 0) {
+        g_test_skip("the test requires root-owned files");
+        return;
+    }
+    char *bpf_dir = NULL;
+    char *root SC_CLEANUP(sc_cleanup_string) = make_seccomp_profiles_dir("snap.foo.bar.src", &bpf_dir);
+    g_assert_nonnull(root);
+    g_assert_cmpint(sc_probe_security_tag_seccomp_profile_in("snap.foo.bar", bpf_dir, 1), ==, SC_SECCOMP_PROFILE_OK);
+    g_free(bpf_dir);
+    rm_rf_tmp(root);
+}
+
+static void test_probe_security_tag_seccomp_profile__missing(void) {
+    if (geteuid() != 0) {
+        g_test_skip("the test requires root-owned files");
+        return;
+    }
+    char *bpf_dir = NULL;
+    /* no profile file created for the tag; use a short wait limit so that
+     * the deterministic negative case does not spend the full production
+     * timeout */
+    char *root SC_CLEANUP(sc_cleanup_string) = make_seccomp_profiles_dir(NULL, &bpf_dir);
+    g_assert_nonnull(root);
+    g_assert_cmpint(sc_probe_security_tag_seccomp_profile_in("snap.foo.bar", bpf_dir, 1), ==,
+                    SC_SECCOMP_PROFILE_MISSING);
+    g_free(bpf_dir);
+    rm_rf_tmp(root);
+}
+
+static void test_probe_security_tag_seccomp_profile__not_regular(void) {
+    if (geteuid() != 0) {
+        g_test_skip("the test requires root-owned files");
+        return;
+    }
+    char *bpf_dir = NULL;
+    char *root SC_CLEANUP(sc_cleanup_string) = make_seccomp_profiles_dir(NULL, &bpf_dir);
+    g_assert_nonnull(root);
+    /* create a directory where the profile file would be expected */
+    char *profile = g_build_filename(bpf_dir, "snap.foo.bar.src", NULL);
+    g_assert_cmpint(g_mkdir(profile, 0755), ==, 0);
+    g_assert_cmpint(sc_probe_security_tag_seccomp_profile_in("snap.foo.bar", bpf_dir, 1), ==,
+                    SC_SECCOMP_PROFILE_UNTRUSTED);
+    g_free(profile);
+    g_free(bpf_dir);
+    rm_rf_tmp(root);
+}
+
+static void test_probe_security_tag_seccomp_profile__not_root_owned(void) {
+    if (geteuid() != 0) {
+        g_test_skip("the test requires the ability to chown to a non-root user");
+        return;
+    }
+    char *bpf_dir = NULL;
+    char *root SC_CLEANUP(sc_cleanup_string) = make_seccomp_profiles_dir("snap.foo.bar.src", &bpf_dir);
+    g_assert_nonnull(root);
+    /* make the profile file owned by a non-root user */
+    char *profile = g_build_filename(bpf_dir, "snap.foo.bar.src", NULL);
+    if (chown(profile, 1000, 1000) != 0) {
+        /* the uid may not be mappable, e.g. inside a user namespace with a
+         * single uid map */
+        g_test_skip("cannot chown to a non-root user in this environment");
+        g_free(profile);
+        g_free(bpf_dir);
+        rm_rf_tmp(root);
+        return;
+    }
+    g_assert_cmpint(sc_probe_security_tag_seccomp_profile_in("snap.foo.bar", bpf_dir, 1), ==,
+                    SC_SECCOMP_PROFILE_UNTRUSTED);
+    g_free(profile);
+    g_free(bpf_dir);
+    rm_rf_tmp(root);
+}
+
+static void test_probe_security_tag_seccomp_profile__other_writable_dir(void) {
+    if (geteuid() != 0) {
+        g_test_skip("the test requires root-owned files");
+        return;
+    }
+    char *bpf_dir = NULL;
+    char *root SC_CLEANUP(sc_cleanup_string) = make_seccomp_profiles_dir("snap.foo.bar.src", &bpf_dir);
+    g_assert_nonnull(root);
+    /* make the bpf directory world writable */
+    g_assert_cmpint(g_chmod(bpf_dir, 0777), ==, 0);
+    g_assert_cmpint(sc_probe_security_tag_seccomp_profile_in("snap.foo.bar", bpf_dir, 1), ==,
+                    SC_SECCOMP_PROFILE_UNTRUSTED);
+    /* restore permissions so the cleanup can remove the tree */
+    g_assert_cmpint(g_chmod(bpf_dir, 0755), ==, 0);
+    g_free(bpf_dir);
+    rm_rf_tmp(root);
+}
+
 static void __attribute__((constructor)) init(void) {
+    g_test_add_func("/seccomp/stat_has_strict_perms", test_seccomp_stat_has_strict_perms);
+    g_test_add_func("/seccomp/probe_security_tag_seccomp_profile/happy",
+                    test_probe_security_tag_seccomp_profile__happy);
+    g_test_add_func("/seccomp/probe_security_tag_seccomp_profile/missing",
+                    test_probe_security_tag_seccomp_profile__missing);
+    g_test_add_func("/seccomp/probe_security_tag_seccomp_profile/not_regular",
+                    test_probe_security_tag_seccomp_profile__not_regular);
+    g_test_add_func("/seccomp/probe_security_tag_seccomp_profile/not_root_owned",
+                    test_probe_security_tag_seccomp_profile__not_root_owned);
+    g_test_add_func("/seccomp/probe_security_tag_seccomp_profile/other_writable_dir",
+                    test_probe_security_tag_seccomp_profile__other_writable_dir);
     g_test_add_func("/seccomp/must_read_and_validate_header_from_file/happy",
                     test_must_read_and_validate_header_from_file__happy);
     g_test_add_func("/seccomp/must_read_and_validate_header_from_file/missing_file",

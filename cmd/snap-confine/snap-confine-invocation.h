@@ -45,6 +45,17 @@ typedef struct sc_invocation {
 } sc_invocation;
 
 /**
+ * sc_verify_security_tag validates the security tag conveyed via untrusted
+ * command line arguments, dying if it is invalid.
+ *
+ * The tag must have a valid format and be in agreement with the snap
+ * instance name (conveyed via the untrusted SNAP_INSTANCE_NAME environment
+ * variable) and the optional snap component name (conveyed via the untrusted
+ * SNAP_COMPONENT_NAME environment variable).
+ **/
+void sc_verify_security_tag(const struct sc_args *args, const char *snap_instance, const char *snap_component);
+
+/**
  * sc_init_invocation initializes the invocation object.
  *
  * Invocation is constructed based on command line arguments as well as

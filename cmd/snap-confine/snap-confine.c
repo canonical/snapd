@@ -334,6 +334,26 @@ int main(int argc, char **argv) {
     // should be prepared to handle NULL.
     const char *snap_component_name_env = getenv("SNAP_COMPONENT_NAME");
 
+    /* The security tag is conveyed via untrusted command line. Verify that
+     * the tag actually corresponds to a snap application or hook known to
+     * snapd before doing anything else, so that no work is performed for an
+     * unknown tag. The format of the tag is validated first, then the
+     * presence of the snapd-generated seccomp source profile is used as the
+     * oracle for "snapd vouches for this tag". This check is provisional:
+     * it piggy-backs on a snapd state file by coincidence and is planned to
+     * be superseded by a dedicated snapd-provided entrypoint info file at
+     * /var/lib/snapd/entrypoint/<tag>.info. */
+    sc_verify_security_tag(args, snap_instance_name_env, snap_component_name_env);
+    const char *security_tag = sc_args_security_tag(args);
+    switch (sc_probe_security_tag_seccomp_profile(security_tag)) {
+        case SC_SECCOMP_PROFILE_OK:
+            break;
+        case SC_SECCOMP_PROFILE_MISSING:
+            die("cannot run with unknown security tag %s", security_tag);
+        case SC_SECCOMP_PROFILE_UNTRUSTED:
+            die("cannot run with untrusted seccomp profile of security tag %s", security_tag);
+    }
+
     // Who are we?
     uid_t real_uid, effective_uid, saved_uid;
     gid_t real_gid, effective_gid, saved_gid;

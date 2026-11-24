@@ -275,6 +275,10 @@ static void setup_current_tags_support(void) {
 void sc_setup_device_cgroup(const char *security_tag, sc_device_cgroup_mode mode) {
     debug("setting up device cgroup, mode \"%s\"", mode == SC_DEVICE_CGROUP_MODE_REQUIRED ? "required" : "optional");
 
+    /* The security tag was verified to correspond to a snap application or
+     * hook known to snapd early in main(), before any work was performed
+     * for it. */
+
     setup_current_tags_support();
     if (__sc_udev_device_has_current_tag == NULL) {
         debug("no current tags support present");

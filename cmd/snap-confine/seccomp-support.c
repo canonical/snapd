@@ -42,6 +42,11 @@
 
 static const char *filter_profile_dir = "/var/lib/snapd/seccomp/bpf/";
 
+/* max wait time for the seccomp source profile of a security tag to appear;
+ * consistent with the wait for the /var/lib/snapd/cgroup/<snap>.device file in
+ * snap-confine.c */
+static const size_t SC_SECURITY_TAG_CHECK_MAX_WAIT = 120;
+
 // MAX_BPF_SIZE is an arbitrary limit.
 #define MAX_BPF_SIZE (32 * 1024)
 
@@ -70,7 +75,11 @@ struct __attribute__((__packed__)) sc_seccomp_file_header {
 
 static_assert(sizeof(struct sc_seccomp_file_header) == 128, "unexpected struct size");
 
-static void validate_path_has_strict_perms(const char *path) {
+bool sc_seccomp_stat_has_strict_perms(const struct stat *stat_buf) {
+    return stat_buf->st_uid == 0 && stat_buf->st_gid == 0 && !(stat_buf->st_mode & S_IWOTH);
+}
+
+void sc_seccomp_validate_path_has_strict_perms(const char *path) {
     struct stat stat_buf;
     if (stat(path, &stat_buf) < 0) {
         die("cannot stat %s", path);
@@ -106,7 +115,7 @@ static void validate_bpfpath_is_safe(const char *path) {
     checked_path[1] = '\0';
 
     // validate '/'
-    validate_path_has_strict_perms(checked_path);
+    sc_seccomp_validate_path_has_strict_perms(checked_path);
 
     // strtok_r needs a pointer to keep track of where it is in the
     // string.
@@ -123,10 +132,73 @@ static void validate_bpfpath_is_safe(const char *path) {
         } else {
             sc_must_snprintf(checked_path, checked_path_size, "%s/%s", prev, buf_token);
         }
-        validate_path_has_strict_perms(checked_path);
+        sc_seccomp_validate_path_has_strict_perms(checked_path);
 
         buf_token = strtok_r(NULL, "/", &buf_saveptr);
     }
+}
+
+sc_seccomp_profile_trust sc_probe_security_tag_seccomp_profile_in(const char *security_tag, const char *profiles_dir,
+                                                                  size_t max_wait) {
+    if (profiles_dir == NULL || profiles_dir[0] != '/') {
+        die("internal error: profiles directory must be an absolute path");
+    }
+
+    char profile_path[PATH_MAX] = {0};
+    sc_must_snprintf(profile_path, sizeof(profile_path), "%s/%s.src", profiles_dir, security_tag);
+
+    /* Wait some time for the profile to show up. When the system boots,
+     * snapd generates the profiles while a service snap (e.g.
+     * network-manager) starts in parallel, so the profile may not have been
+     * written yet. */
+    if (!sc_wait_for_file(profile_path, max_wait)) {
+        debug("timeout waiting for seccomp source profile at %s", profile_path);
+        return SC_SECCOMP_PROFILE_MISSING;
+    }
+
+    /* the tag oracle must be a genuine file planted by snapd */
+    struct stat stat_buf;
+    if (stat(profile_path, &stat_buf) < 0) {
+        debug("cannot stat %s", profile_path);
+        return SC_SECCOMP_PROFILE_MISSING;
+    }
+    if (!S_ISREG(stat_buf.st_mode)) {
+        debug("%s is not a regular file", profile_path);
+        return SC_SECCOMP_PROFILE_UNTRUSTED;
+    }
+
+    /* The leaf file and the profiles directory must be root-owned and not
+     * 'other' writable, so that a positive answer cannot be influenced by an
+     * unprivileged user. The directory is a system location whose ownership
+     * is a fixed property of the snapd installation. */
+    if (!sc_seccomp_stat_has_strict_perms(&stat_buf)) {
+        debug("%s is not root-owned or is writable by 'other'", profile_path);
+        return SC_SECCOMP_PROFILE_UNTRUSTED;
+    }
+    struct stat dir_buf;
+    if (stat(profiles_dir, &dir_buf) < 0) {
+        debug("cannot stat %s", profiles_dir);
+        return SC_SECCOMP_PROFILE_UNTRUSTED;
+    }
+    if (!sc_seccomp_stat_has_strict_perms(&dir_buf)) {
+        debug("%s is not root-owned or is writable by 'other'", profiles_dir);
+        return SC_SECCOMP_PROFILE_UNTRUSTED;
+    }
+
+    return SC_SECCOMP_PROFILE_OK;
+}
+
+sc_seccomp_profile_trust sc_probe_security_tag_seccomp_profile(const char *security_tag) {
+    sc_seccomp_profile_trust trust =
+        sc_probe_security_tag_seccomp_profile_in(security_tag, filter_profile_dir, SC_SECURITY_TAG_CHECK_MAX_WAIT);
+    if (trust == SC_SECCOMP_PROFILE_OK) {
+        /* The profiles directory is a fixed system location; validate every
+         * component of its path for strict permissions, mirroring how the
+         * compiled profile is validated at load time. This is fatal on
+         * failure. */
+        validate_bpfpath_is_safe(filter_profile_dir);
+    }
+    return trust;
 }
 
 static void sc_cleanup_sock_fprog(struct sock_fprog *prog) {

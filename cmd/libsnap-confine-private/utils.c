@@ -227,8 +227,14 @@ bool sc_is_expected_path(const char *path) {
 }
 
 bool sc_wait_for_file(const char *path, size_t timeout_sec) {
+    struct stat stat_buf;
     for (size_t i = 0; i < timeout_sec; ++i) {
-        if (access(path, F_OK) == 0) {
+        /* Poll with stat(), which uses the effective credentials, rather
+         * than access(), which uses the real ones: in a setuid process the
+         * real user ID is that of the unprivileged caller, while the files
+         * being waited for may only be accessible to the effective root
+         * identity. */
+        if (stat(path, &stat_buf) == 0) {
             return true;
         }
         sleep(1);

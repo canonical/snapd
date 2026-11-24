@@ -149,6 +149,9 @@ __attribute__((warn_unused_result)) bool sc_is_expected_path(const char *path);
 /**
  * Wait for file to appear for timeout_sec seconds. Returns true once the file
  * is present.
+ *
+ * The presence of the file is polled with stat(), using the effective
+ * credentials of the process.
  */
 bool sc_wait_for_file(const char *path, size_t timeout_sec);
 
