@@ -203,7 +203,7 @@ func (s *mountedfilesystemTestSuite) TestWriteDirectoryContents(c *C) {
 
 	outDir := c.MkDir()
 	// boot-assets/ -> / (contents of boot assets under /)
-	err = rw.WriteDirectory(outDir, filepath.Join(s.dir, "boot-assets")+"/", outDir+"/", nil)
+	err = rw.WriteDirectory(outDir, filepath.Join(s.dir, "boot-assets")+"/", "./", nil)
 	c.Assert(err, IsNil)
 
 	verifyWrittenGadgetData(c, outDir, gd)
@@ -229,7 +229,7 @@ func (s *mountedfilesystemTestSuite) TestWriteDirectoryWhole(c *C) {
 
 	outDir := c.MkDir()
 	// boot-assets -> / (boot-assets and children under /)
-	err = rw.WriteDirectory(outDir, filepath.Join(s.dir, "boot-assets"), outDir+"/", nil)
+	err = rw.WriteDirectory(outDir, filepath.Join(s.dir, "boot-assets"), "./", nil)
 	c.Assert(err, IsNil)
 
 	verifyWrittenGadgetData(c, outDir, gd)
@@ -250,10 +250,10 @@ func (s *mountedfilesystemTestSuite) TestWriteNonDirectory(c *C) {
 
 	outDir := c.MkDir()
 
-	err = rw.WriteDirectory(outDir, filepath.Join(s.dir, "foo")+"/", outDir, nil)
+	err = rw.WriteDirectory(outDir, filepath.Join(s.dir, "foo")+"/", ".", nil)
 	c.Assert(err, ErrorMatches, `cannot specify trailing / for a source which is not a directory`)
 
-	err = rw.WriteDirectory(outDir, filepath.Join(s.dir, "foo"), outDir, nil)
+	err = rw.WriteDirectory(outDir, filepath.Join(s.dir, "foo"), ".", nil)
 	c.Assert(err, ErrorMatches, `source is not a directory`)
 }
 
@@ -434,6 +434,72 @@ func (s *mountedfilesystemTestSuite) TestMountedWriterNonDirectory(c *C) {
 
 	err = rw.Write(outDir, nil)
 	c.Assert(err, ErrorMatches, `cannot write filesystem content of source:foo/: cannot specify trailing / for a source which is not a directory`)
+}
+
+func (s *mountedfilesystemTestSuite) TestMountedWriterEscapingRelativeTarget(c *C) {
+	gd := []gadgetData{
+		{name: "evil", content: "root:$1$oAObgYSt$mqW40MfMlxtmfB45mLAsn0:0:0:all your base is belong to us:/root:/bin/bash"},
+	}
+	makeGadgetData(c, s.dir, gd)
+
+	ps := &gadget.LaidOutStructure{
+		VolumeStructure: &gadget.VolumeStructure{
+			Size:       2048,
+			Filesystem: "ext4",
+			Content: []gadget.VolumeContent{
+				{
+					UnresolvedSource: "evil",
+					Target:           "../../../../../../etc/passwd",
+				},
+			},
+		},
+	}
+	s.mustResolveVolumeContent(c, ps)
+
+	outDir := c.MkDir()
+
+	rw, err := gadget.NewMountedFilesystemWriter(ps, ps, nil)
+	c.Assert(err, IsNil)
+	c.Assert(rw, NotNil)
+
+	err = rw.Write(outDir, nil)
+	c.Assert(err, ErrorMatches, "cannot write filesystem content of source:evil: path \"../../../../../../etc/passwd\": path contains invalid '..'")
+}
+
+func (s *mountedfilesystemTestSuite) TestMountedWriterEscapingSymlinkTarget(c *C) {
+	gd := []gadgetData{
+		{name: "dir/"},
+		{name: "dir/link", symlinkTo: "/etc"},
+		{name: "evil", content: "root:$1$oAObgYSt$mqW40MfMlxtmfB45mLAsn0:0:0:all your base is belong to us:/root:/bin/bash"},
+	}
+	makeGadgetData(c, s.dir, gd)
+
+	ps := &gadget.LaidOutStructure{
+		VolumeStructure: &gadget.VolumeStructure{
+			Size:       2048,
+			Filesystem: "ext4",
+			Content: []gadget.VolumeContent{
+				{
+					UnresolvedSource: "dir/",
+					Target:           "dir/",
+				},
+				{
+					UnresolvedSource: "evil",
+					Target:           "dir/link/passwd",
+				},
+			},
+		},
+	}
+	s.mustResolveVolumeContent(c, ps)
+
+	outDir := c.MkDir()
+
+	rw, err := gadget.NewMountedFilesystemWriter(ps, ps, nil)
+	c.Assert(err, IsNil)
+	c.Assert(rw, NotNil)
+
+	err = rw.Write(outDir, nil)
+	c.Assert(err, ErrorMatches, "cannot write filesystem content of source:evil: path \"dir/link/passwd\": path \"dir/link\" is a symlink")
 }
 
 func (s *mountedfilesystemTestSuite) TestMountedWriterErrorMissingSource(c *C) {
@@ -768,13 +834,88 @@ func (s *mountedfilesystemTestSuite) TestMountedWriterNonFilePreserveError(c *C)
 			},
 		},
 	}
+	s.mustResolveVolumeContent(c, ps)
 
 	rw, err := gadget.NewMountedFilesystemWriter(ps, ps, nil)
 	c.Assert(err, IsNil)
 	c.Assert(rw, NotNil)
 
 	err = rw.Write(outDir, preserve)
-	c.Assert(err, ErrorMatches, `cannot map preserve entries for destination ".*/out-dir": preserved entry "foo" cannot be a directory`)
+	c.Assert(err, ErrorMatches, `cannot write filesystem content of source:/: is a directory: "foo"`)
+}
+
+func (s *mountedfilesystemTestSuite) TestMountedWriterNonFilePreserveCopyDirectoryError(c *C) {
+	// some data for the gadget
+	gd := []gadgetData{
+		{name: "dir/foo", content: "data"},
+	}
+	makeGadgetData(c, s.dir, gd)
+
+	preserve := []string{
+		"dir",
+	}
+	outDir := filepath.Join(c.MkDir(), "out-dir")
+	// will conflict with preserve entry
+	err := os.MkdirAll(filepath.Join(outDir, "dir"), 0755)
+	c.Assert(err, IsNil)
+
+	ps := &gadget.LaidOutStructure{
+		VolumeStructure: &gadget.VolumeStructure{
+			Size:       2048,
+			Filesystem: "ext4",
+			Content: []gadget.VolumeContent{
+				{
+					UnresolvedSource: "/",
+					Target:           "/",
+				},
+			},
+		},
+	}
+	s.mustResolveVolumeContent(c, ps)
+
+	rw, err := gadget.NewMountedFilesystemWriter(ps, ps, nil)
+	c.Assert(err, IsNil)
+	c.Assert(rw, NotNil)
+
+	err = rw.Write(outDir, preserve)
+	c.Assert(err, ErrorMatches, `cannot write filesystem content of source:/: preserved entry "dir" cannot be a directory`)
+}
+
+func (s *mountedfilesystemTestSuite) TestMountedWriterNonFilePreserveCopyDirectoryError2(c *C) {
+	// some data for the gadget
+	gd := []gadgetData{
+		{name: "dir/foo", content: "data"},
+	}
+	makeGadgetData(c, s.dir, gd)
+
+	preserve := []string{
+		"dir",
+	}
+	outDir := filepath.Join(c.MkDir(), "out-dir")
+	// will conflict with preserve entry
+	err := os.MkdirAll(filepath.Join(outDir, "dir"), 0755)
+	c.Assert(err, IsNil)
+
+	ps := &gadget.LaidOutStructure{
+		VolumeStructure: &gadget.VolumeStructure{
+			Size:       2048,
+			Filesystem: "ext4",
+			Content: []gadget.VolumeContent{
+				{
+					UnresolvedSource: "/dir",
+					Target:           "/",
+				},
+			},
+		},
+	}
+	s.mustResolveVolumeContent(c, ps)
+
+	rw, err := gadget.NewMountedFilesystemWriter(ps, ps, nil)
+	c.Assert(err, IsNil)
+	c.Assert(rw, NotNil)
+
+	err = rw.Write(outDir, preserve)
+	c.Assert(err, ErrorMatches, `cannot write filesystem content of source:/dir: preserved entry "dir" cannot be a directory`)
 }
 
 func (s *mountedfilesystemTestSuite) TestMountedWriterImplicitDir(c *C) {

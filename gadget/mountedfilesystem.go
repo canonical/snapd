@@ -124,14 +124,26 @@ func (m *MountedFilesystemWriter) Write(whereDir string, preserve []string) erro
 		return fmt.Errorf("internal error: destination directory cannot be unset")
 	}
 
-	// TODO:UC20: preserve managed boot assets
-	preserveInDst, err := mapPreserve(whereDir, preserve)
-	if err != nil {
-		return fmt.Errorf("cannot map preserve entries for destination %q: %v", whereDir, err)
+	preserveRel := make([]string, len(preserve))
+	for i, p := range preserve {
+		if filepath.IsAbs(p) {
+			var err error
+			preserveRel[i], err = filepath.Rel("/", p)
+			if err != nil {
+				return fmt.Errorf("invalid path %q: %w", p, err)
+			}
+			if strings.HasSuffix(p, "/") {
+				preserveRel[i] += "/"
+			}
+		} else {
+			preserveRel[i] = p
+		}
 	}
 
+	// TODO:UC20: preserve managed boot assets
+
 	for _, c := range m.ps.ResolvedContent {
-		if err := m.writeVolumeContent(whereDir, &c, preserveInDst); err != nil {
+		if err := m.writeVolumeContent(whereDir, &c, preserveRel); err != nil {
 			return fmt.Errorf("cannot write filesystem content of %s: %v", c, err)
 		}
 	}
@@ -143,7 +155,7 @@ func (m *MountedFilesystemWriter) Write(whereDir string, preserve []string) erro
 //
 //	/foo/ -> /bar - writes contents of foo under /bar
 //	/foo  -> /bar - writes foo and its subtree under /bar
-func (m *MountedFilesystemWriter) writeDirectory(volumeRoot, src, dst string, preserveInDst []string) error {
+func (m *MountedFilesystemWriter) writeDirectory(volumeRoot, src, dstRel string, preserve []string) error {
 	hasDirSourceSlash := strings.HasSuffix(src, "/")
 
 	if err := checkSourceIsDir(src); err != nil {
@@ -152,7 +164,15 @@ func (m *MountedFilesystemWriter) writeDirectory(volumeRoot, src, dst string, pr
 
 	if !hasDirSourceSlash {
 		// /foo -> /bar (write foo and subtree)
-		dst = filepath.Join(dst, filepath.Base(src))
+		dstRel = filepath.Join(dstRel, filepath.Base(src))
+
+		resolved, err := resolveRelPathNoSymlink(volumeRoot, dstRel)
+		if err != nil {
+			return err
+		}
+		if osutil.IsDirectory(resolved) && !osutil.IsSymlink(resolved) && strutil.ListContains(preserve, dstRel) {
+			return fmt.Errorf("preserved entry %q cannot be a directory", dstRel)
+		}
 	}
 
 	fis, err := os.ReadDir(src)
@@ -162,18 +182,27 @@ func (m *MountedFilesystemWriter) writeDirectory(volumeRoot, src, dst string, pr
 
 	for _, fi := range fis {
 		pSrc := filepath.Join(src, fi.Name())
-		pDst := filepath.Join(dst, fi.Name())
+		pDstRel := filepath.Join(dstRel, fi.Name())
 
 		write := m.observedWriteFileOrSymlink
 		if fi.IsDir() {
-			if err := os.MkdirAll(pDst, 0755); err != nil {
+			resolved, err := resolveRelPathNoSymlink(volumeRoot, pDstRel)
+			if err != nil {
+				return err
+			}
+
+			if osutil.IsDirectory(resolved) && !osutil.IsSymlink(resolved) && strutil.ListContains(preserve, pDstRel) {
+				return fmt.Errorf("preserved entry %q cannot be a directory", pDstRel)
+			}
+
+			if err := os.MkdirAll(resolved, 0755); err != nil {
 				return fmt.Errorf("cannot create directory prefix: %v", err)
 			}
 
 			write = m.writeDirectory
 			pSrc += "/"
 		}
-		if err := write(volumeRoot, pSrc, pDst, preserveInDst); err != nil {
+		if err := write(volumeRoot, pSrc, pDstRel, preserve); err != nil {
 			return err
 		}
 	}
@@ -181,10 +210,10 @@ func (m *MountedFilesystemWriter) writeDirectory(volumeRoot, src, dst string, pr
 	return nil
 }
 
-func (m *MountedFilesystemWriter) observedWriteFileOrSymlink(volumeRoot, src, dst string, preserveInDst []string) error {
-	if strings.HasSuffix(dst, "/") {
+func (m *MountedFilesystemWriter) observedWriteFileOrSymlink(volumeRoot, src, dstRel string, preserve []string) error {
+	if strings.HasSuffix(dstRel, "/") {
 		// write to directory
-		dst = filepath.Join(dst, filepath.Base(src))
+		dstRel = filepath.Join(dstRel, filepath.Base(src))
 	}
 
 	data := &ContentChange{
@@ -193,14 +222,14 @@ func (m *MountedFilesystemWriter) observedWriteFileOrSymlink(volumeRoot, src, ds
 		// with content in this file
 		After: src,
 	}
-	act, err := observe(m.observer, ContentWrite, m.ps.Role(), volumeRoot, dst, data)
+	act, err := observe(m.observer, ContentWrite, m.ps.Role(), volumeRoot, filepath.Join(volumeRoot, dstRel), data)
 	if err != nil {
 		return fmt.Errorf("cannot observe file write: %v", err)
 	}
 	if act == ChangeIgnore {
 		return nil
 	}
-	return writeFileOrSymlink(src, dst, preserveInDst)
+	return writeFileOrSymlinkInRoot(volumeRoot, src, dstRel, preserve)
 }
 
 // writeFileOrSymlink writes the source file or a symlink at given location or
@@ -237,7 +266,7 @@ func writeFileOrSymlink(src, dst string, preserveInDst []string) error {
 	} else {
 		// TODO try to preserve ownership and permission bits
 
-		// do not follow sylimks, dst is a reflection of the src which
+		// do not follow symlinks, dst is a reflection of the src which
 		// is a file
 		if err := osutil.AtomicWriteFileCopy(dst, src, 0); err != nil {
 			return fmt.Errorf("cannot copy %s: %v", src, err)
@@ -246,23 +275,111 @@ func writeFileOrSymlink(src, dst string, preserveInDst []string) error {
 	return nil
 }
 
-func (m *MountedFilesystemWriter) writeVolumeContent(volumeRoot string, content *ResolvedContent, preserveInDst []string) error {
+func resolveRelPathNoSymlink(root, path string) (string, error) {
+	dir, entry := filepath.Split(path)
+	if entry == ".." {
+		return "", fmt.Errorf("path contains invalid '..'")
+	}
+	dir = strings.TrimSuffix(dir, "/")
+	var resolvedDir string
+	if dir == "" {
+		resolvedDir = root
+	} else {
+		r, err := resolveRelPathNoSymlink(root, dir)
+		if err != nil {
+			return "", err
+		}
+		resolvedDir = r
+	}
+
+	resolvedPath := filepath.Join(resolvedDir, entry)
+	if osutil.IsSymlink(resolvedPath) {
+		return "", fmt.Errorf("path %q is a symlink", path)
+	}
+
+	return resolvedPath, nil
+}
+
+func resolveRelPathParentNoSymlink(root, path string) (string, error) {
+	dir, entry := filepath.Split(path)
+	if dir == "" {
+		return filepath.Join(root, entry), nil
+	} else {
+		parent, err := resolveRelPathNoSymlink(root, dir)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(parent, entry), nil
+	}
+}
+
+func writeFileOrSymlinkInRoot(volumeRoot, src, dstRel string, preserve []string) error {
+	if strings.HasSuffix(dstRel, "/") {
+		// write to directory
+		dstRel = filepath.Join(dstRel, filepath.Base(src))
+	}
+
+	resolvedDst, err := resolveRelPathParentNoSymlink(volumeRoot, dstRel)
+	if err != nil {
+		return fmt.Errorf("path %q: %w", dstRel, err)
+	}
+
+	if osutil.FileExists(resolvedDst) && strutil.ListContains(preserve, dstRel) {
+		if osutil.IsDirectory(resolvedDst) {
+			return fmt.Errorf("is a directory: %q", dstRel)
+		}
+		// entry shall be preserved
+		return nil
+	}
+
+	if err := os.MkdirAll(filepath.Dir(resolvedDst), 0755); err != nil {
+		return fmt.Errorf("cannot create prefix directory: %v", err)
+	}
+
+	if osutil.IsSymlink(src) {
+		// recreate the symlinks as they are
+		to, err := os.Readlink(src)
+		if err != nil {
+			return fmt.Errorf("cannot read symlink: %v", err)
+		}
+		if err := os.Symlink(to, resolvedDst); err != nil {
+			return fmt.Errorf("cannot write a symlink: %v", err)
+		}
+	} else {
+		// TODO try to preserve ownership and permission bits
+
+		// do not follow symlinks, dst is a reflection of the src which
+		// is a file
+		if err := osutil.AtomicWriteFileCopy(resolvedDst, src, 0); err != nil {
+			return fmt.Errorf("cannot copy %s: %v", src, err)
+		}
+	}
+	return nil
+}
+
+func (m *MountedFilesystemWriter) writeVolumeContent(volumeRoot string, content *ResolvedContent, preserve []string) error {
 	if err := checkContent(content); err != nil {
 		return err
 	}
-	realTarget := filepath.Join(volumeRoot, content.Target)
 
-	// filepath trims the trailing /, restore if needed
-	if strings.HasSuffix(content.Target, "/") {
-		realTarget += "/"
+	relTarget := content.Target
+	if filepath.IsAbs(content.Target) {
+		var err error
+		relTarget, err = filepath.Rel("/", content.Target)
+		if err != nil {
+			return fmt.Errorf("invalid path %q: %w", content.Target, err)
+		}
+		if strings.HasSuffix(content.Target, "/") {
+			relTarget += "/"
+		}
 	}
 
 	if osutil.IsDirectory(content.ResolvedSource) || strings.HasSuffix(content.ResolvedSource, "/") {
 		// write a directory
-		return m.writeDirectory(volumeRoot, content.ResolvedSource, realTarget, preserveInDst)
+		return m.writeDirectory(volumeRoot, content.ResolvedSource, relTarget, preserve)
 	} else {
 		// write a file
-		return m.observedWriteFileOrSymlink(volumeRoot, content.ResolvedSource, realTarget, preserveInDst)
+		return m.observedWriteFileOrSymlink(volumeRoot, content.ResolvedSource, relTarget, preserve)
 	}
 }
 
