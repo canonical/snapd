@@ -28,7 +28,6 @@ import (
 	"github.com/snapcore/snapd/interfaces/seccomp"
 	"github.com/snapcore/snapd/interfaces/udev"
 	"github.com/snapcore/snapd/release"
-	apparmor_sandbox "github.com/snapcore/snapd/sandbox/apparmor"
 	"github.com/snapcore/snapd/snap"
 	"github.com/snapcore/snapd/testutil"
 )
@@ -77,9 +76,6 @@ func (s *UMUSupportInterfaceSuite) TestSanitizePlug(c *C) {
 }
 
 func (s *UMUSupportInterfaceSuite) TestAppArmorSpec(c *C) {
-	restore := apparmor_sandbox.MockFeatures(nil, nil, []string{"userns"}, nil)
-	defer restore()
-
 	appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
 	c.Assert(err, IsNil)
 	spec := apparmor.NewSpecification(appSet)
@@ -88,11 +84,7 @@ func (s *UMUSupportInterfaceSuite) TestAppArmorSpec(c *C) {
 	c.Assert(spec.SecurityTags(), DeepEquals, []string{"snap.consumer.app"})
 	snippet := spec.SnippetForTag("snap.consumer.app")
 
-	c.Check(snippet, testutil.Contains, "@{PROC}/@{pids}/ r,")
-	c.Check(snippet, testutil.Contains, "@{PROC}/@{pids}/** r,")
-
-	c.Check(snippet, testutil.Contains, "owner /run/user/[0-9]*/bwrap/ rw,")
-	c.Check(snippet, testutil.Contains, "owner /run/user/[0-9]*/bwrap/** mrwklix,")
+	c.Check(snippet, testutil.Contains, "@{PROC}/@{pids}/net/unix r,")
 
 	c.Check(snippet, testutil.Contains, "/media/ r,")
 	c.Check(snippet, testutil.Contains, "/mnt/ r,")
@@ -109,7 +101,6 @@ func (s *UMUSupportInterfaceSuite) TestSecCompSpec(c *C) {
 	c.Check(snippet, Not(Equals), "")
 	c.Check(snippet, testutil.Contains, "openat2\n")
 }
-
 
 func (s *UMUSupportInterfaceSuite) TestInterfaces(c *C) {
 	c.Check(builtin.Interfaces(), testutil.DeepContains, s.iface)

@@ -45,9 +45,8 @@ const umuSupportBaseDeclarationSlots = `
 `
 
 const umuSupportConnectedPlugAppArmor = `
-# Allow pv-adverb to list and access /proc entries
-@{PROC}/@{pids}/ r,
-@{PROC}/@{pids}/** r,
+# Allow to read Unix domain socket information in /proc
+@{PROC}/@{pids}/net/unix r,
 
 # Access to mounting points
 /media/ r,
