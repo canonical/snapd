@@ -9333,8 +9333,8 @@ func (s *interfaceManagerSuite) udevMonitorSystem(c *C) (created *int) {
 	return created
 }
 
-// with the hotplug feature off, the default, and no hotplug slots, the udev
-// monitor would only list every device and drop the list: it is not started
+// with the hotplug feature off (the default) and no hotplug slots,
+// the udev monitor is not started
 func (s *interfaceManagerSuite) TestUDevMonitorNotStartedWithoutHotplug(c *C) {
 	created := s.udevMonitorSystem(c)
 	for i := 0; i < 5; i++ {

@@ -629,7 +629,8 @@ var (
 // was, which the enumeration of the devices removes for the devices that are
 // gone. Otherwise the monitor would list every device of the system, which
 // takes a while on a small board, at every start of snapd, and drop what it
-// listed. Enabling the feature starts it with a later Ensure.
+// listed. Enabling the feature requests an immediate Ensure pass
+// (via the system configuration handler), which starts the monitor.
 func (m *InterfaceManager) udevMonitorNeeded() (bool, error) {
 	m.state.Lock()
 	defer m.state.Unlock()
