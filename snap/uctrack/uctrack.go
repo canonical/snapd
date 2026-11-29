@@ -103,16 +103,13 @@ func resolveUCTrack(tracks snap.UbuntuCoreTracks, bootBase int, inputTrack strin
 	return ucTrack, nil
 }
 
-// lookupUCTrack returns the target track for inputTrack, and whether one was
-// found. Keys describe a transition, such as latest to 18. An input that
-// already matches a target, such as "18" after an earlier jump, is kept as
-// is. An explicit key wins over that, so a later onboard can remap onward by
-// declaring "18": "24".
+// lookupUCTrack applies one boot base's pairs to inputTrack.
+// A key is a transition, such as latest to 18. A name that is already a
+// target stays, so a later refresh does not move again.
 func lookupUCTrack(baseTrackMap map[string]string, inputTrack string) (string, bool) {
 	if ucTrack, ok := baseTrackMap[inputTrack]; ok && ucTrack != "" {
 		return ucTrack, true
 	}
-	// Already on a target track (e.g. "18" after a previous jump): keep it.
 	for _, target := range baseTrackMap {
 		if target != "" && target == inputTrack {
 			return inputTrack, true
