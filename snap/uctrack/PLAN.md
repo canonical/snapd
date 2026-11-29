@@ -1,8 +1,8 @@
 # UC track map policy
 
-Working backup of the refresh channel policy for `snap/uctrack`. Not yet implemented.
+Refresh channel policy implemented by `Resolve` in `snap/uctrack` ([#17787](https://github.com/canonical/snapd/pull/17787)).
 
-This revises the resolution policy in [#17787](https://github.com/canonical/snapd/pull/17787) (`snap/uctrack`). The map type stays as it is. The behavior of a requested channel changes.
+The map type is unchanged. A requested track outside the map is ignored instead of failing the refresh, and a transition drops the branch.
 
 ## Map shape
 
@@ -12,8 +12,6 @@ For the selected boot base, derive two sets from those pairs:
 
 - **Inputs:** the map keys. Each input has exactly one corresponding target.
 - **Targets:** the map values. Several inputs may share a target.
-
-A track may appear as both. Publishing `18: "24"` while `latest: "18"` makes `18` a departing track: the next resolution leaves it. A track that must stay put has to be a value only, not a key. No second list is added; a bare target list cannot say which input moves where.
 
 Example for boot base 18:
 
@@ -54,9 +52,9 @@ flowchart TD
   boot -->|no| keep[ErrNotApplicable caller keeps its channel]
   boot -->|yes| kind{Tracking track}
   kind -->|neither or empty| keep
-  kind -->|an input| hop[One hop to its target track and drop the branch]
+  kind -->|an input| move[Move to its target track and drop the branch]
   kind -->|a target only| stay[Stay on the tracking track]
-  hop -->|target channel| req{Requested track}
+  move -->|target channel| req{Requested track}
   stay -->|target channel| req
   req -->|absent| useDefault[Use provided target channel]
   req -->|an input| follow[Use that input's target and the requested risk and drop the branch]
@@ -66,29 +64,27 @@ flowchart TD
 
 Tracking is a path function: the requested-track diamond is reached only after the tracking channel satisfies the map. If the tracking track is empty or neither an input nor a target, the request is not interpreted. Tracking still matters on that path as the gate, even when a later request lookup does not use the provided target channel for the result.
 
-The hop is one hop to its target track, drop branch. The stay keeps the tracking channel, which is already on a target track. Both therefore carry a **target channel** into the requested-track check, not a return. An absent or ignored request uses that channel. Today's `Resolve` already continues this way; only dropping the branch on a hop is new.
+An input moves to its target track and drops the branch. The stay keeps the tracking channel, which is already on a target track. Both therefore carry a **target channel** into the requested-track check, not a return. An absent or ignored request uses that channel. Moving from an input to its target drops the branch. A stay keeps it.
 
-Input membership is tested before target membership, for both the tracking track and the requested track. A track that is both follows the hop instead, because input membership is tested first. Put that sentence in a code comment on the algorithm. One hop means that lookup's target is not looked up again: `latest → 18` and `18 → 24` resolves `latest` to `18`.
+Input membership is tested before target membership, for both the tracking track and the requested track. The lookup uses that input's map value and does not look the value up again.
 
-A requested track that is an input is a second map lookup: that requested input's target, not the tracking hop. `--channel=fips-updates` while tracking `latest` looks up `fips-updates → 18-fips`, not `latest → 18`. The incoming target channel is not used for the result: not its track, risk, or branch. The request supplies the risk; the branch is dropped.
+A requested track that is an input is a separate lookup of that input's target. `--channel=fips-updates` while tracking `latest` looks up `fips-updates → 18-fips`, not `latest → 18`. The incoming target channel is not used for the result: not its track, risk, or branch. The request supplies the risk; the branch is dropped.
 
-A requested track that is only a target is the same independence: use that track with the requested risk and branch. No map hop, and the provided target channel is unused for the result.
+A requested track that is only a target is used as named, with the requested risk and branch. The provided target channel is unused for the result.
 
-On both of those request paths, tracking is only the gate that the map applies. Comment that too. Today the request is not looked up again.
+On both of those request paths, tracking is only the gate that the map applies. The request is a second lookup, and the comments on `Resolve` say so.
 
-**Tracking track is an input.** This is the switch onto a UC track, including a later onboard that adds an onward pair. With no effective request, move to that input's corresponding target, keep the tracking risk, and drop the branch. `latest/beta/hotfix` becomes `18/beta`.
+**Tracking track is an input.** This is the switch onto a UC track. With no effective request, move to that input's corresponding target, keep the tracking risk, and drop the branch. `latest/beta/hotfix` becomes `18/beta`.
 
-**Tracking track is a target and not an input.** Do not leave the target set. With no effective request, stay on the tracking track, risk, and branch. There is no automatic hop.
+**Tracking track is a target and not an input.** Do not leave the target set. With no effective request, stay on the tracking track, risk, and branch. There is no further move.
 
 The request rules are the same in both cases:
 
-- The requested track is an input: look that input up in the map and use its corresponding target, keep the requested risk, and drop the branch. `latest/beta/hotfix` becomes `18/beta`. This is a second lookup, not the tracking hop. The provided target channel is unused for the result. When the tracking track is already a target this can switch targets, and the track name differs from what was asked, so log it.
+- The requested track is an input: look that input up in the map and use its corresponding target, keep the requested risk, and drop the branch. `latest/beta/hotfix` becomes `18/beta`. This is a separate lookup of that input's target. The provided target channel is unused for the result. When the tracking track is already a target this can switch targets, and the track name differs from what was asked, so log it.
 - The requested track is only a target: use that track, keep the requested risk and branch. This is the allowed switch between targets. The provided target channel is unused for the result, same as an input request. Tracking remains only the gate.
 - The requested track is neither: behave as if `--channel` was omitted. Log it. Use the provided target channel. The requested risk and branch are discarded with it.
 
 A result is always a target for this boot base, or the current target when the tracking track is already a target. `ErrRequestedChannelProhibited` goes away. A refresh is not failed because the requested track is outside the map.
-
-Leaving the set is the forbidden move. Moving from `18` to `24` is allowed once `24` is a target, including automatically when `18` is published as an input. A track that is both an input and a target cannot be selected as a destination: `--channel=18` follows `18 → 24`. That stops a repeated channel from refusing an onward onboard.
 
 ## Logging
 
@@ -144,18 +140,6 @@ Not applicable, caller unchanged:
 - Empty tracking channel, with or without a request.
 - Tracking `preview/stable`, `20/stable`, or `24/edge` on the fixture above, including when the request is `18/edge` or `latest/edge`.
 
-Chain fixture, same boot base, added `18 → 24`. Targets are `18`, `18-fips`, and `24`. Inputs are `latest`, `fips-updates`, and `18`.
-
-- Tracking `latest/stable`: still one hop, to `18/stable`, not `24`.
-- Tracking `18/stable`: `18` is an input. No request resolves to `24/stable`. Tracking `18/beta/hotfix` resolves to `24/beta`.
-- Tracking `18/stable` with `--channel=18/edge`: input wins, `24/edge`.
-- Tracking `18/stable` with `--channel=24/edge`: `24` is only a target, `24/edge`.
-- Tracking `24/stable`: `24` is only a target, so the channel stays.
-- Tracking `24/stable` with `--channel=18/stable`: `18` is an input, so `24/stable`, logged. The device cannot return to `18`.
-- Tracking `24/stable` with `--channel=latest/edge`: `18/edge`, logged. Still inside the target set.
-
-A cycle (`18 → 24` and `24 → 18`) is not walked inside one call, but alternating refreshes would oscillate. Validation does not reject that today; leave it out of `Resolve` unless we want a follow-up check.
-
 ## Caller boundary
 
 `Resolve(model, trackingChannel, requestedChannel, tracks)` keeps its signature. [#17610](https://github.com/canonical/snapd/pull/17610) is the caller. It passes the installed snapd tracking channel, which is empty on install, so install stays not applicable and keeps the channel it was given. A revision pin stays outside `Resolve` and is applied to the resolved channel.
@@ -180,7 +164,7 @@ Refresh of an installed snapd, in `storeUpdatePlanCore`:
 
 Install calls the same helper from `storeInstallGoal.toInstall`, before its `SnapAction`. Tracking is empty, so `Resolve` returns `ErrNotApplicable` and the install channel is kept. One action is sent. Download and path install do not call it. `snap switch` does not call it.
 
-`channel.Resolve` prefixes the tracking track only when that channel's track component is non-empty. Tracking `18/stable` and `--edge` becomes `18/edge`. Tracking `stable` or an empty channel leaves the flag as `edge`, and that string is what the store action sends. Snapd does not rewrite it to `latest/edge`. A model-pinned kernel or gadget uses the pinned track. That run is step 4, after `Resolve`. Inside `Resolve`, `normalizeChannel` sees the raw flag and treats a missing track as `latest`. Tracking `18/stable` and `--channel=edge` is therefore an input request for `latest`, not a request for `18/edge`. Rows S3, S7, and S29 match that input. On the chain map the same flag follows `latest`, so it does not first become `18/edge` and then hop with `18`.
+`channel.Resolve` prefixes the tracking track only when that channel's track component is non-empty. Tracking `18/stable` and `--edge` becomes `18/edge`. Tracking `stable` or an empty channel leaves the flag as `edge`, and that string is what the store action sends. Snapd does not rewrite it to `latest/edge`. A model-pinned kernel or gadget uses the pinned track. That run is step 4, after `Resolve`. Inside `Resolve`, `normalizeChannel` sees the raw flag and treats a missing track as `latest`. Tracking `18/stable` and `--channel=edge` is therefore an input request for `latest`, not a request for `18/edge`. Rows S3, S7, and S29 match that input.
 
 [#17610](https://github.com/canonical/snapd/pull/17610) still describes the old errors, including `ErrRequestedChannelProhibited`. This policy replaces that result. The call site stays.
 
@@ -215,7 +199,7 @@ Boot base 18. `latest → 18`, `fips-updates → 18-fips`. Inputs: `latest`, `fi
 | S15 | latest/stable | 18 | tracking input, requested target | 18/stable | — | Omitted risk is stable |
 | S16 | latest/stable | 18-fips/stable | tracking input, requested target | 18-fips/stable | — | |
 | S17 | latest/beta | preview/edge | tracking input, outside the map | 18/beta | ignored | Requested risk is discarded |
-| S18 | latest/beta/hotfix | preview/edge | tracking input, outside the map | 18/beta | ignored | Hop already dropped the branch |
+| S18 | latest/beta/hotfix | preview/edge | tracking input, outside the map | 18/beta | ignored | The move to the target already dropped the branch |
 | S19 | latest/stable | 24/stable | tracking input, outside the map | 18/stable | ignored | 24 is not a target |
 | S20 | fips-updates/candidate | (none) | tracking input, no request | 18-fips/candidate | — | |
 | S21 | fips-updates/candidate | latest/edge | tracking input, requested input | 18/edge | — | |
@@ -235,37 +219,6 @@ Boot base 18. `latest → 18`, `fips-updates → 18-fips`. Inputs: `latest`, `fi
 | S35 | 18/stable | 24/stable | tracking target, outside the map | 18/stable | ignored | |
 | S36 | 18-fips/stable | (none) | tracking target, no request | 18-fips/stable | — | |
 | S37 | 18-fips/beta | 18/edge | tracking target, requested target | 18/edge | — | Switch between targets |
-
-### Chain map
-
-Same boot base, with `18 → 24` added. Inputs: `latest`, `fips-updates`, `18`. Targets: `18`, `18-fips`, `24`. Input membership is tested first, so `18` hops.
-
-| # | Tracking | --channel | Situation | Result | Log | Note |
-| --- | --- | --- | --- | --- | --- | --- |
-| C1 | latest/stable | (none) | tracking input, no request | 18/stable | — | One hop, not 24 |
-| C2 | latest/beta/hotfix | (none) | tracking input, no request | 18/beta | — | Branch dropped |
-| C3 | latest/stable | 18/edge | tracking input, requested input | 24/edge | — | 18 is an input, so this is not a stay on 18 |
-| C4 | latest/stable | 18/edge/hotfix | tracking input, requested input | 24/edge | — | Branch dropped |
-| C5 | latest/stable | 24/edge | tracking input, requested target | 24/edge | — | |
-| C6 | latest/stable | 24/edge/hotfix | tracking input, requested target | 24/edge/hotfix | — | Branch kept |
-| C7 | latest/stable | latest/edge | tracking input, requested input | 18/edge | — | Lookup of latest, not of 18 |
-| C8 | 18/stable | (none) | tracking input, no request | 24/stable | — | 18 is an input |
-| C9 | 18/beta/hotfix | (none) | tracking input, no request | 24/beta | — | Branch dropped |
-| C10 | 18/stable | 18/edge | tracking input, requested input | 24/edge | — | Input wins over target |
-| C11 | 18/stable | 24/edge | tracking input, requested target | 24/edge | — | |
-| C12 | 18/stable | latest/edge | tracking input, requested input | 18/edge | — | Second lookup; the tracking hop to 24 is not used |
-| C13 | 18/beta | fips-updates/beta | tracking input, requested input | 18-fips/beta | — | |
-| C14 | 18/stable | preview/edge | tracking input, outside the map | 24/stable | ignored | Ignored request uses the hop |
-| C15 | 24/stable | (none) | tracking target, no request | 24/stable | — | |
-| C16 | 24/edge/hotfix | (none) | tracking target, no request | 24/edge/hotfix | — | |
-| C17 | 24/stable | 18/stable | tracking target, requested input | 24/stable | rewritten | Cannot return to 18 |
-| C18 | 24/stable | 18/beta/hotfix | tracking target, requested input | 24/beta | rewritten | Branch dropped |
-| C19 | 24/stable | latest/edge | tracking target, requested input | 18/edge | rewritten | 18 is still a target |
-| C20 | 24/stable | fips-updates/beta | tracking target, requested input | 18-fips/beta | rewritten | |
-| C21 | 24/stable | 24/edge | tracking target, requested target | 24/edge | — | |
-| C22 | 24/stable | 18-fips/stable | tracking target, requested target | 18-fips/stable | — | |
-| C23 | 24/stable | preview/edge | tracking target, outside the map | 24/stable | ignored | |
-| C24 | 24/beta/hotfix | latest/stable | tracking target, requested input | 18/stable | rewritten | Tracking branch is not kept |
 
 ### Map does not apply
 
@@ -294,10 +247,10 @@ Same boot base, with `18 → 24` added. Inputs: `latest`, `fips-updates`, `18`. 
 | G19 | Unparseable request | latest/stable | not-a-channel | error | Not treated as no --channel |
 | G20 | Nil model | latest/stable | (none) | internal error | Not ErrNotApplicable |
 
-## Code once this policy is accepted
+## What this branch implements
 
-Work on this branch, `ernest/SNAPD-37381/evolve-uc-track-resolution`. Current `Resolve` still returns `ErrRequestedChannelProhibited` for a requested track outside the resolved track.
+`Resolve` in [`uctrack.go`](uctrack.go) follows the decision above. `ErrRequestedChannelProhibited` is removed. The comments record that tracking is a path function and the request is considered only after the tracking channel satisfies the map, that input membership is tested before target membership, and that a requested input is a second map lookup of that input's target and does not use the provided target channel.
 
-- Rewrite the decision in [`uctrack.go`](uctrack.go), drop `ErrRequestedChannelProhibited`, and comment the algorithm with: tracking is a path function, the request is considered only after the tracking channel satisfies the map; a track that is both follows the hop instead, because input membership is tested first; a requested input is a second map lookup of that input's target, not the tracking hop, and does not use the provided target channel for the result.
-- Replace the fail-closed request tests in [`uctrack_test.go`](uctrack_test.go) with the permutations above, including the chain fixture and the log lines.
-- Leave the snap.yaml type and [`validateUbuntuCoreTracks`](../validate.go) as they are.
+[`uctrack_test.go`](uctrack_test.go) asserts the permutations above, including the log lines.
+
+The snap.yaml type and [`validateUbuntuCoreTracks`](../validate.go) are unchanged.

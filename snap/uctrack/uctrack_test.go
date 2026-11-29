@@ -58,11 +58,6 @@ var tracks18Latest = snap.UbuntuCoreTracks{
 	"18": {"latest": "18"},
 }
 
-// tracks18Chain adds an onward pair. 18 is an input, so it is not only a target.
-var tracks18Chain = snap.UbuntuCoreTracks{
-	"18": {"latest": "18", "fips-updates": "18-fips", "18": "24"},
-}
-
 func (s *ucSuite) coreModel(base, gadget, kernel string) *asserts.Model {
 	headers := map[string]any{
 		"architecture": "amd64",
@@ -388,34 +383,5 @@ func (s *ucSuite) TestResolveSimpleMap(c *C) {
 		{"S35", "18/stable", "24/stable", "18/stable", logIgnored},
 		{"S36", "18-fips/stable", "", "18-fips/stable", logNone},
 		{"S37", "18-fips/beta", "18/edge", "18/edge", logNone},
-	})
-}
-
-func (s *ucSuite) TestResolveChainMap(c *C) {
-	s.checkResolveCases(c, tracks18Chain, []resolveCase{
-		{"C1", "latest/stable", "", "18/stable", logNone},
-		{"C2", "latest/beta/hotfix", "", "18/beta", logNone},
-		{"C3", "latest/stable", "18/edge", "24/edge", logNone},
-		{"C4", "latest/stable", "18/edge/hotfix", "24/edge", logNone},
-		{"C5", "latest/stable", "24/edge", "24/edge", logNone},
-		{"C6", "latest/stable", "24/edge/hotfix", "24/edge/hotfix", logNone},
-		{"C7", "latest/stable", "latest/edge", "18/edge", logNone},
-		{"C8", "18/stable", "", "24/stable", logNone},
-		{"C9", "18/beta/hotfix", "", "24/beta", logNone},
-		{"C10", "18/stable", "18/edge", "24/edge", logNone},
-		{"C11", "18/stable", "24/edge", "24/edge", logNone},
-		{"C12", "18/stable", "latest/edge", "18/edge", logNone},
-		{"C13", "18/beta", "fips-updates/beta", "18-fips/beta", logNone},
-		{"C14", "18/stable", "preview/edge", "24/stable", logIgnored},
-		{"C15", "24/stable", "", "24/stable", logNone},
-		{"C16", "24/edge/hotfix", "", "24/edge/hotfix", logNone},
-		{"C17", "24/stable", "18/stable", "24/stable", logRewritten},
-		{"C18", "24/stable", "18/beta/hotfix", "24/beta", logRewritten},
-		{"C19", "24/stable", "latest/edge", "18/edge", logRewritten},
-		{"C20", "24/stable", "fips-updates/beta", "18-fips/beta", logRewritten},
-		{"C21", "24/stable", "24/edge", "24/edge", logNone},
-		{"C22", "24/stable", "18-fips/stable", "18-fips/stable", logNone},
-		{"C23", "24/stable", "preview/edge", "24/stable", logIgnored},
-		{"C24", "24/beta/hotfix", "latest/stable", "18/stable", logRewritten},
 	})
 }

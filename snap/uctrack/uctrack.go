@@ -83,15 +83,15 @@ func SystemBootBaseApplicable(model *asserts.Model) (int, error) {
 // The request is considered only after the tracking channel satisfies the
 // map. A tracking track that is an input moves to that input's target, keeping
 // the tracking risk and dropping the branch. A tracking track that is only a
-// target stays, including its risk and branch. A track that is both follows
-// the hop instead, because input membership is tested first. That lookup's
-// target is not looked up again.
+// target stays, including its risk and branch. Input membership is tested
+// before target membership. That lookup uses the input's map value and does
+// not look the value up again.
 //
-// A requested track that is an input is a second map lookup of that input's
-// target, not the tracking hop, and does not use the channel carried in from
-// the tracking decision. The request supplies the risk and the branch is
-// dropped. A requested track that is only a target is used with its risk and
-// branch. A requested track that is neither is ignored.
+// A requested track that is an input is a separate lookup of that input's
+// target, and does not use the channel carried in from the tracking decision.
+// The request supplies the risk and the branch is dropped. A requested track
+// that is only a target is used with its risk and branch. A requested track
+// that is neither is ignored.
 //
 // An empty tracking channel, a boot base the map does not cover, and a
 // tracking track that is neither an input nor a target return [ErrNotApplicable]
@@ -120,8 +120,7 @@ func Resolve(model *asserts.Model, trackingChannel, requestedChannel string, tra
 	}
 
 	// The request is considered only after the tracking channel satisfies the
-	// map. Input membership is tested before target membership, so a track
-	// that is both follows the hop instead.
+	// map. Input membership is tested before target membership.
 	trackingTarget, trackingRole := classifyTrack(pairs, normTrackingChannel.Track)
 	if trackingRole == trackNeither {
 		return "", fmt.Errorf("%w: no track %s for boot base %d", ErrNotApplicable, normTrackingChannel.Track, bootBase)
@@ -141,8 +140,8 @@ func Resolve(model *asserts.Model, trackingChannel, requestedChannel string, tra
 		return "", err
 	}
 
-	// A requested input is a second map lookup of that input's target, not
-	// the tracking hop, and does not use the channel carried in from tracking.
+	// A requested input is a separate lookup of that input's target, and does
+	// not use the channel carried in from tracking.
 	requestedTarget, requestedRole := classifyTrack(pairs, normRequestedChannel.Track)
 	switch requestedRole {
 	case trackInput:
@@ -185,10 +184,9 @@ const (
 )
 
 // classifyTrack reports whether track is an input, only a target, or neither
-// for one boot base. Input membership is tested before target membership. A
-// track that is both follows the hop instead, because input membership is
-// tested first. The returned target is that one hop: an input's map value is
-// not looked up again. An empty map value is not an input or a target.
+// for one boot base. Input membership is tested before target membership.
+// The returned target is the input's map value, which is not looked up again.
+// An empty map value is not an input or a target.
 func classifyTrack(pairs map[string]string, track string) (target string, role trackRole) {
 	if mapped, ok := pairs[track]; ok && mapped != "" {
 		return mapped, trackInput
