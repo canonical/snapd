@@ -50,6 +50,20 @@ packages:
 - apparmor-utils
 endef
 
+define OPENSUSE_16.0_CLOUD_INIT_USER_DATA_TEMPLATE
+$(CLOUD_INIT_USER_DATA_TEMPLATE)
+# Switch the primary LSM to AppArmor on openSUSE systems.
+- sed -i -e 's/security=selinux/security=apparmor/g' /etc/default/grub
+- sed -i -e 's/selinux=1//g' /etc/default/grub
+- sed -i -e 's/^SELINUX=enforcing/SELINUX=disabled/g' /etc/selinux/config
+# Allow running 32-bit programs: snapd's build requires 32-bit packages
+# (for the seccomp tests) whose install scripts execute 32-bit binaries.
+- sed -i -e 's/^GRUB_CMDLINE_LINUX_DEFAULT="/&ia32_emulation=1 /' /etc/default/grub
+- update-bootloader
+packages:
+- apparmor-utils
+endef
+
 define OPENSUSE_tumbleweed@selinux_CLOUD_INIT_USER_DATA_TEMPLATE
 $(BASE_CLOUD_INIT_USER_DATA_TEMPLATE)
 - sed -i -e 's/^SELINUX=enforcing/SELINUX=permissive/g' /etc/selinux/config
