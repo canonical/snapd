@@ -90,10 +90,10 @@ func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 		}
 
 		uniqueKey := warningNoticeKey(w.Message)
-		notice := s.noticeBackingWarning(w.Message)
+		notice, ok := s.notices[uniqueKey]
 		// "last-repeated" needs to be unique for the backing notice.
 		timestamp := s.ensureUniqueNoticeTimestamp(w.LastAdded)
-		if notice == nil || notice.Expired(now) {
+		if !ok || notice.Expired(now) {
 			// no warning notice with the same message or a warning notice with that
 			// message has expired.
 			s.lastNoticeId++
@@ -152,11 +152,11 @@ func (w *Warning) firstAdded() time.Time {
 }
 
 func (w *Warning) lastAdded() time.Time {
-	// Since repeatAfter is always 0 for warnings, the value for
-	// lastOccurred and lastRepeated are equal. Notices are
-	// guaranteed to be sorted by their lastRepeated and
-	// lastAdded is used as the timestamp for warnings in
-	// WarningSummary, Therefore, lastAdded is set to lastRepeated.
+	// Warning notices always use RepeatAfter 0, so every occurrence updates
+	// lastOccurred and lastRepeated together. Use lastRepeated for the
+	// warning's lastAdded value since lastRepeated it is guaranteed unique and
+	// used for notice ordering. This keeps warning ordering and the timestamp
+	// returned by WarningsSummary consistent with the notice list.
 	return w.notice.lastRepeated
 }
 
@@ -252,7 +252,10 @@ type AddWarningOptions struct {
 	ShowAfter time.Duration
 }
 
-// AddWarning records a warning with the specified message and options.
+// AddWarning records a warning using a backing WarningNotice the specified
+// message and options. It is the only path for creating warning notices.
+// It always repeats the notice, preserves "last-shown", and omits a zero
+// "show-after" from the notice data.
 func (s *State) AddWarning(message string, options *AddWarningOptions) {
 	if options == nil {
 		options = &AddWarningOptions{}
@@ -299,12 +302,12 @@ func (s *State) RemoveWarning(message string) error {
 	s.noticesMu.Lock()
 	defer s.noticesMu.Unlock()
 
-	notice := s.noticeBackingWarning(message)
-	if notice == nil {
+	uniqueKey := warningNoticeKey(message)
+	_, ok := s.notices[uniqueKey]
+	if !ok {
 		return ErrNoState
 	}
 
-	uniqueKey := warningNoticeKey(message)
 	delete(s.notices, uniqueKey)
 	return nil
 }
@@ -317,17 +320,6 @@ func warningNoticeKey(message string) noticeKey {
 		warningNoticeUserID    = uint32(0)
 	)
 	return noticeKey{warningNoticeHasUserID, warningNoticeUserID, WarningNotice, message}
-}
-
-// noticeBackingWarning is a helper function that returns the notice
-// backing the warning with the given message.
-func (s *State) noticeBackingWarning(message string) *Notice {
-	key := warningNoticeKey(message)
-	notice, ok := s.notices[key]
-	if !ok {
-		return nil
-	}
-	return notice
 }
 
 // AllWarnings returns all the warnings in the system, whether they're
@@ -407,24 +399,6 @@ func (s *State) replaceWarningNoticeData(w *Warning, newData map[string]string) 
 	s.notices[uniqueKey] = newNotice
 }
 
-// pendingWarnings is a helper function that returns the list of warnings
-// to show the user, sorted by lastAdded, and a timestamp that can be used
-// to refer to these warnings.
-//
-// The caller must ensure that the notices mutex is locked for reading.
-func (s *State) pendingWarnings() ([]*Warning, time.Time) {
-	all, now := s.allWarningsNow()
-
-	var toShow []*Warning
-	for _, w := range all {
-		if !w.ShowAfter(now) {
-			continue
-		}
-		toShow = append(toShow, w)
-	}
-	return toShow, now
-}
-
 // PendingWarnings returns the list of warnings to show the user, sorted by
 // lastAdded, and a timestamp that can be used to refer to these warnings.
 //
@@ -436,7 +410,16 @@ func (s *State) pendingWarnings() ([]*Warning, time.Time) {
 func (s *State) PendingWarnings() ([]*Warning, time.Time) {
 	s.noticesMu.RLock()
 	defer s.noticesMu.RUnlock()
-	return s.pendingWarnings()
+	all, now := s.allWarningsNow()
+
+	var toShow []*Warning
+	for _, w := range all {
+		if !w.ShowAfter(now) {
+			continue
+		}
+		toShow = append(toShow, w)
+	}
+	return toShow, now
 }
 
 // WarningsSummary returns the number of warnings that are ready to be

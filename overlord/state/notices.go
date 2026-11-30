@@ -435,7 +435,8 @@ type AddNoticeOptions struct {
 }
 
 // AddNotice records an occurrence of a notice with the specified type and key
-// and options.
+// and options. Warning notices must be created through AddWarning so that
+// warning-specific data invariants are preserved.
 func (s *State) AddNotice(userID *uint32, noticeType NoticeType, key string, options *AddNoticeOptions) (string, error) {
 	if noticeType == WarningNotice {
 		return "", fmt.Errorf("cannot create warning notices with AddNotice")
