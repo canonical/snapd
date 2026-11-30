@@ -5,6 +5,10 @@ details: |
     explores a number of features related to distinct sub-permissions implemented
     in snapd - read, write, create and delete.
 
+skip:
+    - reason: AppArmor does not support POSIX message queues
+      if: not snap debug sandbox-features --required apparmor:parser:mqueue-posix
+
 systems:
     # no AppArmor, no mediation
     - -amazon-linux-*
