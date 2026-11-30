@@ -1081,11 +1081,12 @@ type fakeSnappyBackend struct {
 	ops fakeOps
 	mu  sync.Mutex
 
-	linkSnapWaitCh      chan int
-	linkSnapWaitTrigger string
-	linkSnapFailTrigger string
-	linkSnapMaybeReboot bool
-	linkSnapRebootFor   map[string]bool
+	linkSnapWaitCh         chan int
+	linkSnapWaitTrigger    string
+	linkSnapFailTrigger    string
+	linkSnapMaybeReboot    bool
+	linkSnapRebootFor      map[string]bool
+	setNextBootFailTrigger string
 
 	copySnapDataFailTrigger string
 	emptyContainer          snap.Container
@@ -1467,6 +1468,10 @@ func (f *fakeSnappyBackend) MaybeSetNextBoot(
 		isUndo: isUndo,
 	}
 	f.appendOp(op)
+
+	if isUndo && f.setNextBootFailTrigger != "" && info.MountDir() == f.setNextBootFailTrigger {
+		return boot.RebootInfo{}, errors.New("cannot set next boot: EOF")
+	}
 
 	reboot := false
 	if f.linkSnapMaybeReboot {
