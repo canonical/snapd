@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"gopkg.in/check.v1"
 	. "gopkg.in/check.v1"
 
 	"github.com/snapcore/snapd/asserts"
@@ -1485,6 +1486,14 @@ func checkRefreshInhibitWarning(c *C, st *state.State, snaps []string, warningTi
 	if !warningTime.IsZero() {
 		c.Check(w["last-added"], Equals, warningTime.UTC().Format(time.RFC3339Nano))
 	}
+	// The warning must stay keyed by its generic message; the snap list is
+	// only in the details.
+	notices := st.Notices(&state.NoticeFilter{
+		Types: []state.NoticeType{state.WarningNotice},
+		Keys:  []string{"cannot refresh due to running apps"},
+	})
+	c.Assert(notices, HasLen, 1)
+	c.Check(notices[0].LastData()["details"], check.Equals, inhibitionWarning.String())
 }
 
 // warningToMap converts a Warning to a map using a JSON marshal-unmarshal round trip.
