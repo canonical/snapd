@@ -55,6 +55,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install petname
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y petname
+
       - name: Unit tests
         run: python3 -m unittest discover -s .github/scripts -p 'test_advisory_tracker.py'
 

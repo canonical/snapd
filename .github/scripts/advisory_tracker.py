@@ -38,6 +38,9 @@ Environment, all read from the process environment:
   GITHUB_SERVER_URL            server in the not-created run link
   GITHUB_RUN_ID                Actions run id in that link
 
+The petname command and Python package are required for generating and
+validating codenames.
+
 sync --dry-run reads GitHub and Jira and does not create, rename, or post.
 A new bug is titled "<pet name>: <GHSA>" with priority from the advisory
 severity, or Medium when the severity is missing. Its description is only
@@ -66,6 +69,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
+
+import petname
 
 JIRA_TIMEOUT_SECONDS = 60
 GITHUB_TIMEOUT_SECONDS = 60
@@ -100,7 +105,6 @@ CODENAME_RE = re.compile(
     r"\((?:aka\s+)?(?P<name>[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)+(?:\s+\d+)?)\)\s*$"
 )
 SUMMARY_SHAPE_RE = re.compile(r"^[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)+(?:\s+\d+)?$")
-petname_word_dir = "/usr/share/petname/small"
 GENERATED_NAME_RE = re.compile(r"^[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)+$")
 NAME_DRAW_LIMIT = 20
 ADVISORY_TEAM_SLUG = "snapd-psirt"
@@ -543,32 +547,15 @@ def codename_key(name: str) -> str:
     return base.casefold()
 
 
-def _word_file(path: str) -> set[str] | None:
-    try:
-        with open(path, encoding="utf-8") as handle:
-            return {line.strip().casefold() for line in handle if line.strip()}
-    except OSError:
-        return None
-
-
-def petname_vocabulary() -> tuple[set[str], set[str]] | None:
-    adjectives = _word_file(os.path.join(petname_word_dir, "adjectives.txt"))
-    names = _word_file(os.path.join(petname_word_dir, "names.txt"))
-    if adjectives is None or names is None:
-        return None
-    return adjectives, names
-
-
 def is_public_codename(name: str) -> bool:
-    vocabulary = petname_vocabulary()
-    if vocabulary is None:
-        return False
-    adjectives, names = vocabulary
     base = re.sub(r"\s+\d+$", "", " ".join(name.split()))
     parts = base.split(" ")
     if len(parts) != 2:
         return False
-    return parts[0].casefold() in adjectives and parts[1].casefold() in names
+    return (
+        parts[0].casefold() in petname.adjectives
+        and parts[1].casefold() in petname.names
+    )
 
 
 def accepted_codename(summary: str) -> str | None:

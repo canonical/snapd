@@ -5,10 +5,12 @@ import io
 import json
 import os
 import sys
-import tempfile
 import unittest
 from datetime import UTC, datetime
+from types import ModuleType
 from unittest.mock import patch
+
+import petname
 
 import advisory_tracker as tracker
 
@@ -83,28 +85,21 @@ class _FakeAdvisory:
         self.raw_data["summary"] = summary
 
 
-_PETNAME_DIR = None
+_PETNAME_MODULE = None
 
 
 def setUpModule():
-    global _PETNAME_DIR
-    _PETNAME_DIR = tempfile.TemporaryDirectory()
-    adjectives = ("ember", "quiet", "keen", "calm", "lively")
-    names = ("falcon", "lantern", "willow", "yak", "mink")
-    with open(
-        os.path.join(_PETNAME_DIR.name, "adjectives.txt"), "w", encoding="utf-8"
-    ) as handle:
-        handle.write("\n".join(adjectives) + "\n")
-    with open(
-        os.path.join(_PETNAME_DIR.name, "names.txt"), "w", encoding="utf-8"
-    ) as handle:
-        handle.write("\n".join(names) + "\n")
-    tracker.petname_word_dir = _PETNAME_DIR.name
+    global _PETNAME_MODULE
+    petname = ModuleType("petname")
+    petname.adjectives = ["ember", "quiet", "keen", "calm", "lively"]
+    petname.names = ["falcon", "lantern", "willow", "yak", "mink"]
+    _PETNAME_MODULE = patch.object(tracker, "petname", petname)
+    _PETNAME_MODULE.start()
 
 
 def tearDownModule():
-    if _PETNAME_DIR is not None:
-        _PETNAME_DIR.cleanup()
+    if _PETNAME_MODULE is not None:
+        _PETNAME_MODULE.stop()
 
 
 def environment(**overrides):
@@ -627,6 +622,22 @@ class AdvisoryTrackerTests(unittest.TestCase):
             tracker.petname_from_summary(f"Ember Falcon: {EMBER}"), "Ember Falcon"
         )
         self.assertIsNone(tracker.petname_from_summary("pins a map"))
+
+    def test_codename_validation_uses_petname_package_vocabulary(self):
+        petname = ModuleType("petname")
+        petname.adjectives = ["civil"]
+        petname.names = ["cicada"]
+        with patch.object(tracker, "petname", petname):
+            self.assertTrue(tracker.is_public_codename("Civil Cicada"))
+            self.assertFalse(tracker.is_public_codename("Civil Falcon"))
+
+    def test_generated_package_name_is_published(self):
+        name = petname.generate(words=2, separator=" ")
+        advisory = sample_advisory(EMBER, "pins a map")
+        client = FakeClient([advisory], [anchor()])
+        with patch.object(tracker, "petname", petname):
+            run(client, name_source=lambda: name)
+        self.assertEqual(advisory["summary"], f"pins a map ({name.title()})")
 
     def test_readiness_flags_missing_information(self):
         config = tracker.load_config(CONFIG_PATH)
