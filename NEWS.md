@@ -1,3 +1,16 @@
+# New in snapd 2.78.1
+
+* GHSA-p962-3gwv-5ppc
+* GHSA-jhwq-ffw7-65j7
+* GHSA-6m9p-g9f6-2g5c
+* GHSA-pp7p-pj49-h7hm
+* GHSA-5mrr-g6rj-p5r2
+* GHSA-fw8q-6258-w879
+* GHSA-95j9-cvc3-mmgg
+* AppArmor hardening
+* Fix logging AppArmor denial for missing optional snap-confine mount source
+* Selinux: allow snap-confine to stat modules dir
+
 # New in snapd 2.78
 
 * FDE: update keyring after reprovision
