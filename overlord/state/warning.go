@@ -229,10 +229,8 @@ func (w *Warning) ShowAfter(t time.Time) bool {
 	return lastShown.Add(showAfter).Before(t)
 }
 
-// Warnf records a warning: if it's the first Warning with this
-// message it'll be added (with its firstAdded and lastAdded set to the
-// current time), otherwise the existing one will have its lastAdded
-// updated.
+// Warnf records a warning notice using the default warning show-after
+// duration.
 func (s *State) Warnf(template string, args ...any) {
 	var message string
 	if len(args) > 0 {
@@ -248,14 +246,18 @@ func (s *State) Warnf(template string, args ...any) {
 // AddWarningOptions holds optional parameters for an AddWarning call.
 type AddWarningOptions struct {
 	// ShowAfter defines how long after this warning was last shown we
-	// should allow it to repeat. Zero means always repeat.
+	// should allow it to be re-shown. Zero means always re-show.
 	ShowAfter time.Duration
 }
 
-// AddWarning records a warning using a backing WarningNotice the specified
+// AddWarning records a warning backed by a WarningNotice for the specified
 // message and options. It is the only path for creating warning notices.
 // It always repeats the notice, preserves "last-shown", and omits a zero
-// "show-after" from the notice data.
+// "show-after" from the notice data. Repeated warnings with the same
+// message update the existing backing WarningNotice while it is unexpired.
+//
+// AddWarning panics if the message is empty or has leading/trailing
+// whitespace.
 func (s *State) AddWarning(message string, options *AddWarningOptions) {
 	if options == nil {
 		options = &AddWarningOptions{}

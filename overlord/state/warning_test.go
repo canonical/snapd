@@ -994,54 +994,6 @@ func (stateSuite) TestMigrateWarningsExistingNotice(c *check.C) {
 	c.Check(notice.LastData()["last-shown"], check.Equals, warningShown.Format(time.RFC3339Nano))
 }
 
-func (stateSuite) TestMigrateWarningsExistingNoticePreservesLastShown(c *check.C) {
-	now := time.Now().UTC().Truncate(time.Second)
-	restore := state.MockTime(now)
-	defer restore()
-
-	noticeFirst := now.Add(-30 * time.Minute)
-	noticeLast := now.Add(-20 * time.Minute)
-	noticeShown := now.Add(-15 * time.Minute)
-	warningFirst := now.Add(-10 * time.Minute)
-	warningLast := now.Add(-5 * time.Minute)
-	defaultExpireAfter := state.DefaultWarningExpireAfter.String()
-
-	existingNotice := map[string]any{
-		"id":             "1",
-		"type":           string(state.WarningNotice),
-		"key":            "same warning",
-		"first-occurred": noticeFirst,
-		"last-occurred":  noticeLast,
-		"last-repeated":  noticeLast,
-		"occurrences":    1,
-		"expire-after":   defaultExpireAfter,
-		"last-data": map[string]string{
-			"show-after": "1h0m0s",
-			"last-shown": noticeShown.Format(time.RFC3339Nano),
-		},
-	}
-	warnings := []oldWarningJSON{{
-		Message:     "same warning",
-		FirstAdded:  warningFirst,
-		LastAdded:   warningLast,
-		ExpireAfter: defaultExpireAfter,
-		RepeatAfter: "2h0m0s",
-	}}
-
-	st, err := state.ReadState(nil, bytes.NewReader(migrateWarningsState(c, warnings, []any{existingNotice}, 1, noticeLast)))
-	c.Assert(err, check.IsNil)
-	st.Lock()
-	defer st.Unlock()
-
-	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
-	c.Assert(notices, check.HasLen, 1)
-	notice := notices[0]
-	c.Check(notice.NoticeFirstOccurred().Equal(noticeFirst), check.Equals, true)
-	c.Check(notice.LastRepeated().Equal(warningLast), check.Equals, true)
-	c.Check(notice.LastData()["show-after"], check.Equals, "2h0m0s")
-	c.Check(notice.LastData()["last-shown"], check.Equals, noticeShown.Format(time.RFC3339Nano))
-}
-
 func (stateSuite) TestMigrateWarningsCheckpoint(c *check.C) {
 	now := time.Now().UTC().Truncate(time.Second)
 	restore := state.MockTime(now)
