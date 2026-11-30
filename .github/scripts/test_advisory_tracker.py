@@ -505,6 +505,53 @@ class AdvisoryTrackerTests(unittest.TestCase):
                         report.advisories[0].notifications,
                     )
 
+    def test_summary_dry_run_previews_advisory_team(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient([advisory], [anchor()])
+        report = run(
+            client,
+            command="summary",
+            dry_run=True,
+            env=environment(GITHUB_EVENT_NAME="schedule"),
+        )
+        self.assertIn(
+            "would add advisory team snapd-psirt",
+            report.advisories[0].notifications,
+        )
+        self.assertEqual(client.team_updates, [])
+
+    def test_confirmation_error_suppresses_write_previews(self):
+        advisory = sample_advisory(EMBER, "pins a map")
+        task = jira_issue(
+            "SNAPDENG-20", "Keen Yak", "Triage", EMBER, issue_type="Task"
+        )
+        for command, dry_run, env in (
+            ("sync", True, environment()),
+            (
+                "summary",
+                False,
+                environment(GITHUB_EVENT_NAME="schedule"),
+            ),
+        ):
+            with self.subTest(command=command, dry_run=dry_run):
+                client = FakeClient([advisory], [task])
+                report = run(
+                    client,
+                    command=command,
+                    dry_run=dry_run,
+                    env=env,
+                )
+                self.assertIsNotNone(report.confirmation_error)
+                self.assertFalse(
+                    any(
+                        notification.startswith("would ")
+                        for notification in report.advisories[0].notifications
+                    )
+                )
+                self.assertEqual(client.team_updates, [])
+                self.assertEqual(client.edits, [])
+                self.assertEqual(advisory["summary"], "pins a map")
+
     def test_advisory_team_failure_is_reported_and_retried(self):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
         client = FakeClient([advisory], [anchor()])
@@ -778,6 +825,21 @@ class AdvisoryTrackerTests(unittest.TestCase):
             [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Triage", EMBER)],
         )
         report = run(client, dry_run=True)
+        self.assertEqual(client.edits, [])
+        self.assertIn("would set bug link", report.advisories[0].notifications)
+
+    def test_workflow_summary_dry_run_records_an_empty_bug_link(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient(
+            [advisory],
+            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Triage", EMBER)],
+        )
+        report = run(
+            client,
+            command="summary",
+            dry_run=True,
+            env=environment(GITHUB_EVENT_NAME="schedule"),
+        )
         self.assertEqual(client.edits, [])
         self.assertIn("would set bug link", report.advisories[0].notifications)
 

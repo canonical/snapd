@@ -744,9 +744,23 @@ def workflow_event(env: Mapping[str, str]) -> bool:
 
 
 def summary_writes_allowed(tracker: Tracker) -> bool:
-    if not workflow_event(tracker.env):
+    return (
+        workflow_event(tracker.env)
+        and tracker.permissions.advisory_tracker_create
+    )
+
+
+def preview_writes_allowed(
+    tracker: Tracker, report: Report, mode: str
+) -> bool:
+    if (
+        not tracker.permissions.advisory_tracker_create
+        or report.confirmation_error is not None
+    ):
         return False
-    return tracker.permissions.advisory_tracker_create
+    return mode == "dry-run" or (
+        mode == "summary" and summary_writes_allowed(tracker)
+    )
 
 
 def _adf_inline(content: list[Any]) -> str:
@@ -1801,6 +1815,7 @@ def _announce_created(
 
 def _publish_codename(
     tracker: Tracker,
+    report: Report,
     row: AdvisoryRow,
     issues: list[Issue],
     writes: Permissions,
@@ -1817,9 +1832,9 @@ def _publish_codename(
         # is allowed to write continues to the same decision sync uses.
         if mode == "summary" and not summary_writes_allowed(tracker):
             return
-        if tracker.permissions.advisory_tracker_create:
+        if preview_writes_allowed(tracker, report, mode):
             row.notifications.append(f"would rename advisory {name}")
-        else:
+        elif not tracker.permissions.advisory_tracker_create:
             row.notifications.append("not renamed")
         return
     updated = summary_with_codename(row.summary, name)
@@ -1946,7 +1961,7 @@ def _ensure_bug_link(
     if issue.bug_link or row.url == "":
         return
     if not writes.advisory_tracker_create:
-        if mode == "dry-run" and tracker.permissions.advisory_tracker_create:
+        if preview_writes_allowed(tracker, report, mode):
             row.notifications.append("would set bug link")
         return
     try:
@@ -1975,7 +1990,7 @@ def _process(
     if row.state in {"triage", "draft"}:
         if writes.advisory_tracker_create:
             tracker.ensure_advisory_team(row.ghsa_id)
-        elif mode == "dry-run" and tracker.permissions.advisory_tracker_create:
+        elif preview_writes_allowed(tracker, report, mode):
             teams = advisory.get("collaborating_teams") or []
             if not any(team["slug"] == ADVISORY_TEAM_SLUG for team in teams):
                 row.notifications.append(f"would add advisory team {ADVISORY_TEAM_SLUG}")
@@ -2016,7 +2031,7 @@ def _process(
     if named_on_advisory:
         return
     try:
-        _publish_codename(tracker, row, related, writes, mode, used)
+        _publish_codename(tracker, report, row, related, writes, mode, used)
     except TrackerError as exc:
         if exc.status in {401, 403}:
             raise
