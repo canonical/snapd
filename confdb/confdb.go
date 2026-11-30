@@ -1199,15 +1199,6 @@ func (v *View) Schema() *Schema {
 	return v.schema
 }
 
-type expandedMatch struct {
-	// storagePath is a parsed storage path with all placeholders filled in.
-	storagePath []Accessor
-
-	// value is the nested value obtained after removing the original values' outer
-	// layers that correspond to the unmatched suffix.
-	value any
-}
-
 // maxValueDepth is the limit on a value's nestedness. Creating a highly nested
 // JSON value only requires a couple of bytes per level (e.g., {{...}}) but each
 // of those would cause us allocate a frame on the stack.
