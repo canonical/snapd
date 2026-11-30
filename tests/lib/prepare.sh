@@ -635,7 +635,7 @@ prepare_classic() {
         # shellcheck disable=SC2086
         cache_snaps core core18 ${PRE_CACHE_SNAPS}
         if os.query is-pc-amd64; then
-            cache_snaps core20
+            cache_snaps core20 core24
         fi
 
         # now use parameterized core channel (defaults to edge) instead
@@ -1626,7 +1626,7 @@ prepare_ubuntu_core() {
             snap list
             exit 1
         fi
-        cache_snaps core
+        cache_snaps core core24
         if os.query is-core18; then
             cache_snaps test-snapd-sh-core18
         fi
