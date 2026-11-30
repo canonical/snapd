@@ -9,7 +9,8 @@ name: advisory tracker
 # table to the GitHub Actions summary. ADVISORY_TRACKER_CREATE and
 # ADVISORY_TRACKER_NOTIFY are the only write switches. When
 # ADVISORY_TRACKER_CREATE is the string true, the run creates Jira tickets,
-# applies the petname on the advisory, and replaces the tracking table in
+# applies the petname on the advisory, adds the Snapd PSIRT team as a
+# collaborator on triage and draft advisories, and replaces the tracking table in
 # the parent issue description. Text above that table stays. When
 # ADVISORY_TRACKER_NOTIFY is the string true, the run posts
 # Mattermost notices. A not-created notice is still posted when CREATE is
@@ -22,9 +23,11 @@ name: advisory tracker
 # actions: write for the summary artifact. The token is not used to change
 # repository contents.
 # Advisory reads and summary updates prefer SNAPD_ADVISORY_GITHUB_TOKEN, which
-# needs write access to repository security advisories when a codename is
-# applied. Jira uses JIRA_EMAIL and JIRA_API_TOKEN through atlassian-python-api.
-# GitHub advisory reads use PyGithub. New codenames come from the petname package.
+# needs write access to repository security advisories when a codename or team
+# access is applied. The team slug is snapd-psirt in canonical. Existing
+# collaborators are preserved. Jira uses JIRA_EMAIL and JIRA_API_TOKEN through
+# atlassian-python-api. GitHub advisory reads use PyGithub. New codenames come
+# from the petname package.
 
 on:
   schedule:

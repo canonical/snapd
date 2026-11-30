@@ -6,8 +6,9 @@ Commands:
   summary       Overview of tickets. Writes the Actions summary. Replaces the
                 tracking table on the parent issue when ADVISORY_TRACKER_CREATE
                 is true. A workflow run with that variable also creates tickets
-                and applies petnames. --dry-run reports those writes and does
-                not perform them. Markdown by default, or JSON with --format json.
+                and applies petnames and advisory team access. --dry-run reports
+                those writes and does not perform them. Markdown by default,
+                or JSON with --format json.
   sync          Create missing triage and draft tickets and announce them.
                 --dry-run does not write. Replaces the tracking table when
                 ADVISORY_TRACKER_CREATE is true.
@@ -30,7 +31,7 @@ Environment, all read from the process environment:
                                full incoming webhook; POST {"text": ...}
   ADVISORY_TRACKER_CREATE      the string true allows Jira ticket creation,
                                the parent tracking table, and the advisory
-                               petname
+                               petname and Snapd PSIRT collaborator access
   ADVISORY_TRACKER_NOTIFY      the string true allows Mattermost posts.
                                A not-created notice is still posted when CREATE
                                is off
@@ -102,6 +103,7 @@ SUMMARY_SHAPE_RE = re.compile(r"^[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)+(?:\s+\d+)?
 petname_word_dir = "/usr/share/petname/small"
 GENERATED_NAME_RE = re.compile(r"^[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)+$")
 NAME_DRAW_LIMIT = 20
+ADVISORY_TEAM_SLUG = "snapd-psirt"
 KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 MAP_KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_']*(?: [A-Za-z_][A-Za-z0-9_']*)*")
 
@@ -1495,6 +1497,36 @@ class Tracker:
         )
         _call_github(advisory.edit, summary=summary, action="update")
 
+    def ensure_advisory_team(self, ghsa_id: str) -> None:
+        repo = _call_github(self.github.get_repo, self.repo, action="update")
+        advisory = _call_github(
+            repo.get_repository_advisory, ghsa_id, action="update"
+        )
+        current = _advisory_dict(advisory)
+        if current.get("state") not in {"triage", "draft"}:
+            return
+        teams = [team["slug"] for team in current.get("collaborating_teams") or []]
+        if ADVISORY_TEAM_SLUG in teams:
+            return
+        # PyGithub 2.10.0 does not expose collaborating_teams in edit().
+        result = self.client.request(
+            "PATCH",
+            f"https://api.github.com/repos/{self.repo}/security-advisories/{ghsa_id}",
+            {
+                "Authorization": f"Bearer {github_token(self.env)}",
+                "Accept": "application/vnd.github+json",
+                "Content-Type": "application/json",
+                "User-Agent": "snapd-advisory-tracker",
+                "X-GitHub-Api-Version": "2026-03-10",
+            },
+            _json_bytes({"collaborating_teams": [*teams, ADVISORY_TEAM_SLUG]}),
+        )
+        if result.status != 200:
+            raise TrackerError(
+                f"cannot add advisory team {ADVISORY_TEAM_SLUG}: HTTP {result.status}",
+                result.status,
+            )
+
     def fetch_advisories(self) -> list[dict[str, Any]]:
         repo = _call_github(self.github.get_repo, self.repo, action="list")
         found = _call_github(repo.get_repository_advisories, action="list")
@@ -1940,6 +1972,13 @@ def _process(
         row.action = "error"
         _remember_error(report, row, "advisory is missing a GHSA id")
         return
+    if row.state in {"triage", "draft"}:
+        if writes.advisory_tracker_create:
+            tracker.ensure_advisory_team(row.ghsa_id)
+        elif mode == "dry-run" and tracker.permissions.advisory_tracker_create:
+            teams = advisory.get("collaborating_teams") or []
+            if not any(team["slug"] == ADVISORY_TEAM_SLUG for team in teams):
+                row.notifications.append(f"would add advisory team {ADVISORY_TEAM_SLUG}")
     named_on_advisory = row.codename is not None
     _primary, related = select_issues(
         _find_matches(tracker, children, row.ghsa_id),
