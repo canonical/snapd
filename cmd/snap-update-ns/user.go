@@ -91,10 +91,13 @@ func NewUserProfileUpdateContext(instanceName string, fromSnapConfine bool, uid 
 	}, nil
 }
 
-// Lock acquires locks / freezes needed to synchronize mount namespace changes.
+// Lock is a no-op as per-user mount namespaces are not persisted.
 func (upCtx *UserProfileUpdateContext) Lock() (unlock func(), err error) {
-	// TODO: when persistent user mount namespaces are enabled, grab a lock
-	// protecting the snap and freeze snap processes here.
+	return func() {}, nil
+}
+
+// Freeze is a no-op as per-user mount namespaces are not persisted.
+func (upCtx *UserProfileUpdateContext) Freeze() (thaw func(), err error) {
 	return func() {}, nil
 }
 
@@ -131,21 +134,13 @@ func (upCtx *UserProfileUpdateContext) LoadDesiredProfile() (*osutil.MountProfil
 	return profile, nil
 }
 
-// SaveCurrentProfile does nothing at all.
-//
-// Per-user mount profiles are not persisted yet.
+// SaveCurrentProfile is a no-op as per-user mount namespaces are not persisted.
 func (upCtx *UserProfileUpdateContext) SaveCurrentProfile(profile *osutil.MountProfile) error {
-	// TODO: when persistent user mount namespaces are enabled save the
-	// current, per-user mount profile here.
 	return nil
 }
 
-// LoadCurrentProfile returns the empty profile.
-//
-// Per-user mount profiles are not persisted yet.
+// LoadCurrentProfile is a no-op as per-user mount namespaces are not persisted.
 func (upCtx *UserProfileUpdateContext) LoadCurrentProfile() (*osutil.MountProfile, error) {
-	// TODO: when persistent user mount namespaces are enabled load the
-	// current, per-user mount profile here.
 	return &osutil.MountProfile{}, nil
 }
 

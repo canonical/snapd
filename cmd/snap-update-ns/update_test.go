@@ -22,6 +22,7 @@ package main_test
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"path/filepath"
 	"syscall"
 
@@ -112,6 +113,145 @@ func (s *updateSuite) TestUpdateFlow(c *C) {
 		"saved-current",
 	})
 	c.Assert(update.ExecuteMountProfileUpdate(upCtx), IsNil)
+}
+
+func (s *updateSuite) TestUpdateFreezing(c *C) {
+	for _, tc := range []struct {
+		actions    []update.Action
+		freezeErr  error
+		performErr error
+		saveErr    error
+		expected   []string
+	}{
+		{expected: []string{"lock", "desired", "current", "plan", "save", "unlock"}},
+		{
+			actions:  []update.Action{update.Keep, update.Keep},
+			expected: []string{"lock", "desired", "current", "plan", "keep", "keep", "save", "unlock"},
+		},
+		{
+			actions:  []update.Action{update.Keep, update.Mount},
+			expected: []string{"lock", "desired", "current", "plan", "freeze", "keep", "prepare", "mount", "save", "thaw", "unlock"},
+		},
+		{
+			actions:  []update.Action{update.Unmount},
+			expected: []string{"lock", "desired", "current", "plan", "freeze", "unmount", "save", "thaw", "unlock"},
+		},
+		{
+			actions: []update.Action{update.Mount}, freezeErr: errTesting,
+			expected: []string{"lock", "desired", "current", "plan", "freeze", "unlock"},
+		},
+		{
+			actions: []update.Action{update.Mount}, performErr: errTesting,
+			expected: []string{"lock", "desired", "current", "plan", "freeze", "prepare", "mount", "thaw", "unlock"},
+		},
+		{
+			actions: []update.Action{update.Mount}, saveErr: errTesting,
+			expected: []string{"lock", "desired", "current", "plan", "freeze", "prepare", "mount", "save", "thaw", "unlock"},
+		},
+	} {
+		var calls []string
+		upCtx := &testProfileUpdateContext{
+			lock: func() (func(), error) {
+				calls = append(calls, "lock")
+				return func() { calls = append(calls, "unlock") }, nil
+			},
+			freeze: func() (func(), error) {
+				calls = append(calls, "freeze")
+				if tc.freezeErr != nil {
+					return nil, tc.freezeErr
+				}
+				return func() { calls = append(calls, "thaw") }, nil
+			},
+			loadDesiredProfile: func() (*osutil.MountProfile, error) {
+				calls = append(calls, "desired")
+				return &osutil.MountProfile{}, nil
+			},
+			loadCurrentProfile: func() (*osutil.MountProfile, error) {
+				calls = append(calls, "current")
+				return &osutil.MountProfile{}, nil
+			},
+			neededChanges: func(_, _ *osutil.MountProfile) []*update.Change {
+				calls = append(calls, "plan")
+				var changes []*update.Change
+				for _, action := range tc.actions {
+					changes = append(changes, &update.Change{
+						Action: action,
+						Entry:  osutil.MountEntry{Options: []string{"x-snapd.origin=layout"}},
+					})
+				}
+				return changes
+			},
+			prepareToPerformChange: func(*update.Change, *update.Assumptions) ([]*update.Change, error) {
+				calls = append(calls, "prepare")
+				return nil, nil
+			},
+			doPerformChange: func(change *update.Change, _ *update.Assumptions) error {
+				calls = append(calls, string(change.Action))
+				return tc.performErr
+			},
+			saveCurrentProfile: func(*osutil.MountProfile) error {
+				calls = append(calls, "save")
+				return tc.saveErr
+			},
+		}
+		restore := upCtx.MockRelatedFunctions()
+		err := update.ExecuteMountProfileUpdate(upCtx)
+		restore()
+		if tc.freezeErr != nil || tc.performErr != nil || tc.saveErr != nil {
+			c.Check(err, Equals, errTesting)
+		} else {
+			c.Check(err, IsNil)
+		}
+		c.Check(calls, DeepEquals, tc.expected, Commentf("actions: %v", tc.actions))
+	}
+}
+
+func (s *updateSuite) TestUpdateOrdersMountsAfterFreezing(c *C) {
+	var frozen bool
+	var performed []string
+	dir := c.MkDir()
+	first := filepath.Join(dir, "a")
+	last := filepath.Join(dir, "z")
+	c.Assert(os.Mkdir(first, 0755), IsNil)
+	var filesystemChecks int
+	restore := update.MockIsDirectory(func(path string) bool {
+		// Profile comparison must not inspect mount targets. Their state can
+		// change until freezing, and must only be used for final ordering.
+		c.Check(frozen, Equals, true)
+		filesystemChecks++
+		return osutil.IsDirectory(path)
+	})
+	defer restore()
+	upCtx := &testProfileUpdateContext{
+		freeze: func() (func(), error) {
+			// Swap which target exists. The independent mount (z) must now
+			// precede the mount which potentially needs a writable mimic (a).
+			c.Assert(os.Remove(first), IsNil)
+			c.Assert(os.Mkdir(last, 0755), IsNil)
+			frozen = true
+			return func() { frozen = false }, nil
+		},
+		loadDesiredProfile: func() (*osutil.MountProfile, error) {
+			return &osutil.MountProfile{Entries: []osutil.MountEntry{
+				{Name: "tmpfs", Dir: first, Type: "tmpfs"},
+				{Name: "tmpfs", Dir: last, Type: "tmpfs"},
+			}}, nil
+		},
+	}
+	restore = update.MockChangePerform(func(*update.Change, *update.Assumptions) ([]*update.Change, error) {
+		c.Check(frozen, Equals, true)
+		return nil, nil
+	}, func(change *update.Change, _ *update.Assumptions) error {
+		c.Check(frozen, Equals, true)
+		performed = append(performed, change.Entry.Dir)
+		return nil
+	})
+	defer restore()
+	c.Assert(update.ExecuteMountProfileUpdate(upCtx), IsNil)
+	c.Check(performed, DeepEquals, []string{last, first})
+	// Each target is checked once, plus the parent of the missing target.
+	c.Check(filesystemChecks, Equals, 3)
+	c.Check(frozen, Equals, false)
 }
 
 func (s *updateSuite) TestResultingProfile(c *C) {
@@ -453,6 +593,8 @@ func (s *updateSuite) TestCurrentProfileFromChangesMade(c *C) {
 
 // testProfileUpdateContext implements MountProfileUpdateContext and is suitable for testing.
 type testProfileUpdateContext struct {
+	lock               func() (func(), error)
+	freeze             func() (func(), error)
 	loadCurrentProfile func() (*osutil.MountProfile, error)
 	loadDesiredProfile func() (*osutil.MountProfile, error)
 	saveCurrentProfile func(*osutil.MountProfile) error
@@ -465,13 +607,13 @@ type testProfileUpdateContext struct {
 	doPerformChange        func(*update.Change, *update.Assumptions) error
 }
 
-// MockRelatedFunctions mocks NeededChanges and Change.Perform for the purpose of testing.
+// MockRelatedFunctions mocks mount profile planning and Change.Perform for testing.
 func (upCtx *testProfileUpdateContext) MockRelatedFunctions() (restore func()) {
 	neededChanges := func(*osutil.MountProfile, *osutil.MountProfile) []*update.Change { return nil }
 	if upCtx.neededChanges != nil {
 		neededChanges = upCtx.neededChanges
 	}
-	restore1 := update.MockNeededChanges(neededChanges)
+	restore1 := update.MockMountProfilePlanning(neededChanges)
 
 	prepareToPerformChange := func(*update.Change, *update.Assumptions) ([]*update.Change, error) { return nil, nil }
 	if upCtx.prepareToPerformChange != nil {
@@ -490,6 +632,16 @@ func (upCtx *testProfileUpdateContext) MockRelatedFunctions() (restore func()) {
 }
 
 func (upCtx *testProfileUpdateContext) Lock() (unlock func(), err error) {
+	if upCtx.lock != nil {
+		return upCtx.lock()
+	}
+	return func() {}, nil
+}
+
+func (upCtx *testProfileUpdateContext) Freeze() (thaw func(), err error) {
+	if upCtx.freeze != nil {
+		return upCtx.freeze()
+	}
 	return func() {}, nil
 }
 

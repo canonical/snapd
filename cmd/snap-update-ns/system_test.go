@@ -28,6 +28,7 @@ import (
 	. "gopkg.in/check.v1"
 
 	update "github.com/snapcore/snapd/cmd/snap-update-ns"
+	"github.com/snapcore/snapd/cmd/snaplock"
 	"github.com/snapcore/snapd/dirs"
 	"github.com/snapcore/snapd/osutil"
 	"github.com/snapcore/snapd/osutil/sys"
@@ -38,7 +39,7 @@ type systemSuite struct{}
 
 var _ = Suite(&systemSuite{})
 
-func (s *systemSuite) TestLockCgroup(c *C) {
+func (s *systemSuite) TestFreezeCgroup(c *C) {
 	dirs.SetRootDir(c.MkDir())
 	defer dirs.SetRootDir("/")
 
@@ -55,19 +56,81 @@ func (s *systemSuite) TestLockCgroup(c *C) {
 		thawed = append(thawed, snapName)
 		return nil
 	}
-	cgroup.MockFreezing(happyFreeze, happyThaw)
+	restore = cgroup.MockFreezing(happyFreeze, happyThaw)
+	defer restore()
 
 	upCtx := update.NewSystemProfileUpdateContext("foo", false)
 	unlock, err := upCtx.Lock()
 	c.Assert(err, IsNil)
 	c.Check(unlock, NotNil)
+	defer unlock()
+	c.Check(frozen, HasLen, 0)
+
+	thaw, err := upCtx.Freeze()
+	c.Assert(err, IsNil)
+	c.Assert(thaw, NotNil)
 
 	c.Check(frozen, DeepEquals, []string{"foo"})
 	c.Check(thawed, HasLen, 0)
 
-	unlock()
+	thaw()
 	c.Check(frozen, DeepEquals, []string{"foo"})
 	c.Check(thawed, DeepEquals, []string{"foo"})
+}
+
+func (s *systemSuite) TestUpdateUnchangedProfileDoesNotFreeze(c *C) {
+	dirs.SetRootDir(c.MkDir())
+	defer dirs.SetRootDir("")
+	profile := "tmpfs /unchanged tmpfs defaults 0 0\n"
+	for _, dir := range []string{dirs.SnapMountPolicyDir, dirs.SnapRunNsDir} {
+		c.Assert(os.MkdirAll(dir, 0755), IsNil)
+		c.Assert(os.WriteFile(filepath.Join(dir, "snap.foo.fstab"), []byte(profile), 0644), IsNil)
+	}
+	restore := cgroup.MockFreezing(func(context.Context, string) error {
+		c.Fatal("unexpected freeze for unchanged profile")
+		return nil
+	}, func(string) error {
+		c.Fatal("unexpected thaw for unchanged profile")
+		return nil
+	})
+	defer restore()
+
+	testLock, err := snaplock.OpenLock("foo")
+	c.Assert(err, IsNil)
+	defer testLock.Close()
+	restore = update.MockSaveMountProfile(func(saved *osutil.MountProfile, path string, uid sys.UserID, gid sys.GroupID) error {
+		c.Check(testLock.TryLock(), Equals, osutil.ErrAlreadyLocked)
+		var buf bytes.Buffer
+		_, err := saved.WriteTo(&buf)
+		c.Check(err, IsNil)
+		c.Check(buf.String(), Equals, profile)
+		return nil
+	})
+	defer restore()
+	c.Assert(update.ExecuteMountProfileUpdate(update.NewSystemProfileUpdateContext("foo", false)), IsNil)
+	c.Check(testLock.TryLock(), IsNil)
+}
+
+func (s *systemSuite) TestUpdateFreezeErrorReleasesLock(c *C) {
+	dirs.SetRootDir(c.MkDir())
+	defer dirs.SetRootDir("")
+	c.Assert(os.MkdirAll(dirs.SnapMountPolicyDir, 0755), IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dirs.SnapMountPolicyDir, "snap.foo.fstab"),
+		[]byte("tmpfs /new-mount tmpfs defaults 0 0\n"), 0644), IsNil)
+	testLock, err := snaplock.OpenLock("foo")
+	c.Assert(err, IsNil)
+	defer testLock.Close()
+	restore := cgroup.MockFreezing(func(_ context.Context, snapName string) error {
+		c.Check(snapName, Equals, "foo")
+		c.Check(testLock.TryLock(), Equals, osutil.ErrAlreadyLocked)
+		return errTesting
+	}, func(string) error {
+		c.Fatal("unexpected thaw after unsuccessful freeze")
+		return nil
+	})
+	defer restore()
+	c.Check(update.ExecuteMountProfileUpdate(update.NewSystemProfileUpdateContext("foo", false)), Equals, errTesting)
+	c.Check(testLock.TryLock(), IsNil)
 }
 
 func (s *systemSuite) TestAssumptions(c *C) {

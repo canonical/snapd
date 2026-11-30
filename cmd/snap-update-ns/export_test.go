@@ -180,11 +180,22 @@ func MockIsDirectory(fn func(string) bool) (restore func()) {
 	return r
 }
 
-func MockNeededChanges(f func(old, new *osutil.MountProfile) []*Change) (restore func()) {
-	origNeededChanges := NeededChanges
-	NeededChanges = f
+// NeededChanges combines profile comparison and filesystem-dependent ordering
+// for tests exercising the complete mount plan.
+func NeededChanges(current, desired *osutil.MountProfile) []*Change {
+	return orderMountChanges(mountProfileChanges(current, desired))
+}
+
+// MockMountProfilePlanning substitutes profile comparison and mount ordering.
+// The supplied changes are treated as already ordered.
+func MockMountProfilePlanning(f func(old, new *osutil.MountProfile) []*Change) (restore func()) {
+	restoreChanges := testutil.Backup(&mountProfileChanges)
+	restoreOrdering := testutil.Backup(&orderMountChanges)
+	mountProfileChanges = f
+	orderMountChanges = func(changes []*Change) []*Change { return changes }
 	return func() {
-		NeededChanges = origNeededChanges
+		restoreChanges()
+		restoreOrdering()
 	}
 }
 
