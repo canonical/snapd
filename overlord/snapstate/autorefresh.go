@@ -913,14 +913,17 @@ func maybeAddRefreshInhibitWarningFallback(st *state.State, inhibitedSnaps map[s
 	// marker snap-refresh-observe interface connected.
 
 	// building warning message
-	var snapsBuf bytes.Buffer
-	i := 0
+	snaps := make([]string, len(inhibitedSnaps))
 	for snap := range inhibitedSnaps {
+		snaps = append(snaps, snap)
+	}
+	sort.Strings(snaps)
+	var snapsBuf bytes.Buffer
+	for i, snap := range snaps {
 		if i > 0 {
 			snapsBuf.WriteString(", ")
 		}
 		snapsBuf.WriteString(snap)
-		i++
 	}
 	details := fmt.Sprintf("cannot refresh (%s) due running apps; close running apps to continue refresh.", snapsBuf.String())
 

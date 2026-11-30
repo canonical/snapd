@@ -1453,6 +1453,66 @@ func (s *autoRefreshTestSuite) TestMaybeAddRefreshInhibitNoticeWarningFallback(c
 	s.testMaybeAddRefreshInhibitNotice(c, markerInterfaceConnected, warningFallback)
 }
 
+func (s *autoRefreshTestSuite) TestMaybeAddRefreshInhibitNoticeWarningFallbackResetsLastShown(c *C) {
+	st := s.state
+	st.Lock()
+	defer st.Unlock()
+
+	restore := snapstate.MockHasActiveConnection(func(st *state.State, iface string) (bool, error) {
+		return false, nil
+	})
+	defer restore()
+
+	setInhibited := func(name naming.InstanceName, inhibited bool) {
+		var inhibitedTime *time.Time
+		if inhibited {
+			now := time.Now()
+			inhibitedTime = &now
+		}
+		snapstate.Set(st, name, &snapstate.SnapState{
+			Active: true,
+			Sequence: snapstatetest.NewSequenceFromSnapSideInfos([]*snap.SideInfo{
+				{RealName: name.String(), SnapID: name.String() + "-id", Revision: snap.R(1)},
+			}),
+			Current:              snap.R(1),
+			SnapType:             string(snap.TypeApp),
+			RefreshInhibitedTime: inhibitedTime,
+		})
+	}
+
+	setInhibited("some-snap", true)
+	c.Assert(snapstate.MaybeAddRefreshInhibitNotice(st), IsNil)
+
+	pending, t := st.PendingWarnings()
+	c.Assert(pending, HasLen, 1)
+	c.Assert(st.OkayWarnings(t), Equals, 1)
+
+	pending, _ = st.PendingWarnings()
+	c.Check(pending, HasLen, 0)
+
+	// Same set -> same details -> last-shown is preserved.
+	c.Assert(snapstate.MaybeAddRefreshInhibitNotice(st), IsNil)
+	pending, _ = st.PendingWarnings()
+	c.Check(pending, HasLen, 0)
+
+	// Changed set -> changed details -> warning is shown again.
+	setInhibited("some-snap", false)
+	setInhibited("some-other-snap", true)
+	c.Assert(snapstate.MaybeAddRefreshInhibitNotice(st), IsNil)
+
+	pending, _ = st.PendingWarnings()
+	c.Assert(pending, HasLen, 1)
+	c.Check(pending[0].String(), testutil.Contains, "some-other-snap")
+	c.Check(pending[0].String(), testutil.Contains, "close running apps to continue refresh")
+
+	// Still exactly one backing notice, keyed by the generic message.
+	notices := st.Notices(&state.NoticeFilter{
+		Types: []state.NoticeType{state.WarningNotice},
+		Keys:  []string{"cannot refresh due to running apps"},
+	})
+	c.Assert(notices, HasLen, 1)
+}
+
 func checkNoRefreshInhibitWarning(c *C, st *state.State) {
 	for _, warning := range st.AllWarnings() {
 		if strings.HasSuffix(warning.String(), "close running apps to continue refresh.") {

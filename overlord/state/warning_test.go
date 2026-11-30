@@ -147,7 +147,7 @@ func (s stateSuite) TestAddWarningWithDetail(c *check.C) {
 	c.Check(ws[0].String(), check.Equals, detail)
 }
 
-func (stateSuite) TestAddWarningUpdatesDetail(c *check.C) {
+func (stateSuite) TestAddWarningDetailChangeResetsLastShown(c *check.C) {
 	st := state.New(nil)
 	st.Lock()
 	defer st.Unlock()
@@ -160,12 +160,6 @@ func (stateSuite) TestAddWarningUpdatesDetail(c *check.C) {
 	st.AddWarning(key, &state.AddWarningOptions{Details: "first detail", ShowAfter: showAfter})
 	restore()
 
-	ws := st.AllWarnings()
-	c.Assert(ws, check.HasLen, 1)
-	c.Check(ws[0].String(), check.Equals, "first detail")
-	c.Check(ws[0].BackingNotice().NoticeFirstOccurred().Equal(t0), check.Equals, true)
-	c.Check(ws[0].LastAdded().Equal(t0), check.Equals, true)
-
 	_, t := st.PendingWarnings()
 	c.Assert(st.OkayWarnings(t), check.Equals, 1)
 
@@ -174,23 +168,144 @@ func (stateSuite) TestAddWarningUpdatesDetail(c *check.C) {
 	st.AddWarning(key, &state.AddWarningOptions{Details: "second detail", ShowAfter: showAfter})
 	restore()
 
-	ws = st.AllWarnings()
+	ws := st.AllWarnings()
 	c.Assert(ws, check.HasLen, 1)
 	c.Check(ws[0].String(), check.Equals, "second detail")
 	c.Check(ws[0].BackingNotice().Key(), check.Equals, key)
 	c.Check(ws[0].BackingNotice().NoticeFirstOccurred().Equal(t0), check.Equals, true)
 	c.Check(ws[0].LastAdded().Equal(t1), check.Equals, true)
 
-	// Repeating the warning must preserve the last-shown marker.
+	// The details changed, so the warning is treated as new content and the
+	// last-shown marker is cleared.
 	lastShown, err := ws[0].LastShown()
 	c.Assert(err, check.IsNil)
-	c.Check(lastShown.Equal(t.UTC()), check.Equals, true)
+	c.Check(lastShown.IsZero(), check.Equals, true)
+
+	// Consequently it is pending again immediately.
+	pending, _ := st.PendingWarnings()
+	c.Assert(pending, check.HasLen, 1)
+	c.Check(pending[0].String(), check.Equals, "second detail")
 
 	// Still a single notice, keyed by the generic message.
 	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
 	c.Assert(notices, check.HasLen, 1)
 	c.Check(notices[0].Key(), check.Equals, key)
 	c.Check(notices[0].LastData()["details"], check.Equals, "second detail")
+	_, hasLastShown := notices[0].LastData()["last-shown"]
+	c.Check(hasLastShown, check.Equals, false)
+}
+
+func (stateSuite) TestAddWarningSameDetailPreservesLastShown(c *check.C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	const key = "warning-with-detail"
+	const detail = "the same detail"
+	const showAfter = 2 * time.Hour
+
+	t0 := time.Now().UTC()
+	restore := state.MockNextNoticeTimestamp(t0)
+	st.AddWarning(key, &state.AddWarningOptions{Details: detail, ShowAfter: showAfter})
+	restore()
+
+	_, t := st.PendingWarnings()
+	c.Assert(st.OkayWarnings(t), check.Equals, 1)
+
+	t1 := t0.Add(time.Minute)
+	restore = state.MockNextNoticeTimestamp(t1)
+	st.AddWarning(key, &state.AddWarningOptions{Details: detail, ShowAfter: showAfter})
+	restore()
+
+	ws := st.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	c.Check(ws[0].String(), check.Equals, detail)
+	c.Check(ws[0].LastAdded().Equal(t1), check.Equals, true)
+
+	// Repeating the same details must keep the last-shown value.
+	lastShown, err := ws[0].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(lastShown.Equal(t.UTC()), check.Equals, true)
+
+	pending, _ := st.PendingWarnings()
+	c.Check(pending, check.HasLen, 0)
+}
+
+func (stateSuite) TestAddWarningAddingDetailResetsLastShown(c *check.C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	const key = "warning-with-detail"
+	const showAfter = 2 * time.Hour
+
+	t0 := time.Now().UTC()
+	restore := state.MockNextNoticeTimestamp(t0)
+	st.AddWarning(key, &state.AddWarningOptions{ShowAfter: showAfter})
+	restore()
+
+	_, t := st.PendingWarnings()
+	c.Assert(st.OkayWarnings(t), check.Equals, 1)
+
+	t1 := t0.Add(time.Minute)
+	restore = state.MockNextNoticeTimestamp(t1)
+	st.AddWarning(key, &state.AddWarningOptions{Details: "new detail", ShowAfter: showAfter})
+	restore()
+
+	ws := st.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	c.Check(ws[0].String(), check.Equals, "new detail")
+	c.Check(ws[0].BackingNotice().Key(), check.Equals, key)
+
+	// Going from no details to details is a content change.
+	lastShown, err := ws[0].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(lastShown.IsZero(), check.Equals, true)
+
+	pending, _ := st.PendingWarnings()
+	c.Assert(pending, check.HasLen, 1)
+	c.Check(pending[0].String(), check.Equals, "new detail")
+}
+
+func (stateSuite) TestAddWarningRemovingDetailResetsLastShown(c *check.C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	const key = "warning-with-detail"
+	const showAfter = 2 * time.Hour
+
+	t0 := time.Now().UTC()
+	restore := state.MockNextNoticeTimestamp(t0)
+	st.AddWarning(key, &state.AddWarningOptions{Details: "old detail", ShowAfter: showAfter})
+	restore()
+
+	_, t := st.PendingWarnings()
+	c.Assert(st.OkayWarnings(t), check.Equals, 1)
+
+	t1 := t0.Add(time.Minute)
+	restore = state.MockNextNoticeTimestamp(t1)
+	st.AddWarning(key, &state.AddWarningOptions{ShowAfter: showAfter})
+	restore()
+
+	ws := st.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	c.Check(ws[0].String(), check.Equals, key)
+	c.Check(ws[0].BackingNotice().Key(), check.Equals, key)
+
+	// Going from details to no details is also a content change.
+	lastShown, err := ws[0].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(lastShown.IsZero(), check.Equals, true)
+
+	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
+	c.Assert(notices, check.HasLen, 1)
+	_, hasDetails := notices[0].LastData()["details"]
+	c.Check(hasDetails, check.Equals, false)
+
+	pending, _ := st.PendingWarnings()
+	c.Assert(pending, check.HasLen, 1)
+	c.Check(pending[0].String(), check.Equals, key)
 }
 
 func (stateSuite) TestWarningEmptyDetailFallsBackToKey(c *check.C) {

@@ -277,8 +277,6 @@ func (s *State) AddWarning(message string, options *AddWarningOptions) {
 
 	addNoticeOptions := &AddNoticeOptions{
 		Data: map[string]string{},
-		// If the warning is not expired, preserve the last-shown value.
-		PreserveDataKeys: []string{"last-shown"},
 		// Always repeat warning notices. The ShowAfter field in the warning
 		// options is really about when a warning should be re-shown to a user,
 		// and is unrelated to notice RepeatAfter. We always want to repeat the
@@ -286,6 +284,18 @@ func (s *State) AddWarning(message string, options *AddWarningOptions) {
 		RepeatAfter: 0,
 		ExpireAfter: defaultWarningExpireAfter,
 	}
+	preserveLastShown := true
+	if existing, ok := s.notices[warningNoticeKey(message)]; ok {
+		if existing.lastData["details"] != options.Details {
+			preserveLastShown = false
+		}
+	}
+	if preserveLastShown {
+		// If the warning is not expired and the details have not changed,
+		// preserve the last-shown value.
+		addNoticeOptions.PreserveDataKeys = []string{"last-shown"}
+	}
+
 	if options.Details != "" {
 		addNoticeOptions.Data["details"] = options.Details
 	}
