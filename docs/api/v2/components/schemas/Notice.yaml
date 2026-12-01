@@ -54,9 +54,20 @@ properties:
   last-data:
     type: object
     description: Additional data captured from the last occurrence.
-    additionalProperties: true
+    additionalProperties:
+      type: string
     example:
       kind: alias
+  custom-data:
+    type: object
+    description: Stores arbitrary JSON data associated with this notice.
+    additionalProperties: true
+    example:
+      count: 3
+      enabled: true
+      metadata:
+        source: store
+        tags: [auto, refresh]
   repeat-after:
     type: string
     description: |-
