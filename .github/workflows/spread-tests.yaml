@@ -105,6 +105,13 @@ jobs:
             echo "You must specify a value for systems. If you want to run all, specify ALL. If you want to run none, specify NONE."
             exit 1
           fi
+          # Each garden system runs on its own runner, so a garden job must
+          # target exactly one system. Split multi-system entries in
+          # data-non-fundamental-systems.json instead.
+          if [ "${{ inputs.backend }}" = "garden" ] && [ "$(wc -w <<< '${{ inputs.systems }}')" -ne 1 ]; then
+            echo "The garden backend requires exactly one system per job (got: '${{ inputs.systems }}'). Split the entry in data-non-fundamental-systems.json."
+            exit 1
+          fi
 
     - name: Cleanup job workspace
       id: cleanup-job-workspace
