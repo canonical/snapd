@@ -241,19 +241,19 @@ func (s *noticesSuite) TestRegisterBackendReportLastNoticeTimestamp(c *C) {
 
 	// Make bknd1 have a notice with timestamp in the future
 	time1 := time.Now().Add(24 * time.Hour)
-	notice1 := state.NewNotice("1-abc", &userID, typ, key, time1, nil, 0, 0)
+	notice1 := state.NewNotice("1-abc", &userID, typ, key, time1, nil, nil, 0, 0)
 	bknd1.noticesChan <- []*state.Notice{notice1}
 	// Make bknd2 have no notices
 	bknd2.noticesChan <- nil
 	// Make bknd3 have notice with timestamp earlier than bknd1, so the last
 	// notice timestamp will not be updated
 	time3 := time1.Add(-time.Hour)
-	notice3 := state.NewNotice("3-abc", &userID, typ, key, time3, nil, 0, 0)
+	notice3 := state.NewNotice("3-abc", &userID, typ, key, time3, nil, nil, 0, 0)
 	bknd3.noticesChan <- []*state.Notice{notice3}
 	// Make bknd4 have notice with timestamp later than bknd1, so the last
 	// notice timestamp *will* be updated
 	time4 := time1.Add(time.Hour)
-	notice4 := state.NewNotice("4-abc", &userID, typ, key, time4, nil, 0, 0)
+	notice4 := state.NewNotice("4-abc", &userID, typ, key, time4, nil, nil, 0, 0)
 	bknd4.noticesChan <- []*state.Notice{notice4}
 
 	// There's currently no way to get the last notice timestamp from the
@@ -716,19 +716,19 @@ func (s *noticesSuite) TestDoNoticesSorting(c *C) {
 
 	// Other notice details don't matter for this test
 
-	n1 := state.NewNotice("1", nil, state.WarningNotice, "bar", t1, nil, 0, 0)
-	n2 := state.NewNotice("2", nil, state.WarningNotice, "bar", t2, nil, time.Hour, 0)
-	n3 := state.NewNotice("3", nil, state.WarningNotice, "bar", t3, nil, 0, 0)
-	n4 := state.NewNotice("4", nil, state.WarningNotice, "bar", t4, nil, 0, 0)
+	n1 := state.NewNotice("1", nil, state.WarningNotice, "bar", t1, nil, nil, 0, 0)
+	n2 := state.NewNotice("2", nil, state.WarningNotice, "bar", t2, nil, nil, time.Hour, 0)
+	n3 := state.NewNotice("3", nil, state.WarningNotice, "bar", t3, nil, nil, 0, 0)
+	n4 := state.NewNotice("4", nil, state.WarningNotice, "bar", t4, nil, nil, 0, 0)
 
 	// Create n5 with initial timestamp before other notices, then repeat so it
 	// has the latest lastRepeated timestamp.
-	n5 := state.NewNotice("5", nil, state.WarningNotice, "foo", t0, nil, 0, 0)
-	n5, _ = n5.Reoccur(t5, nil, nil, 0)
+	n5 := state.NewNotice("5", nil, state.WarningNotice, "foo", t0, nil, nil, 0, 0)
+	n5, _ = n5.Reoccur(t5, nil, nil, nil, 0)
 
 	// For good measure, re-record n2 with a newer timestamp, but less than its
 	// RepeatAfter duration. Then we can test that lastRepeated is used.
-	n2, _ = n2.Reoccur(t6, nil, nil, time.Hour)
+	n2, _ = n2.Reoccur(t6, nil, nil, nil, time.Hour)
 
 	bknd1.noticesChan <- []*state.Notice{n2, n3, n5}
 	bknd2.noticesChan <- []*state.Notice{n1, n4}
@@ -776,10 +776,10 @@ func (s *noticesSuite) TestNotices(c *C) {
 	// Build some notices which can later be returned arbitrary by backends.
 	// Ignore their ID and type, since we can feed them arbitrarily to the test
 	// backends.
-	n1 := state.NewNotice("1", nil, "", "abc", time.Now(), nil, 0, 0)
-	n2 := state.NewNotice("2", nil, "", "abc", time.Now(), nil, time.Hour, 0)
-	n3 := state.NewNotice("3", nil, "", "abc", time.Now(), nil, 0, 0)
-	n4 := state.NewNotice("4", nil, "", "abc", time.Now(), nil, 0, 0)
+	n1 := state.NewNotice("1", nil, "", "abc", time.Now(), nil, nil, 0, 0)
+	n2 := state.NewNotice("2", nil, "", "abc", time.Now(), nil, nil, time.Hour, 0)
+	n3 := state.NewNotice("3", nil, "", "abc", time.Now(), nil, nil, 0, 0)
+	n4 := state.NewNotice("4", nil, "", "abc", time.Now(), nil, nil, 0, 0)
 
 	// Prepare to query all notices from all backends
 	bknd1.noticesChan <- []*state.Notice{n2}
@@ -867,7 +867,7 @@ func (s *noticesSuite) TestNotice(c *C) {
 	// Define a notice for the correct backend to return. The ID doesn't even
 	// technically need to match the queryID, since the manager doesn't check
 	// the notice returned by the backend.
-	notice := state.NewNotice(queryID, nil, state.WarningNotice, "xyz", time.Now(), nil, 0, 0)
+	notice := state.NewNotice(queryID, nil, state.WarningNotice, "xyz", time.Now(), nil, nil, 0, 0)
 
 	// Give the correct backend the notice to return via BackendNotice. If any
 	// other methods or backends are queried, the test will block, since no
@@ -924,10 +924,10 @@ func (s *noticesSuite) prepareTestWaitNotices(c *C) (*notices.NoticeManager, []*
 	// Build some notices which can later be returned arbitrary by backends.
 	// Ignore their ID and type, since we can feed them arbitrarily to the test
 	// backends.
-	n1 := state.NewNotice("1", nil, "", "abc", time.Now(), nil, 0, 0)
-	n2 := state.NewNotice("2", nil, "", "abc", time.Now(), nil, time.Hour, 0)
-	n3 := state.NewNotice("3", nil, "", "abc", time.Now(), nil, 0, 0)
-	n4 := state.NewNotice("4", nil, "", "abc", time.Now(), nil, 0, 0)
+	n1 := state.NewNotice("1", nil, "", "abc", time.Now(), nil, nil, 0, 0)
+	n2 := state.NewNotice("2", nil, "", "abc", time.Now(), nil, nil, time.Hour, 0)
+	n3 := state.NewNotice("3", nil, "", "abc", time.Now(), nil, nil, 0, 0)
+	n4 := state.NewNotice("4", nil, "", "abc", time.Now(), nil, nil, 0, 0)
 
 	notices := []*state.Notice{n1, n2, n3, n4}
 

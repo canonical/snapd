@@ -44,7 +44,7 @@ func (s *noticesSuite) TestNewNotice(c *C) {
 	repeatAfter := 10 * time.Second
 	expireAfter := 30 * time.Second
 
-	notice := state.NewNotice(id, &userID, nType, key, timestamp, data, repeatAfter, expireAfter)
+	notice := state.NewNotice(id, &userID, nType, key, timestamp, data, nil, repeatAfter, expireAfter)
 
 	// Check the fields which are exported via methods for correctness
 	c.Check(notice.ID(), Equals, id)
@@ -81,11 +81,11 @@ func (s *noticesSuite) TestReoccur(c *C) {
 	repeatAfter := 10 * time.Second
 	expireAfter := 30 * time.Second
 
-	notice := state.NewNotice(id, &userID, nType, key, timestamp, data, repeatAfter, expireAfter)
+	notice := state.NewNotice(id, &userID, nType, key, timestamp, data, nil, repeatAfter, expireAfter)
 
 	prevTimestamp := timestamp
 	timestamp = timestamp.Add(5 * time.Second)
-	notice, repeated := notice.Reoccur(timestamp, data, nil, repeatAfter)
+	notice, repeated := notice.Reoccur(timestamp, data, nil, nil, repeatAfter)
 	c.Check(repeated, Equals, false)
 	n := noticeToMap(c, notice)
 	c.Check(n["last-occurred"], Equals, timestamp.Format(time.RFC3339Nano))
@@ -96,7 +96,7 @@ func (s *noticesSuite) TestReoccur(c *C) {
 	// If total time since last repeated is greater than repeatAfter, should
 	// be repeated, even if time since last occurred is shorter.
 	timestamp = timestamp.Add(6 * time.Second)
-	notice, repeated = notice.Reoccur(timestamp, data, nil, repeatAfter)
+	notice, repeated = notice.Reoccur(timestamp, data, nil, nil, repeatAfter)
 	c.Check(repeated, Equals, true)
 	n = noticeToMap(c, notice)
 	c.Check(n["last-occurred"], Equals, timestamp.Format(time.RFC3339Nano))
@@ -108,7 +108,7 @@ func (s *noticesSuite) TestReoccur(c *C) {
 	// saved in the notice, so check that the former has precedence.
 	repeatAfter = time.Second
 	timestamp = timestamp.Add(2 * time.Second)
-	notice, repeated = notice.Reoccur(timestamp, data, nil, repeatAfter)
+	notice, repeated = notice.Reoccur(timestamp, data, nil, nil, repeatAfter)
 	c.Check(repeated, Equals, true)
 	n = noticeToMap(c, notice)
 	c.Check(n["last-occurred"], Equals, timestamp.Format(time.RFC3339Nano))
@@ -120,7 +120,7 @@ func (s *noticesSuite) TestReoccur(c *C) {
 	prevTimestamp = timestamp
 	repeatAfter = 10 * time.Second
 	timestamp = timestamp.Add(2 * time.Second)
-	notice, repeated = notice.Reoccur(timestamp, data, nil, repeatAfter)
+	notice, repeated = notice.Reoccur(timestamp, data, nil, nil, repeatAfter)
 	c.Check(repeated, Equals, false)
 	n = noticeToMap(c, notice)
 	c.Check(n["last-occurred"], Equals, timestamp.Format(time.RFC3339Nano))
@@ -131,7 +131,7 @@ func (s *noticesSuite) TestReoccur(c *C) {
 	// If the repeatAfter argument is 0, then always repeat
 	repeatAfter = 0
 	timestamp = timestamp.Add(time.Second)
-	notice, repeated = notice.Reoccur(timestamp, data, nil, repeatAfter)
+	notice, repeated = notice.Reoccur(timestamp, data, nil, nil, repeatAfter)
 	c.Check(repeated, Equals, true)
 	n = noticeToMap(c, notice)
 	c.Check(n["last-occurred"], Equals, timestamp.Format(time.RFC3339Nano))
@@ -142,7 +142,7 @@ func (s *noticesSuite) TestReoccur(c *C) {
 	// Reoccur does not mutate the existing notice, instead creates a deep copy
 	newTimestamp := timestamp.Add(time.Second)
 	newData := map[string]string{"something": "changed"}
-	newNotice, repeated := notice.Reoccur(newTimestamp, newData, nil, repeatAfter)
+	newNotice, repeated := notice.Reoccur(newTimestamp, newData, nil, nil, repeatAfter)
 	c.Check(repeated, Equals, true)
 	newN := noticeToMap(c, newNotice)
 	c.Check(newN["last-occurred"], Equals, newTimestamp.Format(time.RFC3339Nano))
@@ -159,7 +159,7 @@ func (s *noticesSuite) TestReoccur(c *C) {
 	c.Check(n["last-data"], DeepEquals, map[string]any{"fizz": "buzz"})
 
 	// Reoccur preserves data keys if explicitly listed
-	newerNotice, repeated := newNotice.Reoccur(newTimestamp, data, []string{"something"}, repeatAfter)
+	newerNotice, repeated := newNotice.Reoccur(newTimestamp, data, nil, []string{"something"}, repeatAfter)
 	c.Check(repeated, Equals, true)
 	newN = noticeToMap(c, newerNotice)
 	c.Check(newN["occurrences"], Equals, 8.0)
@@ -168,7 +168,7 @@ func (s *noticesSuite) TestReoccur(c *C) {
 
 	// Preserved data has precedence over new data
 	data = map[string]string{"something": "new"}
-	newerNotice, repeated = newerNotice.Reoccur(newTimestamp, data, []string{"something"}, repeatAfter)
+	newerNotice, repeated = newerNotice.Reoccur(newTimestamp, data, nil, []string{"something"}, repeatAfter)
 	c.Check(repeated, Equals, true)
 	newN = noticeToMap(c, newerNotice)
 	c.Check(newN["occurrences"], Equals, 9.0)
@@ -186,7 +186,7 @@ func (s *noticesSuite) TestDeepCopy(c *C) {
 	repeatAfter := 10 * time.Second
 	expireAfter := 30 * time.Second
 
-	notice := state.NewNotice(id, &userID, nType, key, timestamp, data, repeatAfter, expireAfter)
+	notice := state.NewNotice(id, &userID, nType, key, timestamp, data, nil, repeatAfter, expireAfter)
 
 	duplicate := notice.DeepCopy()
 
@@ -210,7 +210,7 @@ func (s *noticesSuite) TestDeepCopy(c *C) {
 	// Check that we can copy a notice with nil fields
 	var nilUserID *uint32
 	var nilData map[string]string
-	notice = state.NewNotice(id, nilUserID, nType, key, timestamp, nilData, repeatAfter, expireAfter)
+	notice = state.NewNotice(id, nilUserID, nType, key, timestamp, nilData, nil, repeatAfter, expireAfter)
 
 	duplicate = notice.DeepCopy()
 

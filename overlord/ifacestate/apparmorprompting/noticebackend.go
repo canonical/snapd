@@ -233,9 +233,9 @@ func (ntb *noticeTypeBackend) addNotice(userID uint32, id prompting.IDType, data
 
 	var newNotice *state.Notice
 	if existingNotice != nil && !existingNotice.Expired(timestamp) {
-		newNotice, _ = existingNotice.Reoccur(timestamp, data, nil, 0)
+		newNotice, _ = existingNotice.Reoccur(timestamp, data, nil, nil, 0)
 	} else {
-		newNotice = state.NewNotice(noticeID, &userID, ntb.noticeType, key, timestamp, data, 0, defaultExpireAfter)
+		newNotice = state.NewNotice(noticeID, &userID, ntb.noticeType, key, timestamp, data, nil, 0, defaultExpireAfter)
 	}
 
 	newUserNotices := appendNotice(userNotices, newNotice, existingIndex, expiredCount)
