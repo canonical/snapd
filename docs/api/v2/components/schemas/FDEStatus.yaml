@@ -22,14 +22,13 @@ properties:
       - degraded
       - indeterminate
     description: >-
-      - active: the system is FDE enabled and operating normally (none of the
-      other states apply).
+      - active: the system is FDE enabled and operating normally.
 
       - inactive: FDE is not currently active, because TPM-backed FDE was not
       selected at install time.
 
       - recovery: a recovery key was provided to unlock one or more storage
-      containers, but the system has not yet been restarted.
+      containers.
 
       - degraded: the system is unlocked, but another problem was detected.
 
