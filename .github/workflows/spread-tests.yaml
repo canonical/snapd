@@ -106,9 +106,11 @@ jobs:
             exit 1
           fi
           # Each garden system runs on its own runner, so a garden job must
-          # target exactly one system. Split multi-system entries in
-          # data-non-fundamental-systems.json instead.
-          if [ "${{ inputs.backend }}" = "garden" ] && [ "$(wc -w <<< '${{ inputs.systems }}')" -ne 1 ]; then
+          # target exactly one system. ALL and NONE are rejected as well: they
+          # produce backend-only selectors (e.g. garden:tests/...), which would
+          # run every garden system on the same runner. Split multi-system
+          # entries in data-non-fundamental-systems.json instead.
+          if [ "${{ inputs.backend }}" = "garden" ] && { [ "${{ inputs.systems }}" = "ALL" ] || [ "${{ inputs.systems }}" = "NONE" ] || [ "$(wc -w <<< '${{ inputs.systems }}')" -ne 1 ]; }; then
             echo "The garden backend requires exactly one system per job (got: '${{ inputs.systems }}'). Split the entry in data-non-fundamental-systems.json."
             exit 1
           fi
