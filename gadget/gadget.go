@@ -1264,8 +1264,13 @@ func InfoFromGadgetYaml(gadgetYaml []byte, model Model) (*Info, error) {
 			return nil, fmt.Errorf("invalid volume %q: %v", name, err)
 		}
 
-		// Note that after this call we assume always ordered structures
-		v.Structure = orderStructuresByOffset(v.Structure)
+		// Note that after this call we assume always ordered structures.
+		// The structures of eMMC and UFS are devices of their own, which
+		// an offset into each orders nothing among: they keep the order
+		// of gadget.yaml, which their indexes are.
+		if !isHardwareBootAreaVolume(v) {
+			v.Structure = orderStructuresByOffset(v.Structure)
+		}
 
 		if err := validateVolume(v); err != nil {
 			return nil, fmt.Errorf("invalid volume %q: %v", name, err)
@@ -1414,10 +1419,19 @@ func setImplicitForVolume(vol *Volume, model Model) error {
 		// so roles are good). This is possible only if the previous structure had
 		// a well-defined end.
 		switch vol.Schema {
-		case schemaEMMC, schemaUFS:
-			// For eMMC and UFS, we do not support partition offsets. The
-			// partitions are hardware partitions (or logical units) that
-			// act more like traditional disks.
+		case schemaEMMC:
+			// The structures of eMMC are its hardware boot partitions,
+			// which act more like traditional disks: they have no
+			// partitions, and a structure starts where the gadget says
+			// in its boot partition, at 0 unless it says otherwise. A
+			// SoC whose ROM reads its bootloader further in, as the
+			// i.MX8M does at 33KiB, has the gadget say so.
+			if vs.Offset == nil {
+				vs.Offset = asOffsetPtr(0)
+			}
+		case schemaUFS:
+			// For UFS, we do not support offsets. The boot logical
+			// units act more like traditional disks.
 			vs.Offset = asOffsetPtr(0)
 		default:
 			previousEnd = setVolumeStructureOffset(vs, previousEnd)
@@ -1709,7 +1723,9 @@ func validateHardwareBootAreaVolumeStructure(vs *VolumeStructure, vol *Volume) e
 	if vs.Label != "" {
 		return fielderr("filesystem-label")
 	}
-	if vs.Offset != nil && *vs.Offset != 0 {
+	// an eMMC boot partition takes its structure at an offset, see
+	// setImplicitForVolume
+	if vs.Offset != nil && *vs.Offset != 0 && vol.Schema != schemaEMMC {
 		return fielderr("offset")
 	}
 	if vs.OffsetWrite != nil {
