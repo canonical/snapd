@@ -82,7 +82,8 @@ func (resrev *SnapResourceRevision) Timestamp() time.Time {
 	return resrev.timestamp
 }
 
-// ResourceIntegrityData returns the integrity data associated with the snap resource revision assertion if any.
+// ResourceIntegrityData returns the integrity data associated with the snap
+// resource revision, from the resource-integrity header, if any.
 func (resrev *SnapResourceRevision) ResourceIntegrityData() []IntegrityData {
 	return resrev.resourceIntegrityData
 }
@@ -191,7 +192,7 @@ func assembleSnapResourceRevision(assert AssertionBase) (Assertion, error) {
 		return nil, err
 	}
 
-	resourceIntegrityData, err := checkSnapIntegrity(assert.headers)
+	resourceIntegrityData, err := checkSnapIntegrity(assert.headers, "resource-integrity")
 	if err != nil {
 		return nil, err
 	}

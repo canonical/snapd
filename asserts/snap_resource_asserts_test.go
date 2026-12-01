@@ -62,7 +62,7 @@ func (s *snapResourceRevSuite) makeValidEncoded() string {
 }
 
 func (s *snapResourceRevSuite) makeValidEncodedWithIntegrity() string {
-	integrityData := "integrity:\n" +
+	integrityData := "resource-integrity:\n" +
 		"  -\n" +
 		"    type: dm-verity\n" +
 		"    digest: " + hexSHA256 + "\n" +
@@ -154,6 +154,21 @@ func (s *snapResourceRevSuite) TestDecodeOKWithIntegrity(c *C) {
 	c.Check(snapResourceRev.ResourceIntegrityData()[0].Salt, Equals, hexSHA256)
 }
 
+func (s *snapResourceRevSuite) TestDecodeIgnoresIntegrityHeader(c *C) {
+	// only resource-integrity is considered
+	encoded := strings.Replace(s.makeValidEncodedWithIntegrity(), "resource-integrity:\n", "integrity:\n", 1)
+	a, err := asserts.Decode([]byte(encoded))
+	c.Assert(err, IsNil)
+	snapResourceRev := a.(*asserts.SnapResourceRevision)
+	c.Check(snapResourceRev.ResourceIntegrityData(), IsNil)
+
+	encoded = strings.Replace(s.makeValidEncoded(), "developer-id: dev-id1\n", "integrity: invalid\ndeveloper-id: dev-id1\n", 1)
+	a, err = asserts.Decode([]byte(encoded))
+	c.Assert(err, IsNil)
+	snapResourceRev = a.(*asserts.SnapResourceRevision)
+	c.Check(snapResourceRev.ResourceIntegrityData(), IsNil)
+}
+
 func (s *snapResourceRevSuite) TestDecodeOKWithProvenance(c *C) {
 	encoded := s.makeValidEncoded()
 	encoded = strings.Replace(encoded, "snap-id: snap-id-1", "provenance: foo\nsnap-id: snap-id-1", 1)
@@ -219,7 +234,7 @@ func (s *snapResourceRevSuite) TestDecodeInvalid(c *C) {
 func (s *snapResourceRevSuite) TestDecodeInvalidWithIntegrity(c *C) {
 	encoded := s.makeValidEncodedWithIntegrity()
 
-	integrityHdr := "integrity:\n" +
+	integrityHdr := "resource-integrity:\n" +
 		"  -\n" +
 		"    type: dm-verity\n" +
 		"    digest: " + hexSHA256 + "\n" +
@@ -238,7 +253,7 @@ func (s *snapResourceRevSuite) TestDecodeInvalidWithIntegrity(c *C) {
 	integritySaltHdr := "    salt: " + hexSHA256 + "\n"
 
 	invalidTests := []struct{ original, invalid, expectedErr string }{
-		{integrityHdr, "integrity: test\n", `"integrity" header must contain a list of integrity data`},
+		{integrityHdr, "resource-integrity: test\n", `"resource-integrity" header must contain a list of integrity data`},
 		{integrityTypeHdr, "", `"type" of integrity data \[0\] is mandatory`},
 		{integrityTypeHdr, "    type: foo\n", `"type" of integrity data \[0\] must be one of \(dm-verity\)`},
 		{integrityVersionHdr, "", `"version" of integrity data \[0\] of type "dm-verity" is mandatory`},
