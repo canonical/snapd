@@ -298,6 +298,198 @@ func (s *noticesSuite) TestUnmarshal(c *C) {
 	})
 }
 
+func (s *noticesSuite) TestNoticeCustomData(c *C) {
+	data := state.NoticeCustomData{}
+
+	// A nil value is encoded as JSON null and still counts as present.
+	data.Set("null", nil)
+	c.Check(data.Has("null"), Equals, true)
+	c.Check(string(data["null"]), Equals, "null")
+
+	data.Set("str", "value")
+	data.Set("num", 42)
+	data.Set("bool", true)
+	data.Set("obj", map[string]any{"nested": "yes"})
+
+	c.Check(data.Has("str"), Equals, true)
+	c.Check(data.Has("missing"), Equals, false)
+
+	var str string
+	c.Assert(data.Get("str", &str), IsNil)
+	c.Check(str, Equals, "value")
+
+	var num int
+	c.Assert(data.Get("num", &num), IsNil)
+	c.Check(num, Equals, 42)
+
+	var b bool
+	c.Assert(data.Get("bool", &b), IsNil)
+	c.Check(b, Equals, true)
+
+	var obj map[string]any
+	c.Assert(data.Get("obj", &obj), IsNil)
+	c.Check(obj, DeepEquals, map[string]any{"nested": "yes"})
+
+	// Getting a missing entry returns the sentinel error.
+	var missing string
+	err := data.Get("missing", &missing)
+	c.Check(errors.Is(err, state.ErrNoCustomDataEntry), Equals, true)
+
+	// A value of the wrong type cannot be unmarshalled.
+	var wrong int
+	c.Check(data.Get("str", &wrong), NotNil)
+
+	data.Delete("str")
+	c.Check(data.Has("str"), Equals, false)
+	// Deleting a missing entry is a no-op.
+	data.Delete("str")
+	c.Check(data.Has("str"), Equals, false)
+}
+
+func (s *noticesSuite) TestNoticeCustomDataCopy(c *C) {
+	data := state.NoticeCustomData{}
+	data.Set("key", "value")
+
+	cp := data.Copy()
+	c.Check(cp, DeepEquals, data)
+
+	// The copy must not share the raw JSON backing arrays with the original.
+	raw := cp["key"]
+	raw[0] = 'X'
+	c.Check(string(cp["key"]), Equals, `Xvalue"`)
+	c.Check(string(data["key"]), Equals, `"value"`)
+
+	// A nil map copies to nil.
+	var nilData state.NoticeCustomData
+	c.Check(nilData.Copy(), IsNil)
+}
+
+func (s *noticesSuite) TestNewNoticeCustomData(c *C) {
+	customData := state.NoticeCustomData{}
+	customData.Set("key", "value")
+
+	notice := state.NewNotice("1", nil, state.ChangeUpdateNotice, "key", time.Now(), nil, customData, 0, 0)
+
+	// NewNotice makes a deep copy of the provided custom data.
+	customData.Set("key", "changed")
+	customData.Set("new", "value")
+
+	cp := notice.CustomData()
+	c.Check(cp.Has("new"), Equals, false)
+	var str string
+	c.Assert(cp.Get("key", &str), IsNil)
+	c.Check(str, Equals, "value")
+}
+
+func (s *noticesSuite) TestReoccurCustomData(c *C) {
+	now := time.Now()
+
+	customData := state.NoticeCustomData{}
+	customData.Set("keep", "old")
+	customData.Set("replace", "old")
+
+	notice := state.NewNotice("1", nil, state.ChangeUpdateNotice, "key", now, nil, customData, 0, 0)
+
+	newCustomData := state.NoticeCustomData{}
+	newCustomData.Set("replace", "new")
+	newCustomData.Set("added", 42)
+
+	notice, _ = notice.Reoccur(now.Add(time.Second), nil, newCustomData, []string{"keep"}, 0)
+
+	var keep string
+	c.Assert(notice.CustomData().Get("keep", &keep), IsNil)
+	c.Check(keep, Equals, "old")
+
+	var replace string
+	c.Assert(notice.CustomData().Get("replace", &replace), IsNil)
+	c.Check(replace, Equals, "new")
+
+	var added int
+	c.Assert(notice.CustomData().Get("added", &added), IsNil)
+	c.Check(added, Equals, 42)
+
+	// Reoccurring without custom data and without preserved keys clears it.
+	notice, _ = notice.Reoccur(now.Add(2*time.Second), nil, nil, nil, 0)
+	c.Check(notice.CustomData(), IsNil)
+}
+
+func (s *noticesSuite) TestMarshalCustomData(c *C) {
+	customData := state.NoticeCustomData{}
+	customData.Set("str", "value")
+	customData.Set("num", 42)
+	customData.Set("obj", map[string]any{"nested": true})
+
+	notice := state.NewNotice("1", nil, state.ChangeUpdateNotice, "123", time.Now(), nil, customData, 0, 0)
+	n := noticeToMap(c, notice)
+	c.Check(n["custom-data"], DeepEquals, map[string]any{
+		"str": "value",
+		"num": 42.0,
+		"obj": map[string]any{"nested": true},
+	})
+}
+
+func (s *noticesSuite) TestUnmarshalCustomData(c *C) {
+	noticeJSON := []byte(`{
+		"id": "1",
+		"type": "change-update",
+		"key": "123",
+		"first-occurred": "2023-09-01T05:23:01Z",
+		"last-occurred": "2023-09-01T07:23:02Z",
+		"last-repeated": "2023-09-01T06:23:03.123456789Z",
+		"occurrences": 2,
+		"custom-data": {"str": "value", "num": 42}
+	}`)
+	var notice *state.Notice
+	err := json.Unmarshal(noticeJSON, &notice)
+	c.Assert(err, IsNil)
+
+	var str string
+	c.Assert(notice.CustomData().Get("str", &str), IsNil)
+	c.Check(str, Equals, "value")
+
+	var num int
+	c.Assert(notice.CustomData().Get("num", &num), IsNil)
+	c.Check(num, Equals, 42)
+}
+
+func (s *noticesSuite) TestAddNoticeCustomData(c *C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	customData := state.NoticeCustomData{}
+	customData.Set("str", "value")
+	id, err := st.AddNotice(nil, state.ChangeUpdateNotice, "foo", &state.AddNoticeOptions{
+		CustomData: customData,
+	})
+	c.Assert(err, IsNil)
+
+	notice := st.Notice(id)
+	c.Assert(notice, NotNil)
+	var str string
+	c.Assert(notice.CustomData().Get("str", &str), IsNil)
+	c.Check(str, Equals, "value")
+
+	// AddNoticeOptions.Set populates the custom data map.
+	opts := &state.AddNoticeOptions{}
+	opts.Set("num", 42)
+	c.Check(opts.CustomData, NotNil)
+	id2, err := st.AddNotice(nil, state.ChangeUpdateNotice, "bar", opts)
+	c.Assert(err, IsNil)
+
+	notice2 := st.Notice(id2)
+	c.Assert(notice2, NotNil)
+	var num int
+	c.Assert(notice2.CustomData().Get("num", &num), IsNil)
+	c.Check(num, Equals, 42)
+
+	// AddNotice makes a deep copy: mutating the input does not affect the notice.
+	customData.Set("str", "changed")
+	var str2 string
+	c.Assert(notice.CustomData().Get("str", &str2), IsNil)
+	c.Check(str2, Equals, "value")
+}
+
 func (s *noticesSuite) TestUnflattenNoticesSkips(c *C) {
 	now := time.Now()
 	restore := state.MockTime(now)

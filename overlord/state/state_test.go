@@ -21,6 +21,7 @@ package state_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -1324,4 +1325,56 @@ func (ss *stateSuite) TestChangeSetStatusChangedHandler(c *C) {
 			new: state.DoingStatus,
 		},
 	})
+}
+
+func (ss *stateSuite) TestMarshalUnmarshalNoticesWithCustomData(c *C) {
+	st := state.New(nil)
+	st.Lock()
+
+	opts := &state.AddNoticeOptions{
+		Data: map[string]string{"key": "value"},
+	}
+	opts.Set("str", "value")
+	opts.Set("num", 42)
+	opts.Set("nested", map[string]any{"list": []any{"a", true}})
+	id, err := st.AddNotice(nil, state.ChangeUpdateNotice, "123", opts)
+	c.Assert(err, IsNil)
+
+	marshalled, err := st.MarshalJSON()
+	c.Assert(err, IsNil)
+	st.Unlock()
+
+	// The serialized state should include the notice's custom data.
+	var raw struct {
+		Notices []map[string]any `json:"notices"`
+	}
+	c.Assert(json.Unmarshal(marshalled, &raw), IsNil)
+	c.Assert(raw.Notices, HasLen, 1)
+	c.Check(raw.Notices[0]["custom-data"], DeepEquals, map[string]any{
+		"str":    "value",
+		"num":    42.0,
+		"nested": map[string]any{"list": []any{"a", true}},
+	})
+
+	// Reading the state back should restore both last-data and custom data.
+	st2, err := state.ReadState(nil, bytes.NewBuffer(marshalled))
+	c.Assert(err, IsNil)
+	st2.Lock()
+	defer st2.Unlock()
+
+	notice := st2.Notice(id)
+	c.Assert(notice, NotNil)
+	c.Check(notice.LastData(), DeepEquals, map[string]string{"key": "value"})
+
+	var str string
+	c.Assert(notice.CustomData().Get("str", &str), IsNil)
+	c.Check(str, Equals, "value")
+
+	var num int
+	c.Assert(notice.CustomData().Get("num", &num), IsNil)
+	c.Check(num, Equals, 42)
+
+	var nested map[string]any
+	c.Assert(notice.CustomData().Get("nested", &nested), IsNil)
+	c.Check(nested, DeepEquals, map[string]any{"list": []any{"a", true}})
 }
