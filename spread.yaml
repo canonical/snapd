@@ -1531,6 +1531,7 @@ suites:
             #shellcheck source=tests/lib/prepare.sh
             . "$TESTSLIB"/prepare.sh
             setup_system_proxy
+            setup_apt_pkgproxy
 
             #shellcheck source=tests/lib/pkgdb.sh
             . "$TESTSLIB"/pkgdb.sh
@@ -1600,6 +1601,7 @@ suites:
             #shellcheck source=tests/lib/prepare.sh
             . "$TESTSLIB"/prepare.sh
             setup_system_proxy
+            setup_apt_pkgproxy
 
             #shellcheck source=tests/lib/pkgdb.sh
             . "$TESTSLIB"/pkgdb.sh
@@ -1670,6 +1672,7 @@ suites:
             #shellcheck source=tests/lib/prepare.sh
             . "$TESTSLIB"/prepare.sh
             setup_system_proxy
+            setup_apt_pkgproxy
 
             #shellcheck source=tests/lib/pkgdb.sh
             . "$TESTSLIB"/pkgdb.sh
@@ -1749,6 +1752,7 @@ suites:
             #shellcheck source=tests/lib/prepare.sh
             . "$TESTSLIB"/prepare.sh
             setup_system_proxy
+            setup_apt_pkgproxy
 
             #shellcheck source=tests/lib/pkgdb.sh
             . "$TESTSLIB"/pkgdb.sh
