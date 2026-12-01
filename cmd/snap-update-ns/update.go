@@ -63,38 +63,39 @@ func executeMountProfileUpdate(upCtx MountProfileUpdateContext) error {
 		return err
 	}
 
-	// Synthesize mount changes that were applied before for the purpose of the tmpfs detector.
-	as := upCtx.Assumptions()
-	for _, entry := range currentBefore.Entries {
-		as.AddChange(&Change{Action: Mount, Entry: entry})
-	}
-
 	// Compare the profiles while holding the namespace lock, without inspecting
 	// the filesystem or freezing snap processes. Keep/Unmount changes are already
 	// in reverse application order; Mount changes are only candidates and still
 	// need filesystem-dependent ordering and deduplication before application.
 	plannedChanges := mountProfileChanges(currentBefore, desired)
-	if changesRequireFreeze(plannedChanges) {
+	if !changesRequireFreeze(plannedChanges) {
 		// Keep changes only record existing entries, so an update containing
-		// only Keep changes needs no freezing. Keep the namespace locked in
-		// either case to synchronize with snap-confine and other updates.
-		thaw, err := upCtx.Freeze()
-		if err != nil {
-			return err
-		}
-		defer thaw()
-		// With the context's freezing protection in place, finalize the plan:
-		// inspect mount targets to order candidates by potential writable
-		// mimics and deduplicate them. The returned slice retains the
-		// Keep/Unmount prefix and replaces only the Mount candidates. The
-		// profile comparison is complete and the namespace is still unchanged;
-		// the resulting plan is ready to apply below. An all-Keep (or empty)
-		// plan is already final and bypasses this step.
-		plannedChanges = orderMountChanges(plannedChanges)
+		// only Keep changes needs no freezing.
+		currentAfter := CurrentProfileFromChangesMade(plannedChanges)
+		return upCtx.SaveCurrentProfile(&currentAfter)
 	}
+
+	// We have actual changes that require us to freeze the processes.
+	thaw, err := upCtx.Freeze()
+	if err != nil {
+		return err
+	}
+	defer thaw()
+
+	// With the context's freezing protection in place, finalize the plan:
+	// inspect mount targets to order candidates by potential writable mimics
+	// and deduplicate them.
+	plannedChanges = orderMountChanges(plannedChanges)
+
 	// TODO: Mount profile planning could return changes grouped by origin (overname,
 	// non-layout, layout) instead of a flat list, removing the need to
 	// filter by origin in each pass.
+
+	// Synthesize mount changes that were applied before for the purpose of the tmpfs detector.
+	as := upCtx.Assumptions()
+	for _, entry := range currentBefore.Entries {
+		as.AddChange(&Change{Action: Mount, Entry: entry})
+	}
 
 	var changesMade []*Change
 	changeErr := make([]error, len(plannedChanges))

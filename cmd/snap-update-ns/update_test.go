@@ -82,7 +82,7 @@ func (s *updateSuite) TestUpdateFlow(c *C) {
 			funcsCalled = append(funcsCalled, "loaded-desired")
 			return &osutil.MountProfile{}, nil
 		},
-		neededChanges: func(old, new *osutil.MountProfile) []*update.Change {
+		mountProfileChanges: func(old, new *osutil.MountProfile) []*update.Change {
 			funcsCalled = append(funcsCalled, "changes-computed")
 			return expectedChanges
 		},
@@ -123,30 +123,34 @@ func (s *updateSuite) TestUpdateFreezing(c *C) {
 		saveErr    error
 		expected   []string
 	}{
-		{expected: []string{"lock", "desired", "current", "plan", "save", "unlock"}},
+		{expected: []string{"lock", "desired", "current", "compare-profiles", "save", "unlock"}},
 		{
 			actions:  []update.Action{update.Keep, update.Keep},
-			expected: []string{"lock", "desired", "current", "plan", "keep", "keep", "save", "unlock"},
+			expected: []string{"lock", "desired", "current", "compare-profiles", "save", "unlock"},
+		},
+		{
+			actions: []update.Action{update.Keep}, saveErr: errTesting,
+			expected: []string{"lock", "desired", "current", "compare-profiles", "save", "unlock"},
 		},
 		{
 			actions:  []update.Action{update.Keep, update.Mount},
-			expected: []string{"lock", "desired", "current", "plan", "freeze", "keep", "prepare", "mount", "save", "thaw", "unlock"},
+			expected: []string{"lock", "desired", "current", "compare-profiles", "freeze", "order-mounts", "keep", "prepare", "mount", "save", "thaw", "unlock"},
 		},
 		{
 			actions:  []update.Action{update.Unmount},
-			expected: []string{"lock", "desired", "current", "plan", "freeze", "unmount", "save", "thaw", "unlock"},
+			expected: []string{"lock", "desired", "current", "compare-profiles", "freeze", "order-mounts", "unmount", "save", "thaw", "unlock"},
 		},
 		{
 			actions: []update.Action{update.Mount}, freezeErr: errTesting,
-			expected: []string{"lock", "desired", "current", "plan", "freeze", "unlock"},
+			expected: []string{"lock", "desired", "current", "compare-profiles", "freeze", "unlock"},
 		},
 		{
 			actions: []update.Action{update.Mount}, performErr: errTesting,
-			expected: []string{"lock", "desired", "current", "plan", "freeze", "prepare", "mount", "thaw", "unlock"},
+			expected: []string{"lock", "desired", "current", "compare-profiles", "freeze", "order-mounts", "prepare", "mount", "thaw", "unlock"},
 		},
 		{
 			actions: []update.Action{update.Mount}, saveErr: errTesting,
-			expected: []string{"lock", "desired", "current", "plan", "freeze", "prepare", "mount", "save", "thaw", "unlock"},
+			expected: []string{"lock", "desired", "current", "compare-profiles", "freeze", "order-mounts", "prepare", "mount", "save", "thaw", "unlock"},
 		},
 	} {
 		var calls []string
@@ -170,8 +174,8 @@ func (s *updateSuite) TestUpdateFreezing(c *C) {
 				calls = append(calls, "current")
 				return &osutil.MountProfile{}, nil
 			},
-			neededChanges: func(_, _ *osutil.MountProfile) []*update.Change {
-				calls = append(calls, "plan")
+			mountProfileChanges: func(_, _ *osutil.MountProfile) []*update.Change {
+				calls = append(calls, "compare-profiles")
 				var changes []*update.Change
 				for _, action := range tc.actions {
 					changes = append(changes, &update.Change{
@@ -179,6 +183,10 @@ func (s *updateSuite) TestUpdateFreezing(c *C) {
 						Entry:  osutil.MountEntry{Options: []string{"x-snapd.origin=layout"}},
 					})
 				}
+				return changes
+			},
+			orderMountChanges: func(changes []*update.Change) []*update.Change {
+				calls = append(calls, "order-mounts")
 				return changes
 			},
 			prepareToPerformChange: func(*update.Change, *update.Assumptions) ([]*update.Change, error) {
@@ -254,6 +262,32 @@ func (s *updateSuite) TestUpdateOrdersMountsAfterFreezing(c *C) {
 	c.Check(frozen, Equals, false)
 }
 
+func (s *updateSuite) TestUpdateKeepOnlyPreservesProfile(c *C) {
+	profile := &osutil.MountProfile{Entries: []osutil.MountEntry{
+		{Name: "tmpfs", Dir: "/parent", Type: "tmpfs"},
+		{Name: "tmpfs", Dir: "/parent/child", Type: "tmpfs"},
+	}}
+	var saved *osutil.MountProfile
+	upCtx := &testProfileUpdateContext{
+		loadCurrentProfile: func() (*osutil.MountProfile, error) { return profile, nil },
+		loadDesiredProfile: func() (*osutil.MountProfile, error) { return profile, nil },
+		assumptions: func() *update.Assumptions {
+			c.Fatal("unexpected assumptions for keep-only update")
+			return nil
+		},
+		freeze: func() (func(), error) {
+			c.Fatal("unexpected freeze for keep-only update")
+			return nil, nil
+		},
+		saveCurrentProfile: func(profile *osutil.MountProfile) error {
+			saved = profile
+			return nil
+		},
+	}
+	c.Assert(update.ExecuteMountProfileUpdate(upCtx), IsNil)
+	c.Check(saved, DeepEquals, profile)
+}
+
 func (s *updateSuite) TestResultingProfile(c *C) {
 	// When the mount namespace is changed by performing actions the updated
 	// current profile is comprised of the past changes that were reused (kept
@@ -261,7 +295,7 @@ func (s *updateSuite) TestResultingProfile(c *C) {
 	// cease to be.
 	var saved *osutil.MountProfile
 	upCtx := &testProfileUpdateContext{
-		neededChanges: func(old, new *osutil.MountProfile) []*update.Change {
+		mountProfileChanges: func(old, new *osutil.MountProfile) []*update.Change {
 			return []*update.Change{
 				{Action: update.Keep, Entry: osutil.MountEntry{Dir: "/keep"}},
 				{Action: update.Unmount, Entry: osutil.MountEntry{Dir: "/unmount"}},
@@ -294,6 +328,9 @@ func (s *updateSuite) TestSynthesizedPastChanges(c *C) {
 		loadCurrentProfile: func() (*osutil.MountProfile, error) { return osutil.LoadMountProfileText(text) },
 		loadDesiredProfile: func() (*osutil.MountProfile, error) { return osutil.LoadMountProfileText(text) },
 		assumptions:        func() *update.Assumptions { return as },
+		mountProfileChanges: func(_, _ *osutil.MountProfile) []*update.Change {
+			return []*update.Change{{Action: update.Mount, Entry: osutil.MountEntry{Dir: "/new"}}}
+		},
 	}
 	restore := upCtx.MockRelatedFunctions()
 	defer restore()
@@ -323,7 +360,7 @@ func (s *updateSuite) TestSyntheticChanges(c *C) {
 			saved = profile
 			return nil
 		},
-		neededChanges: func(old, new *osutil.MountProfile) []*update.Change {
+		mountProfileChanges: func(old, new *osutil.MountProfile) []*update.Change {
 			return []*update.Change{
 				{Action: update.Mount, Entry: osutil.MountEntry{Dir: "/subdir/mount"}},
 			}
@@ -358,7 +395,7 @@ func (s *updateSuite) TestCannotPerformContentInterfaceChange(c *C) {
 			saved = profile
 			return nil
 		},
-		neededChanges: func(old, new *osutil.MountProfile) []*update.Change {
+		mountProfileChanges: func(old, new *osutil.MountProfile) []*update.Change {
 			return []*update.Change{
 				{Action: update.Mount, Entry: osutil.MountEntry{Dir: "/dir-1"}},
 				{Action: update.Mount, Entry: osutil.MountEntry{Dir: "/dir-2"}},
@@ -398,7 +435,7 @@ func (s *updateSuite) TestCannotPerformLayoutChange(c *C) {
 			saved = profile
 			return nil
 		},
-		neededChanges: func(old, new *osutil.MountProfile) []*update.Change {
+		mountProfileChanges: func(old, new *osutil.MountProfile) []*update.Change {
 			return []*update.Change{
 				{Action: update.Mount, Entry: osutil.MountEntry{Dir: "/dir-1"}},
 				{Action: update.Mount, Entry: osutil.MountEntry{Dir: "/dir-2", Options: []string{"x-snapd.origin=layout"}}},
@@ -428,7 +465,7 @@ func (s *updateSuite) TestCannotPerformOvermountChange(c *C) {
 			saved = profile
 			return nil
 		},
-		neededChanges: func(old, new *osutil.MountProfile) []*update.Change {
+		mountProfileChanges: func(old, new *osutil.MountProfile) []*update.Change {
 			return []*update.Change{
 				{Action: update.Mount, Entry: osutil.MountEntry{Dir: "/dir-1"}},
 				{Action: update.Mount, Entry: osutil.MountEntry{Dir: "/dir-2", Options: []string{"rbind", "x-snapd.origin=overname"}}},
@@ -602,18 +639,24 @@ type testProfileUpdateContext struct {
 
 	// The remaining functions are defined for consistency but are installed by
 	// calling their mock helpers. They are not a part of the interface.
-	neededChanges          func(*osutil.MountProfile, *osutil.MountProfile) []*update.Change
+	mountProfileChanges    func(*osutil.MountProfile, *osutil.MountProfile) []*update.Change
+	orderMountChanges      func([]*update.Change) []*update.Change
 	prepareToPerformChange func(*update.Change, *update.Assumptions) ([]*update.Change, error)
 	doPerformChange        func(*update.Change, *update.Assumptions) error
 }
 
 // MockRelatedFunctions mocks mount profile planning and Change.Perform for testing.
 func (upCtx *testProfileUpdateContext) MockRelatedFunctions() (restore func()) {
-	neededChanges := func(*osutil.MountProfile, *osutil.MountProfile) []*update.Change { return nil }
-	if upCtx.neededChanges != nil {
-		neededChanges = upCtx.neededChanges
+	mountProfileChanges := func(*osutil.MountProfile, *osutil.MountProfile) []*update.Change { return nil }
+	if upCtx.mountProfileChanges != nil {
+		mountProfileChanges = upCtx.mountProfileChanges
 	}
-	restore1 := update.MockMountProfilePlanning(neededChanges)
+	orderMountChanges := func(changes []*update.Change) []*update.Change { return changes }
+	if upCtx.orderMountChanges != nil {
+		orderMountChanges = upCtx.orderMountChanges
+	}
+	restoreComparison := update.MockMountProfileChanges(mountProfileChanges)
+	restoreOrdering := update.MockOrderMountChanges(orderMountChanges)
 
 	prepareToPerformChange := func(*update.Change, *update.Assumptions) ([]*update.Change, error) { return nil, nil }
 	if upCtx.prepareToPerformChange != nil {
@@ -623,11 +666,12 @@ func (upCtx *testProfileUpdateContext) MockRelatedFunctions() (restore func()) {
 	if upCtx.doPerformChange != nil {
 		doPerformChange = upCtx.doPerformChange
 	}
-	restore2 := update.MockChangePerform(prepareToPerformChange, doPerformChange)
+	restorePerform := update.MockChangePerform(prepareToPerformChange, doPerformChange)
 
 	return func() {
-		restore1()
-		restore2()
+		restorePerform()
+		restoreOrdering()
+		restoreComparison()
 	}
 }
 

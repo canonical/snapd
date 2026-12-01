@@ -186,17 +186,16 @@ func NeededChanges(current, desired *osutil.MountProfile) []*Change {
 	return orderMountChanges(mountProfileChanges(current, desired))
 }
 
-// MockMountProfilePlanning substitutes profile comparison and mount ordering.
-// The supplied changes are treated as already ordered.
-func MockMountProfilePlanning(f func(old, new *osutil.MountProfile) []*Change) (restore func()) {
-	restoreChanges := testutil.Backup(&mountProfileChanges)
-	restoreOrdering := testutil.Backup(&orderMountChanges)
+func MockMountProfileChanges(f func(old, new *osutil.MountProfile) []*Change) (restore func()) {
+	restore = testutil.Backup(&mountProfileChanges)
 	mountProfileChanges = f
-	orderMountChanges = func(changes []*Change) []*Change { return changes }
-	return func() {
-		restoreChanges()
-		restoreOrdering()
-	}
+	return restore
+}
+
+func MockOrderMountChanges(f func([]*Change) []*Change) (restore func()) {
+	restore = testutil.Backup(&orderMountChanges)
+	orderMountChanges = f
+	return restore
 }
 
 func MockReadDir(fn func(string) ([]fs.DirEntry, error)) (restore func()) {
