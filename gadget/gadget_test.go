@@ -1317,9 +1317,11 @@ func (s *gadgetYamlTestSuite) TestValidateStructureUFS(c *C) {
 	c.Check(gadget.ValidateVolumeStructure(
 		&gadget.VolumeStructure{Offset: asOffsetPtr(0), EnclosingVolume: vol},
 		vol), IsNil)
+	// a structure starts at an offset into its UFS boot logical unit, as
+	// into an eMMC boot partition
 	c.Check(gadget.ValidateVolumeStructure(
-		&gadget.VolumeStructure{Offset: asOffsetPtr(1000), EnclosingVolume: vol},
-		vol), ErrorMatches, `"offset" not allowed for ufs volume structures`)
+		&gadget.VolumeStructure{Offset: asOffsetPtr(33792), EnclosingVolume: vol},
+		vol), IsNil)
 
 	// check offset-write
 	c.Check(gadget.ValidateVolumeStructure(
