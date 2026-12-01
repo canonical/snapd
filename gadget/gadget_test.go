@@ -1263,9 +1263,11 @@ func (s *gadgetYamlTestSuite) TestValidateStructureEMMC(c *C) {
 	c.Check(gadget.ValidateVolumeStructure(
 		&gadget.VolumeStructure{Offset: asOffsetPtr(0), EnclosingVolume: vol},
 		vol), IsNil)
+	// a structure starts at an offset into its eMMC boot partition, where
+	// the ROM of the SoC reads it
 	c.Check(gadget.ValidateVolumeStructure(
-		&gadget.VolumeStructure{Offset: asOffsetPtr(1000), EnclosingVolume: vol},
-		vol), ErrorMatches, `"offset" not allowed for emmc volume structures`)
+		&gadget.VolumeStructure{Offset: asOffsetPtr(33792), EnclosingVolume: vol},
+		vol), IsNil)
 
 	// check offset-write
 	c.Check(gadget.ValidateVolumeStructure(
