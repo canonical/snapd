@@ -25,10 +25,8 @@ import (
 
 	. "gopkg.in/check.v1"
 
-	"github.com/snapcore/snapd/logger"
 	"github.com/snapcore/snapd/overlord/configstate/config"
 	"github.com/snapcore/snapd/overlord/configstate/configcore"
-	"github.com/snapcore/snapd/testutil"
 )
 
 type refreshSuite struct {
@@ -40,17 +38,25 @@ var _ = Suite(&refreshSuite{})
 func (s *refreshSuite) TestConfigureRefreshDeltaFormats(c *C) {
 	for _, tc := range []struct {
 		value any
-		want  []string
+		want  string
 		err   string
 	}{
-		{nil, nil, ""},
-		{[]string{"xdelta3"}, []string{"xdelta3"}, ""},
-		{[]string{"snap-1-1-xdelta3", "xdelta3"}, []string{"snap-1-1-xdelta3", "xdelta3"}, ""},
-		{[]string{}, nil, "refresh.delta-formats must contain at least one delta format"},
-		{[]string{"unknown"}, nil, `unsupported delta format "unknown" in refresh.delta-formats`},
-		{[]string{"xdelta3", "xdelta3"}, nil, `duplicate delta format "xdelta3" in refresh.delta-formats`},
-		{"xdelta3", nil, ".*cannot unmarshal string.*"},
-		{[]any{"xdelta3", false}, nil, ".*cannot unmarshal bool.*"},
+		{nil, "", ""},
+		{"", "", ""},
+		{"xdelta3", "xdelta3", ""},
+		{"snap-1-1-xdelta3", "snap-1-1-xdelta3", ""},
+		{"snap-1-1-xdelta3,xdelta3", "snap-1-1-xdelta3,xdelta3", ""},
+		{"xdelta3,snap-1-1-xdelta3", "xdelta3,snap-1-1-xdelta3", ""},
+		{"unknown", "", `unsupported delta format "unknown" in refresh.delta-formats`},
+		{"xdelta3,xdelta3", "", `duplicate delta format "xdelta3" in refresh.delta-formats`},
+		{",xdelta3", "", `unsupported delta format "" in refresh.delta-formats`},
+		{"xdelta3,", "", `unsupported delta format "" in refresh.delta-formats`},
+		{"xdelta3,,snap-1-1-xdelta3", "", `unsupported delta format "" in refresh.delta-formats`},
+		{"xdelta3, snap-1-1-xdelta3", "", `unsupported delta format " snap-1-1-xdelta3" in refresh.delta-formats`},
+		{`"xdelta3"`, "", `unsupported delta format "\\"xdelta3\\"" in refresh.delta-formats`},
+		{[]string{"xdelta3"}, "", ".*cannot unmarshal array.*"},
+		{[]string{}, "", ".*cannot unmarshal array.*"},
+		{false, "", ".*cannot unmarshal bool.*"},
 	} {
 		s.state.Lock()
 		tr := config.NewTransaction(s.state)
@@ -63,10 +69,10 @@ func (s *refreshSuite) TestConfigureRefreshDeltaFormats(c *C) {
 			c.Assert(err, IsNil)
 			s.state.Lock()
 			tr.Commit()
-			var formats []string
+			var formats string
 			err := config.NewTransaction(s.state).Get("core", "refresh.delta-formats", &formats)
 			s.state.Unlock()
-			if tc.want == nil {
+			if tc.value == nil {
 				c.Check(config.IsNoOption(err), Equals, true)
 			} else {
 				c.Assert(err, IsNil)
@@ -76,124 +82,40 @@ func (s *refreshSuite) TestConfigureRefreshDeltaFormats(c *C) {
 	}
 }
 
-func (s *refreshSuite) TestMigrateRefreshDeltaFormats(c *C) {
-	s.state.Lock()
-	defer s.state.Unlock()
-
-	for _, tc := range []struct {
-		flag any
-		want []string
-	}{
-		{true, []string{"snap-1-1-xdelta3", "xdelta3"}},
-		{"true", []string{"snap-1-1-xdelta3", "xdelta3"}},
-		{false, []string{"xdelta3"}},
-		{"false", []string{"xdelta3"}},
-		{nil, nil},
-		{"", nil},
-	} {
-		tr := configcore.NewRunTransaction(config.NewTransaction(s.state), nil)
-		c.Assert(tr.Set("core", "experimental.snap-delta-format", tc.flag), IsNil)
-		c.Assert(configcore.MigrateRefreshDeltaFormats(tr), IsNil)
-		var formats []string
-		err := tr.Get("core", "refresh.delta-formats", &formats)
-		if tc.want == nil {
-			c.Check(config.IsNoOption(err), Equals, true)
-		} else {
-			c.Assert(err, IsNil)
-		}
-		c.Check(formats, DeepEquals, tc.want)
-		var flag any
-		c.Assert(tr.GetMaybe("core", "experimental.snap-delta-format", &flag), IsNil)
-		c.Check(flag, DeepEquals, tc.flag)
-	}
-}
-
-func (s *refreshSuite) TestMigrateRefreshDeltaFormatsPreservesConfiguredValue(c *C) {
-	s.state.Lock()
-	defer s.state.Unlock()
-	for _, value := range []any{[]string{"xdelta3"}, []string{"future-format"}, "invalid"} {
-		tr := config.NewTransaction(s.state)
-		c.Assert(tr.Set("core", "experimental.snap-delta-format", true), IsNil)
-		c.Assert(tr.Set("core", "refresh.delta-formats", value), IsNil)
-		tr.Commit()
-		runTr := configcore.NewRunTransaction(config.NewTransaction(s.state), nil)
-		c.Assert(configcore.MigrateRefreshDeltaFormats(runTr), IsNil)
-		c.Check(runTr.Changes(), HasLen, 0)
-		var before, after any
-		c.Assert(tr.Get("core", "refresh.delta-formats", &before), IsNil)
-		c.Assert(runTr.Get("core", "refresh.delta-formats", &after), IsNil)
-		c.Check(after, DeepEquals, before)
-	}
-}
-
-func (s *refreshSuite) TestMigrateRefreshDeltaFormatsInvalidFlag(c *C) {
-	s.state.Lock()
-	defer s.state.Unlock()
-	for _, flag := range []any{"invalid", 1, []string{"true"}, map[string]bool{"enabled": true}} {
-		tr := configcore.NewRunTransaction(config.NewTransaction(s.state), nil)
-		c.Assert(tr.Set("core", "experimental.snap-delta-format", flag), IsNil)
-		log, restore := logger.MockLogger()
-		err := configcore.MigrateRefreshDeltaFormats(tr)
-		restore()
-		c.Assert(err, IsNil)
-		c.Check(log.String(), testutil.Contains, "cannot migrate invalid experimental.snap-delta-format value")
-		var formats any
-		c.Check(config.IsNoOption(tr.Get("core", "refresh.delta-formats", &formats)), Equals, true)
-	}
-}
-
-func (s *refreshSuite) TestMigrateRefreshDeltaFormatsSkippedWhenComplete(c *C) {
-	s.state.Lock()
-	defer s.state.Unlock()
-	s.state.Set("refresh-delta-formats-migrated", true)
-	tr := configcore.NewRunTransaction(config.NewTransaction(s.state), nil)
-	c.Assert(tr.Set("core", "experimental.snap-delta-format", true), IsNil)
-	c.Assert(configcore.MigrateRefreshDeltaFormats(tr), IsNil)
-	var formats any
-	c.Check(config.IsNoOption(tr.Get("core", "refresh.delta-formats", &formats)), Equals, true)
-
-	s.state.Unlock()
-	err := configcore.Run(classicDev, tr)
-	s.state.Lock()
-	c.Assert(err, IsNil)
-	c.Check(config.IsNoOption(tr.Get("core", "refresh.delta-formats", &formats)), Equals, true)
-}
-
-func (s *refreshSuite) TestMigrateRefreshDeltaFormatsOnFlagChange(c *C) {
+func (s *refreshSuite) TestExperimentalSnapDeltaFormatDoesNotMigrate(c *C) {
 	s.state.Lock()
 	defer s.state.Unlock()
 	for _, tc := range []struct {
 		flag     bool
-		explicit []string
-		want     []string
+		explicit any
 	}{
-		{true, nil, []string{"snap-1-1-xdelta3", "xdelta3"}},
-		{false, nil, []string{"xdelta3"}},
-		{true, []string{"xdelta3"}, []string{"xdelta3"}},
+		{true, nil},
+		{false, nil},
+		{true, "xdelta3"},
+		{false, "snap-1-1-xdelta3,xdelta3"},
 	} {
 		tr := configcore.NewRunTransaction(config.NewTransaction(s.state), nil)
 		c.Assert(tr.Set("core", "experimental.snap-delta-format", tc.flag), IsNil)
-		if tc.explicit != nil {
-			c.Assert(tr.Set("core", "refresh.delta-formats", tc.explicit), IsNil)
-		}
+		c.Assert(tr.Set("core", "refresh.delta-formats", tc.explicit), IsNil)
 		s.state.Unlock()
 		err := configcore.Run(classicDev, tr)
 		s.state.Lock()
 		c.Assert(err, IsNil)
-		var formats []string
-		c.Assert(tr.Get("core", "refresh.delta-formats", &formats), IsNil)
-		c.Check(formats, DeepEquals, tc.want)
+		var formats, flag any
+		c.Assert(tr.GetMaybe("core", "refresh.delta-formats", &formats), IsNil)
+		c.Check(formats, Equals, tc.explicit)
+		c.Assert(tr.Get("core", "experimental.snap-delta-format", &flag), IsNil)
+		c.Check(flag, Equals, tc.flag)
 	}
 }
 
-func (s *refreshSuite) TestMigrateRefreshDeltaFormatsKeepsExplicitUnset(c *C) {
+func (s *refreshSuite) TestConfigureRefreshDeltaFormatsUnset(c *C) {
 	s.state.Lock()
 	defer s.state.Unlock()
 	setupTr := config.NewTransaction(s.state)
-	c.Assert(setupTr.Set("core", "refresh.delta-formats", []string{"xdelta3"}), IsNil)
+	c.Assert(setupTr.Set("core", "refresh.delta-formats", "xdelta3"), IsNil)
 	setupTr.Commit()
 	tr := configcore.NewRunTransaction(config.NewTransaction(s.state), nil)
-	c.Assert(tr.Set("core", "experimental.snap-delta-format", true), IsNil)
 	c.Assert(tr.Set("core", "refresh.delta-formats", nil), IsNil)
 	s.state.Unlock()
 	err := configcore.Run(classicDev, tr)
@@ -206,7 +128,7 @@ func (s *refreshSuite) TestMigrateRefreshDeltaFormatsKeepsExplicitUnset(c *C) {
 func (s *refreshSuite) TestConfigureRefreshDeltaFormatsIgnoresStoredInvalidValue(c *C) {
 	s.state.Lock()
 	defer s.state.Unlock()
-	for _, value := range []any{[]string{"future-format"}, "invalid"} {
+	for _, value := range []any{"future-format", []string{"xdelta3"}} {
 		tr := config.NewTransaction(s.state)
 		c.Assert(tr.Set("core", "refresh.delta-formats", value), IsNil)
 		tr.Commit()

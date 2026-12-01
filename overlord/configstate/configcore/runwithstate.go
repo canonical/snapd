@@ -68,9 +68,6 @@ func init() {
 	// legacy experimental disk space flags
 	addWithStateHandler(nil, handleLegacyDiskSpaceFeatures, nil)
 
-	// legacy experimental snap-delta-format flag
-	addWithStateHandler(nil, handleLegacySnapDeltaFormat, nil)
-
 	// netplan.*
 	addWithStateHandler(validateNetplanSettings, handleNetplanConfiguration, coreOnly)
 
