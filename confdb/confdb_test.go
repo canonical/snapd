@@ -5076,6 +5076,26 @@ func (*viewSuite) TestFieldFilterConstraints(c *C) {
 
 	tcs := []testcase{
 		{
+			name: "list access below filtered field",
+			rules: []any{
+				map[string]any{"storage": "items.{key}[.kind={kind}].kind[{n}]"},
+			},
+			err: `storage path "items.{key}[.kind={kind}].kind[{n}]" cannot access below filtered field "kind": constraint values must be scalars`,
+		},
+		{
+			name: "map access below field filtered on literal key",
+			rules: []any{
+				map[string]any{"storage": "items[.kind={kind}].kind.detail"},
+			},
+			err: `storage path "items[.kind={kind}].kind.detail" cannot access below filtered field "kind": constraint values must be scalars`,
+		},
+		{
+			name: "direct access to filtered field",
+			rules: []any{
+				map[string]any{"storage": "items.{key}[.kind={kind}].kind"},
+			},
+		},
+		{
 			name: "filtered child storage path overlaps unfiltered parent",
 			rules: []any{
 				map[string]any{"request": "filtered.{key}", "storage": "foo.{key}[.kind={kind}].name"},
@@ -6262,7 +6282,7 @@ func (s *viewSuite) TestConstrainedWriteMap(c *C) {
 	fieldView := makeView([]any{
 		map[string]any{"request": "names.{key}", "storage": "items.{key}[.kind={kind}].name"},
 		map[string]any{"request": "kinds.{key}", "storage": "items.{key}[.kind={kind}].kind"},
-		map[string]any{"request": "nested-kinds.{key}", "storage": "items.{key}[.kind={kind}].kind.detail"},
+		map[string]any{"request": "nested-fields.{key}.{field}", "storage": "items.{key}[.kind={kind}].{field}.detail"},
 	})
 	wholeView := makeView([]any{
 		map[string]any{"request": "names.{key}", "storage": "items.{key}[.kind={kind}]"},
@@ -6346,9 +6366,9 @@ func (s *viewSuite) TestConstrainedWriteMap(c *C) {
 			expected:    map[string]any{"a": "old-a", "b": "old-b", "c": "keep"},
 		},
 		{
-			name:        "nested filter field write conflicts even when leaf matches constraint",
+			name:        "nested filter field placeholder conflicts even when leaf matches constraint",
 			view:        fieldView,
-			request:     "nested-kinds.a",
+			request:     "nested-fields.a.kind",
 			value:       "managed",
 			constraints: managed,
 			expectedErr: `cannot write field "kind": existing value conflicts with constraint "kind"`,

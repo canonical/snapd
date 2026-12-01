@@ -564,6 +564,12 @@ func newView(schema *Schema, name string, viewRules []any, paramPresence map[str
 			if rule.storage[i].FieldFilters() != nil && acc.Type() != MapKeyType && acc.Type() != KeyPlaceholderType {
 				return nil, fmt.Errorf("can only apply field filters to maps but %q expects list after filters", rule.originalStorage)
 			}
+
+			// if a field can be constrained then it can't be a non-scalar
+			_, hasFilter := rule.storage[i].FieldFilters()[acc.Name()]
+			if hasFilter && acc.Type() == MapKeyType && i+2 < len(rule.storage) {
+				return nil, fmt.Errorf("storage path %q cannot access below filtered field %q: constraint values must be scalars", rule.originalStorage, acc.Name())
+			}
 		}
 
 		params := getFilterParams(rule)
