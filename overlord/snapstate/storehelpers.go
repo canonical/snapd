@@ -485,7 +485,7 @@ func detectThrottledUpdatesToRetry(st *state.State, requested map[naming.Instanc
 			// entirely, so we need to distinguish this from the snap
 			// having already been refreshed or removed.
 			var snapst SnapState
-			if err := Get(st, name.String(), &snapst); err != nil {
+			if err := Get(st, name, &snapst); err != nil {
 				if errors.Is(err, state.ErrNoState) {
 					// snap was removed since the last hints query
 					continue
