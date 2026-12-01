@@ -1,0 +1,41 @@
+summary: Migrate legacy disk space checks only at startup
+
+details: |
+  Verify that each persisted legacy disk space flag enables a 5 MiB reservation
+  at startup before the flag is pruned. The migration marker is retained for
+  rollback. Setting a graduated flag at runtime must not recreate an explicitly
+  unset reservation, even after restarting snapd.
+
+environment:
+  FEATURE/install: check-disk-space-install
+  FEATURE/refresh: check-disk-space-refresh
+  FEATURE/remove: check-disk-space-remove
+
+execute: |
+  echo "Simulate an unmigrated system with a legacy disk space flag"
+  systemctl stop snapd.service snapd.socket
+  # shellcheck disable=SC2016
+  gojq --arg feature "$FEATURE" '
+    del(.data["disk-space-reservation-migrated"], .data.config.core["disk-reservation"].size) |
+    .data.config.core.experimental[$feature] = true
+  ' /var/lib/snapd/state.json > state.json.new
+  mv state.json.new /var/lib/snapd/state.json
+  systemctl start snapd.socket snapd.service
+  snap version
+
+  echo "Verify startup migration ran before pruning the flag"
+  test "$(snap get system disk-reservation.size)" = 5242880
+  not snap get system experimental."$FEATURE"
+  gojq '.data["disk-space-reservation-migrated"]' /var/lib/snapd/state.json | MATCH '^true$'
+
+  echo "Verify setting a graduated flag does not migrate at runtime"
+  snap unset system disk-reservation.size
+  snap set system experimental."$FEATURE"=true
+  not snap get system disk-reservation.size
+  not snap get system experimental."$FEATURE"
+
+  echo "Verify the explicit unset survives a restart"
+  systemctl restart snapd.service
+  snap version
+  not snap get system disk-reservation.size
+  gojq '.data["disk-space-reservation-migrated"]' /var/lib/snapd/state.json | MATCH '^true$'

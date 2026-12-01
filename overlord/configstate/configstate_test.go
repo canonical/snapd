@@ -350,40 +350,90 @@ func (s *configcoreHijackSuite) TestConfigMngrInitPrunesGraduatedExperimentalFea
 	c.Check(config.IsNoOption(err), Equals, true)
 }
 
-func (s *configcoreHijackSuite) TestConfigMngrInitPrunesDiskSpaceFlagsPreservingReservation(c *C) {
-	for _, reservation := range []any{nil, 0, "1G"} {
-		s.o = overlord.Mock()
-		s.state = s.o.State()
-		hookMgr, err := hookstate.Manager(s.state, s.o.TaskRunner())
-		c.Assert(err, IsNil)
-
-		s.state.Lock()
-		t := config.NewTransaction(s.state)
-		for _, feature := range []string{"check-disk-space-install", "check-disk-space-refresh", "check-disk-space-remove"} {
-			c.Assert(t.Set("core", "experimental."+feature, true), IsNil)
-		}
-		c.Assert(t.Set("core", "disk-reservation.size", reservation), IsNil)
-		t.Commit()
-		s.state.Unlock()
-
-		c.Assert(configstate.Init(s.state, hookMgr), IsNil)
-
-		s.state.Lock()
-		t = config.NewTransaction(s.state)
-		for _, feature := range []string{"check-disk-space-install", "check-disk-space-refresh", "check-disk-space-remove"} {
-			var enabled bool
-			c.Check(config.IsNoOption(t.Get("core", "experimental."+feature, &enabled)), Equals, true)
-		}
-		var value any
-		err = t.Get("core", "disk-reservation.size", &value)
-		s.state.Unlock()
-		if reservation == nil {
-			c.Check(config.IsNoOption(err), Equals, true)
-		} else {
+func (s *configcoreHijackSuite) TestConfigMngrInitMigratesDiskSpaceBeforePruningFlags(c *C) {
+	for _, feature := range []string{"check-disk-space-install", "check-disk-space-refresh", "check-disk-space-remove"} {
+		for _, tc := range []struct {
+			flag        any
+			reservation any
+			migrated    bool
+			want        string
+		}{
+			{flag: true, want: "5242880"},
+			{flag: "true", want: "5242880"},
+			{flag: false},
+			{flag: "false"},
+			{flag: ""},
+			{},
+			{flag: true, reservation: 0, want: "0"},
+			{flag: true, reservation: "1G", want: "1G"},
+			{flag: true, migrated: true},
+		} {
+			comment := Commentf("feature %s, case %+v", feature, tc)
+			s.o = overlord.Mock()
+			s.state = s.o.State()
+			hookMgr, err := hookstate.Manager(s.state, s.o.TaskRunner())
 			c.Assert(err, IsNil)
-			c.Check(fmt.Sprint(value), Equals, fmt.Sprint(reservation))
+
+			s.state.Lock()
+			t := config.NewTransaction(s.state)
+			c.Assert(t.Set("core", "experimental."+feature, tc.flag), IsNil)
+			c.Assert(t.Set("core", "disk-reservation.size", tc.reservation), IsNil)
+			if tc.migrated {
+				s.state.Set("disk-space-reservation-migrated", true)
+			}
+			t.Commit()
+			s.state.Unlock()
+
+			c.Assert(configstate.Init(s.state, hookMgr), IsNil, comment)
+
+			s.state.Lock()
+			t = config.NewTransaction(s.state)
+			var enabled bool
+			c.Check(config.IsNoOption(t.Get("core", "experimental."+feature, &enabled)), Equals, true, comment)
+			var migrated bool
+			err = s.state.Get("disk-space-reservation-migrated", &migrated)
+			if tc.migrated || tc.want == "5242880" {
+				c.Check(err, IsNil, comment)
+				c.Check(migrated, Equals, true, comment)
+			} else {
+				c.Check(err, testutil.ErrorIs, state.ErrNoState, comment)
+			}
+			var value any
+			err = t.Get("core", "disk-reservation.size", &value)
+			s.state.Unlock()
+			if tc.want == "" {
+				c.Check(config.IsNoOption(err), Equals, true, comment)
+			} else {
+				c.Assert(err, IsNil, comment)
+				c.Check(fmt.Sprint(value), Equals, tc.want, comment)
+			}
 		}
 	}
+}
+
+func (s *configcoreHijackSuite) TestConfigMngrInitInvalidDiskSpaceFlag(c *C) {
+	s.o = overlord.Mock()
+	s.state = s.o.State()
+	hookMgr, err := hookstate.Manager(s.state, s.o.TaskRunner())
+	c.Assert(err, IsNil)
+
+	s.state.Lock()
+	t := config.NewTransaction(s.state)
+	c.Assert(t.Set("core", "experimental.check-disk-space-install", "invalid"), IsNil)
+	t.Commit()
+	s.state.Unlock()
+
+	c.Assert(configstate.Init(s.state, hookMgr), ErrorMatches, `check-disk-space-install can only be set to 'true' or 'false', got "invalid"`)
+
+	s.state.Lock()
+	defer s.state.Unlock()
+	t = config.NewTransaction(s.state)
+	var value string
+	c.Assert(t.Get("core", "experimental.check-disk-space-install", &value), IsNil)
+	c.Check(value, Equals, "invalid")
+	c.Check(config.IsNoOption(t.Get("core", "disk-reservation.size", &value)), Equals, true)
+	var migrated bool
+	c.Check(s.state.Get("disk-space-reservation-migrated", &migrated), testutil.ErrorIs, state.ErrNoState)
 }
 
 type witnessManager struct {
