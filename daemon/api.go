@@ -192,7 +192,7 @@ var (
 	snapstateInstallWithGoal                = snapstate.InstallWithGoal
 	snapstateInstallPath                    = snapstate.InstallPath
 	snapstateInstallPathMany                = snapstate.InstallPathMany
-	snapstateInstallComponentPath           = snapstate.InstallComponentPath
+	snapstateInstallComponentPaths          = snapstate.InstallComponentPaths
 	snapstateInstallComponents              = snapstate.InstallComponents
 	snapstateRefreshCandidates              = snapstate.RefreshCandidates
 	snapstateTryPath                        = snapstate.TryPath

@@ -903,8 +903,10 @@ func (s *sideloadSuite) sideloadComponentCheck(
 		), nil
 	})()
 
-	defer daemon.MockSnapstateInstallComponentPath(func(st *state.State, csi *snap.ComponentSideInfo, info *snap.Info,
-		path string, opts snapstate.Options) (*state.TaskSet, error) {
+	defer daemon.MockSnapstateInstallComponentPaths(func(st *state.State, components []snapstate.PathComponent, info *snap.Info,
+		opts snapstate.Options) ([]*state.TaskSet, error) {
+		c.Assert(components, check.HasLen, 1)
+		csi, path := components[0].SideInfo, components[0].Path
 		c.Check(csi, check.DeepEquals, expectedCompSideInfo)
 		c.Check(opts.Flags, check.DeepEquals, expectedFlags)
 
@@ -914,7 +916,9 @@ func (s *sideloadSuite) sideloadComponentCheck(
 
 		installQueue = append(installQueue, csi.Component.String()+"::"+path)
 		t := st.NewTask("fake-install-component", "Doing a fake install")
-		return state.NewTaskSet(t), nil
+		profiles := st.NewTask("fake-install-component", "Doing a fake profile setup")
+		t.WaitFor(profiles)
+		return []*state.TaskSet{state.NewTaskSet(t), state.NewTaskSet(profiles)}, nil
 	})()
 
 	buf := bytes.NewBufferString(content)
@@ -933,7 +937,7 @@ func (s *sideloadSuite) sideloadComponentCheck(
 	chg := st.Change(rsp.Change)
 	c.Assert(chg, check.NotNil)
 	c.Check(soon, check.Equals, 1)
-	c.Assert(chg.Tasks(), check.HasLen, n)
+	c.Assert(chg.Tasks(), check.HasLen, 2)
 
 	st.Unlock()
 	s.waitTrivialChange(c, chg)
@@ -1510,15 +1514,17 @@ func (s *sideloadSuite) testSideloadManySnapsAndComponents(c *check.C, opts side
 	s.markSeeded(d)
 	expectedFlags := snapstate.Flags{RemoveSnapPath: true, Transaction: client.TransactionAllSnaps, Lane: 1}
 
-	restore := daemon.MockSnapstateInstallComponentPath(func(st *state.State, csi *snap.ComponentSideInfo, info *snap.Info,
-		path string, opts snapstate.Options) (*state.TaskSet, error) {
+	restore := daemon.MockSnapstateInstallComponentPaths(func(st *state.State, components []snapstate.PathComponent, info *snap.Info,
+		opts snapstate.Options) ([]*state.TaskSet, error) {
+		c.Assert(components, check.HasLen, 1)
+		csi, path := components[0].SideInfo, components[0].Path
 		c.Check(csi.Component.SnapName.String(), check.Equals, "three")
 		c.Check(csi.Component.ComponentName, check.Equals, "comp-four")
 		c.Check(opts.Flags, check.DeepEquals, expectedFlags)
 		c.Check(path, testutil.FileEquals, "comp-four")
 
 		t := st.NewTask("fake-install-component", "Doing a fake install")
-		return state.NewTaskSet(t), nil
+		return []*state.TaskSet{state.NewTaskSet(t)}, nil
 	})
 	defer restore()
 
@@ -1699,8 +1705,10 @@ func (s *sideloadSuite) TestSideloadManyAssertedSnapsAndComponents(c *check.C) {
 	s.markSeeded(d)
 	expectedFlags := snapstate.Flags{RemoveSnapPath: true, Transaction: client.TransactionAllSnaps, Lane: 1}
 
-	restore := daemon.MockSnapstateInstallComponentPath(func(st *state.State, csi *snap.ComponentSideInfo, info *snap.Info,
-		path string, opts snapstate.Options) (*state.TaskSet, error) {
+	restore := daemon.MockSnapstateInstallComponentPaths(func(st *state.State, components []snapstate.PathComponent, info *snap.Info,
+		opts snapstate.Options) ([]*state.TaskSet, error) {
+		c.Assert(components, check.HasLen, 1)
+		csi, path := components[0].SideInfo, components[0].Path
 		c.Check(csi.Component.SnapName.String(), check.Equals, "three")
 		c.Check(csi.Component.ComponentName, check.Equals, "comp-four")
 		c.Check(opts.Flags, check.DeepEquals, expectedFlags)
@@ -1713,7 +1721,7 @@ func (s *sideloadSuite) TestSideloadManyAssertedSnapsAndComponents(c *check.C) {
 		c.Check(ci.Component, check.Equals, naming.NewComponentRef("three", "comp-four"))
 
 		t := st.NewTask("fake-install-component", "Doing a fake install")
-		return state.NewTaskSet(t), nil
+		return []*state.TaskSet{state.NewTaskSet(t)}, nil
 	})
 	defer restore()
 
@@ -1994,23 +2002,30 @@ func (s *sideloadSuite) TestSideloadManyOnlyComponents(c *check.C) {
 	expectedFlags := snapstate.Flags{RemoveSnapPath: true, Transaction: client.TransactionAllSnaps, Lane: 1}
 
 	components := []string{"comp-one", "comp-two", "comp-three", "comp-four"}
-	restore := daemon.MockSnapstateInstallComponentPath(func(st *state.State, csi *snap.ComponentSideInfo, info *snap.Info,
-		path string, opts snapstate.Options) (*state.TaskSet, error) {
-		c.Check(csi.Component.SnapName.String(), check.Equals, "one")
-		c.Check(components, testutil.Contains, csi.Component.ComponentName)
+	var installCalls int
+	restore := daemon.MockSnapstateInstallComponentPaths(func(st *state.State, paths []snapstate.PathComponent, info *snap.Info,
+		opts snapstate.Options) ([]*state.TaskSet, error) {
+		installCalls++
+		c.Assert(paths, check.HasLen, len(components))
 		c.Check(opts.Flags, check.DeepEquals, expectedFlags)
 
-		container, err := snapfile.Open(path)
-		c.Assert(err, check.IsNil)
-		ci, err := snap.ReadComponentInfoFromContainer(container, nil, nil)
-		c.Assert(err, check.IsNil)
+		for i, path := range paths {
+			csi := path.SideInfo
+			c.Check(csi.Component.SnapName.String(), check.Equals, "one")
+			c.Check(csi.Component.ComponentName, check.Equals, components[i])
+			container, err := snapfile.Open(path.Path)
+			c.Assert(err, check.IsNil)
+			ci, err := snap.ReadComponentInfoFromContainer(container, nil, nil)
+			c.Assert(err, check.IsNil)
 
-		c.Check(ci.Component, check.Equals, csi.Component)
+			c.Check(ci.Component, check.Equals, csi.Component)
+		}
 
 		t := st.NewTask("fake-install-component", "Doing a fake install")
-		return state.NewTaskSet(t), nil
+		return []*state.TaskSet{state.NewTaskSet(t)}, nil
 	})
 	defer restore()
+	defer func() { c.Check(installCalls, check.Equals, 1) }()
 
 	st := d.Overlord().State()
 
