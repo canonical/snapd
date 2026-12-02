@@ -27,9 +27,7 @@ import (
 
 const maxMultiErrorLevels = 8
 
-func depthLimitSentence() string {
-	return fmt.Sprintf("cannot display errors beyond %d levels", maxMultiErrorLevels)
-}
+var depthLimitSentence = fmt.Sprintf("cannot display errors beyond %d levels", maxMultiErrorLevels)
 
 // isNilError reports whether err is an interface nil or a nil *MultiError.
 // Other typed nils are kept, as in errors.Join.
@@ -42,10 +40,10 @@ func isNilError(err error) bool {
 }
 
 // MultiError collects multiple errors that affected an operation.
-// A nested MultiError renders under its parent. The text is for
-// display. The children are unwrapped for errors.Is and errors.As.
+// A nested MultiError renders under its parent. The children are
+// unwrapped for errors.Is and errors.As.
 type MultiError struct {
-	// header is the text of this parent error. The child errors are in errs.
+	// header is the text of this parent error.
 	header string
 	errs   []error
 }
@@ -92,12 +90,12 @@ func (me *MultiError) nestedError(level int) string {
 	// Error starts at level 1 and does not descend past max. This branch
 	// is the backstop so a deeper call cannot walk errs without a limit.
 	if level > maxMultiErrorLevels {
-		return depthLimitSentence()
+		return depthLimitSentence
 	}
 	indent := strings.Repeat(" ", level-1)
 	buf := bytes.NewBufferString(fmt.Sprintf("%s:\n", me.header))
 	if level == maxMultiErrorLevels {
-		fmt.Fprintf(buf, "%s- %s", indent, depthLimitSentence())
+		fmt.Fprintf(buf, "%s- %s", indent, depthLimitSentence)
 		return buf.String()
 	}
 

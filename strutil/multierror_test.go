@@ -200,10 +200,11 @@ func (s *multiErrorSuite) TestMultiErrorDepthChain(c *C) {
 
 func (s *multiErrorSuite) TestMultiErrorListAtMax(c *C) {
 	c.Assert(strutil.MaxMultiErrorLevels, Equals, 8)
-	leaf := strutil.NewMultiError("leaf", []error{errors.New("a"), errors.New("e5")})
-	err := nestOne(strutil.MaxMultiErrorLevels-1, leaf)
-	// leaf is the eighth MultiError. Both of its children are omitted,
-	// including the plain sibling e5.
+	left := strutil.NewMultiError("left", []error{errors.New("a"), errors.New("e5")})
+	right := strutil.NewMultiError("right", []error{errors.New("b"), errors.New("e6")})
+	// Six wraps plus this parent are seven headings. left and right are
+	// each an eighth MultiError, so each stops and neither walks its children.
+	err := nestOne(strutil.MaxMultiErrorLevels-2, strutil.NewMultiError("wrap", []error{left, right}))
 	c.Check(err, ErrorMatches, `wrap:
 - wrap:
  - wrap:
@@ -211,7 +212,9 @@ func (s *multiErrorSuite) TestMultiErrorListAtMax(c *C) {
    - wrap:
     - wrap:
      - wrap:
-      - leaf:
+      - left:
+       - cannot display errors beyond 8 levels
+      - right:
        - cannot display errors beyond 8 levels`)
 }
 
