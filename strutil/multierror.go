@@ -73,8 +73,8 @@ func (me *MultiError) Error() string {
 	return me.nestedError(1)
 }
 
-// Unwrap returns the child errors so they can be inspected with
-// [errors.Is] and [errors.As].
+// Unwrap returns the child errors. MultiError has no Is or As method,
+// so errors.Is and errors.As follow this slice once.
 func (me *MultiError) Unwrap() []error {
 	if me == nil {
 		return nil

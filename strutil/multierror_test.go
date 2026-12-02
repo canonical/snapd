@@ -62,6 +62,35 @@ type joinLike struct {
 func (j joinLike) Error() string   { return j.msg }
 func (j joinLike) Unwrap() []error { return j.errs }
 
+var hookTarget = errors.New("hook-target")
+
+type isHook struct{}
+
+func (isHook) Error() string        { return "is-hook" }
+func (isHook) Is(target error) bool { return target == hookTarget }
+
+type asHook struct {
+	err *typedError
+}
+
+func (asHook) Error() string { return "as-hook" }
+func (a asHook) As(target any) bool {
+	p, ok := target.(**typedError)
+	if !ok || a.err == nil {
+		return false
+	}
+	*p = a.err
+	return true
+}
+
+type falseThenUnwrap struct {
+	err error
+}
+
+func (falseThenUnwrap) Error() string   { return "false-hook" }
+func (falseThenUnwrap) Is(error) bool   { return false }
+func (f falseThenUnwrap) Unwrap() error { return f.err }
+
 func (s *multiErrorSuite) TestMultiErrorNilConstruct(c *C) {
 	c.Check(strutil.NewMultiError("header", nil), IsNil)
 	c.Check(strutil.NewMultiError("header", []error{}), IsNil)
@@ -337,6 +366,30 @@ func (s *multiErrorSuite) TestMultiErrorIsAndAs(c *C) {
 	c.Check(errors.Is(nestedLater, sentinel), Equals, false)
 
 	c.Check(errors.Unwrap(outer), IsNil)
+
+	// A child Is hook matches before its own unwrap. A false hook does
+	// not hide the unwrapped error. A child As hook sets the target.
+	c.Check(errors.Is(strutil.NewMultiError("header", []error{isHook{}}), hookTarget), Equals, true)
+	c.Check(errors.Is(strutil.NewMultiError("header", []error{falseThenUnwrap{err: sentinel}}), sentinel), Equals, true)
+	hooked := &typedError{msg: "hooked"}
+	got = nil
+	c.Check(errors.As(strutil.NewMultiError("header", []error{asHook{err: hooked}}), &got), Equals, true)
+	c.Check(got, Equals, hooked)
+
+	// The first matching child wins.
+	var first *typedError
+	c.Check(errors.As(strutil.NewMultiError("header", []error{
+		&typedError{msg: "first"},
+		&typedError{msg: "second"},
+	}), &first), Equals, true)
+	c.Check(first.msg, Equals, "first")
+
+	// A %w wrap around a child that only has Unwrap() []error is still
+	// searched. errors.Is follows the wrap, then that child's slice.
+	wrappedJoin := strutil.NewMultiError("header", []error{
+		fmt.Errorf("wrap: %w", joinLike{msg: "joined", errs: []error{sentinel}}),
+	})
+	c.Check(errors.Is(wrappedJoin, sentinel), Equals, true)
 }
 
 func (s *multiErrorSuite) TestMultiErrorNilReceiver(c *C) {
