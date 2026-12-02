@@ -570,12 +570,6 @@ func pathsForSnapshot(snapDir string, snapshot *client.Snapshot) ([]string, erro
 
 var ErrCannotCancel = errors.New("cannot cancel: import already finished")
 
-// newMultiError returns an error for header and errs.
-// See strutil.NewMultiError.
-func newMultiError(header string, errs []error) error {
-	return strutil.NewMultiError(header, errs)
-}
-
 var (
 	importingFnRegexp = regexp.MustCompile("^([0-9]+)_importing$")
 	importingFnGlob   = "[0-9]*_importing"
@@ -659,7 +653,7 @@ func (t *importTransaction) Cancel() error {
 		errs = append(errs, err)
 	}
 	if len(errs) > 0 {
-		return newMultiError(fmt.Sprintf("cannot cancel import for set id %d", t.id), errs)
+		return strutil.NewMultiError(fmt.Sprintf("cannot cancel import for set id %d", t.id), errs)
 	}
 	return nil
 }
@@ -710,7 +704,7 @@ func CleanupAbandonedImports() (cleaned int, err error) {
 		}
 	}
 	if len(errs) > 0 {
-		return cleaned, newMultiError("cannot cleanup imports", errs)
+		return cleaned, strutil.NewMultiError("cannot cleanup imports", errs)
 	}
 	return cleaned, nil
 }
