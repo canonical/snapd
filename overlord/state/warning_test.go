@@ -984,14 +984,16 @@ func (stateSuite) TestMigrateWarningsExistingNotice(c *check.C) {
 	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
 	c.Assert(notices, check.HasLen, 1)
 	notice := notices[0]
-	c.Check(notice.ID(), check.Equals, "1")
+	// new notice is recorded
+	c.Check(notice.ID(), check.Equals, "2")
 	c.Check(notice.Key(), check.Equals, "same warning")
-	c.Check(notice.NoticeFirstOccurred().Equal(noticeFirst), check.Equals, true)
+	c.Check(notice.NoticeFirstOccurred().Equal(warningFirst), check.Equals, true)
 	c.Check(notice.NoticeLastOccurred().Equal(warningLast), check.Equals, true)
 	c.Check(notice.LastRepeated().Equal(warningLast), check.Equals, true)
-	c.Check(noticeToMap(c, notice)["occurrences"], check.Equals, 2.0)
+	c.Check(noticeToMap(c, notice)["occurrences"], check.Equals, 1.0)
 	c.Check(notice.LastData()["show-after"], check.Equals, "2h0m0s")
 	c.Check(notice.LastData()["last-shown"], check.Equals, warningShown.Format(time.RFC3339Nano))
+	c.Check(st.Notice("1"), check.IsNil)
 }
 
 func (stateSuite) TestMigrateWarningsCheckpoint(c *check.C) {

@@ -44,8 +44,11 @@ type jsonWarning struct {
 	RepeatAfter string     `json:"repeat-after,omitempty"`
 }
 
-// migrateWarnings migrates the old warning structs found when unmarshalling
-// state to warnings backed by notices.
+// migrateWarnings converts legacy warnings found when unmarshalling state
+// into WarningNotices. It always creates a new notice and does not attempt
+// to reoccur with an existing warning notice. ensureUniqueNoticeTimestamp
+// keeps the resulting last-repeated values unique against any notices
+// that are already loaded.
 func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 	s.noticesMu.Lock()
 	defer s.noticesMu.Unlock()
@@ -89,26 +92,11 @@ func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 			continue
 		}
 
-		uniqueKey := warningNoticeKey(w.Message)
-		notice, ok := s.notices[uniqueKey]
-		// "last-repeated" needs to be unique for the backing notice.
 		timestamp := s.ensureUniqueNoticeTimestamp(w.LastAdded)
-		if !ok || notice.Expired(now) {
-			// no warning notice with the same message or a warning notice with that
-			// message has expired.
-			s.lastNoticeId++
-			notice = NewNotice(strconv.Itoa(s.lastNoticeId), nil, WarningNotice, w.Message, timestamp, data, 0, expireAfter)
-			notice.firstOccurred = w.FirstAdded
-		} else {
-			// only preserve the notice's "last-shown" value if the warning
-			// being migrated does not have a "last-shown" value
-			var preserve []string
-			if w.LastShown == nil {
-				preserve = []string{"last-shown"}
-			}
-			notice, _ = notice.Reoccur(timestamp, data, preserve, 0)
-		}
-		s.notices[uniqueKey] = notice
+		s.lastNoticeId++
+		notice := NewNotice(strconv.Itoa(s.lastNoticeId), nil, WarningNotice, w.Message, timestamp, data, 0, expireAfter)
+		notice.firstOccurred = w.FirstAdded
+		s.notices[warningNoticeKey(w.Message)] = notice
 	}
 }
 
