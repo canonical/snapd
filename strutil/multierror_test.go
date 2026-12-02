@@ -66,6 +66,49 @@ func (s *multiErrorSuite) TestMultiError(c *C) {
 	c.Check(me, ErrorMatches, rendered)
 }
 
+type typedError struct {
+	msg string
+}
+
+func (e *typedError) Error() string { return e.msg }
+
+func (s *multiErrorSuite) TestMultiErrorIsAndAs(c *C) {
+	sentinel := errors.New("sentinel")
+	typed := &typedError{msg: "typed"}
+	inner := strutil.NewMultiError("inner", []error{
+		errors.New("other"),
+		sentinel,
+		typed,
+	})
+	outer := strutil.NewMultiError("outer", []error{
+		errors.New("plain"),
+		inner,
+	})
+
+	c.Check(errors.Is(inner, sentinel), Equals, true)
+	c.Check(errors.Is(outer, sentinel), Equals, true)
+	c.Check(errors.Is(outer, errors.New("missing")), Equals, false)
+	// As matches the first *MultiError, which is outer. Is still finds
+	// the nested MultiError by pointer.
+	var found *strutil.MultiError
+	c.Assert(errors.As(outer, &found), Equals, true)
+	c.Check(found, Equals, outer.(*strutil.MultiError))
+	c.Check(errors.Is(outer, inner), Equals, true)
+
+	var got *typedError
+	c.Check(errors.As(inner, &got), Equals, true)
+	c.Check(got, Equals, typed)
+	got = nil
+	c.Check(errors.As(outer, &got), Equals, true)
+	c.Check(got, Equals, typed)
+
+	wrapped := strutil.NewMultiError("header", []error{
+		fmt.Errorf("wrapped: %w", sentinel),
+	})
+	c.Check(errors.Is(wrapped, sentinel), Equals, true)
+	c.Check(errors.Unwrap(outer), IsNil)
+}
+
 func (s *multiErrorSuite) TestMultiErrorCycle(c *C) {
 	errs := []error{nil, fmt.Errorf("e5")}
 	me5 := strutil.NewMultiError("he5", errs)

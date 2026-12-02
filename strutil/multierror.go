@@ -27,15 +27,16 @@ import (
 
 // MultiError collects multiple errors that affected an operation.
 // A nested MultiError renders under its parent. The text is for
-// display. The entries are not unwrapped.
+// display. The children are unwrapped for errors.Is and errors.As.
 type MultiError struct {
+	// header is the text of this parent error. The child errors are in errs.
 	header string
 	errs   []error
 }
 
-// NewMultiError returns a MultiError initialized with the header that
-// explains what operation potentially went wrong. A MultiError can be
-// nested and will render correctly in these cases.
+// NewMultiError returns a MultiError whose header is the text of this
+// parent error. A child may itself be a MultiError and is rendered one
+// level under this parent error.
 func NewMultiError(header string, errs []error) error {
 	return &MultiError{header: header, errs: errs}
 }
@@ -43,6 +44,12 @@ func NewMultiError(header string, errs []error) error {
 // Error formats the error string.
 func (me *MultiError) Error() string {
 	return me.nestedError(0)
+}
+
+// Unwrap returns the child errors so they can be inspected with
+// [errors.Is] and [errors.As].
+func (me *MultiError) Unwrap() []error {
+	return me.errs
 }
 
 // nestedError formats me and any nested MultiError values.
