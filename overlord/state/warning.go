@@ -22,6 +22,7 @@ package state
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"time"
 
@@ -44,14 +45,44 @@ type jsonWarning struct {
 	RepeatAfter string     `json:"repeat-after,omitempty"`
 }
 
+// sortLegacyWarnings sorts the given slice of jsonWarning according to
+// the LastAdded timestamp then FirstAdded if tied.
+func sortLegacyWarnings(warnings []*jsonWarning) {
+	sort.SliceStable(warnings, func(i, j int) bool {
+		if !warnings[i].LastAdded.Equal(warnings[j].LastAdded) {
+			return warnings[i].LastAdded.Before(warnings[j].LastAdded)
+		}
+		return warnings[i].FirstAdded.Before(warnings[j].FirstAdded)
+	})
+}
+
 // migrateWarnings converts legacy warnings found when unmarshalling state
 // into WarningNotices. It always creates a new notice and does not attempt
-// to reoccur with an existing warning notice. ensureUniqueNoticeTimestamp
-// keeps the resulting last-repeated values unique against any notices
-// that are already loaded.
+// to reoccur with an existing warning notice. The notice's first-occurred and
+// last-occurred timestamps are preserved from the legacy warning, while
+// last-repeated is assigned a new unique value.
+//
+// The conversion is done after the state's last notice timestamp has been
+// restored, so that the new last-repeated values are after all loaded state
+// notices. Warnings are converted in last-added order, so notice IDs and
+// new last-repeated values follow the legacy order.
 func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 	s.noticesMu.Lock()
 	defer s.noticesMu.Unlock()
+
+	// The saved last notice timestamp can be stale since notices from
+	// backends outside of state are not necessarily saved with the state.
+	// Update the lastNoticeTimestamp to the latest notice lastRepeated value
+	// so that the migrated warnings get timestamps after all of loaded state
+	// notices.
+	var lastLoaded time.Time
+	for _, n := range s.filterNotices(nil) {
+		if n.lastRepeated.After(lastLoaded) {
+			lastLoaded = n.lastRepeated
+		}
+	}
+	s.HandleReportedLastNoticeTimestamp(lastLoaded)
+	sortLegacyWarnings(oldWarnings)
 	now := timeNow()
 	for _, w := range oldWarnings {
 		if w.FirstAdded.IsZero() {
@@ -92,37 +123,13 @@ func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 			continue
 		}
 
-		timestamp := s.ensureUniqueNoticeTimestamp(w.LastAdded)
+		timestamp := s.NextNoticeTimestamp()
 		s.lastNoticeId++
 		notice := NewNotice(strconv.Itoa(s.lastNoticeId), nil, WarningNotice, w.Message, timestamp, data, 0, expireAfter)
 		notice.firstOccurred = w.FirstAdded
+		notice.lastOccurred = w.LastAdded
 		s.notices[warningNoticeKey(w.Message)] = notice
 	}
-}
-
-// ensureUniqueNoticeTimestamp returns the given timestamp if there are no
-// existing non-expired notices with an identical timestamp. Otherwise, it
-// adds 1 nanosecond repeatedly until it finds an unused notice timestamp.
-// It then updates the state's last notice timestamp if the unique timestamp
-// is newer, and returns the unique timestamp.
-//
-// The caller must hold noticesMu for writing, so that the returned value
-// remains unique until the notice is recorded.
-func (s *State) ensureUniqueNoticeTimestamp(t time.Time) time.Time {
-	for _, n := range s.doNotices(nil) {
-		if n.lastRepeated.After(t) {
-			break
-		}
-		if n.lastRepeated.Equal(t) {
-			t = t.Add(time.Nanosecond)
-		}
-	}
-	s.lastNoticeTimestampMu.Lock()
-	defer s.lastNoticeTimestampMu.Unlock()
-	if t.After(s.lastNoticeTimestamp) {
-		s.lastNoticeTimestamp = t
-	}
-	return t
 }
 
 type Warning struct {
@@ -140,12 +147,11 @@ func (w *Warning) firstAdded() time.Time {
 }
 
 func (w *Warning) lastAdded() time.Time {
-	// Warning notices always use RepeatAfter 0, so every occurrence updates
-	// lastOccurred and lastRepeated together. Use lastRepeated for the
-	// warning's lastAdded value since lastRepeated it is guaranteed unique and
-	// used for notice ordering. This keeps warning ordering and the timestamp
-	// returned by WarningsSummary consistent with the notice list.
-	return w.notice.lastRepeated
+	// Warning notices always use RepeatAfter 0, so reoccurrences update
+	// lastOccurred and lastRepeated together. Migrated legacy warnings keep
+	// their historical last-added value in lastOccurred, while they are
+	// assigned a new unique lastRepeated during migration.
+	return w.notice.lastOccurred
 }
 
 func (w *Warning) lastShown() (time.Time, error) {
@@ -324,6 +330,14 @@ func (s *State) AllWarnings() []*Warning {
 	return all
 }
 
+// sortWarningNotices sorts the given slice of WarningNotices according to
+// the lastOccurred timestamp.
+func sortWarningNotices(warningNotices []*Notice) {
+	sort.Slice(warningNotices, func(i, j int) bool {
+		return warningNotices[i].lastOccurred.Before(warningNotices[j].lastOccurred)
+	})
+}
+
 // allWarningsNow is a helper function to retrieve all warning notices at the
 // current time, whether they're due to be shown or not, convert those notices
 // to warnings, and return them along with that time.
@@ -339,7 +353,8 @@ func (s *State) allWarningsNow() ([]*Warning, time.Time) {
 		now = last
 	}
 	noticeFilter := &NoticeFilter{Types: []NoticeType{WarningNotice}}
-	allWarningNotices := s.doNotices(noticeFilter)
+	allWarningNotices := s.filterNotices(noticeFilter)
+	sortWarningNotices(allWarningNotices)
 
 	// "Convert" each warning notice to a Warning
 	all := make([]*Warning, len(allWarningNotices))

@@ -239,11 +239,6 @@ func (s *State) UnmarshalJSON(data []byte) error {
 	s.lastTaskId = unmarshalled.LastTaskId
 	s.lastLaneId = unmarshalled.LastLaneId
 	s.lastNoticeId = unmarshalled.LastNoticeId
-	// Since notices may be created for the migrated warnings,
-	// migrate the old warnings after setting the lastNoticeId.
-	if len(unmarshalled.Warnings) > 0 {
-		s.migrateWarnings(unmarshalled.Warnings)
-	}
 	// Update the last notice timestamp if the one saved to disk is later.
 	// The timestamp on disk is only guaranteed to reflect the most recent
 	// timestamp of notices which are stored in state, since state lock was
@@ -255,6 +250,12 @@ func (s *State) UnmarshalJSON(data []byte) error {
 	// during startup to ensure it reflects the last timestamp across all
 	// notices in all backends.
 	s.HandleReportedLastNoticeTimestamp(unmarshalled.LastNoticeTimestamp)
+	// Since notices may be created for the migrated warnings,
+	// migrate the legacy warnings after setting the lastNoticeId and
+	// handling the lastNoticeTimestamp.
+	if len(unmarshalled.Warnings) > 0 {
+		s.migrateWarnings(unmarshalled.Warnings)
+	}
 	// backlink state again
 	for _, t := range s.tasks {
 		t.state = s
