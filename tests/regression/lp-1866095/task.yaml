@@ -13,10 +13,11 @@ details: |
 systems: [ubuntu-core-*]
 
 prepare: |
-    snap set system proxy.http=http://example.com/
-    MATCH http_proxy=http://example.com/ < /etc/environment
     snap pack test-snapd-service
     snap install --dangerous test-snapd-service_1_all.snap
+    snap set system proxy.http=http://example.com/
+    MATCH http_proxy=http://example.com/ < /etc/environment
+    snap start test-snapd-service
 
 restore: |
     snap unset system proxy.http
