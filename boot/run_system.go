@@ -103,3 +103,37 @@ func ClearTryRunSystem(systemLabel string) error {
 	}
 	return bl.SetBootVars(map[string]string{"try_run_system": ""})
 }
+
+func PromoteTriedRunSystem(systemLabel string) error {
+	if err := asserts.IsValidSystemLabel(systemLabel); err != nil {
+		return err
+	}
+
+	// The bootloader clears try_run_system before booting a candidate, so
+	// only the kernel command line records which system is being tried.
+	booted, err := RunSystemFromKernelCommandLine()
+	if err != nil {
+		return fmt.Errorf("cannot identify booted run system: %v", err)
+	} else if booted == nil {
+		return fmt.Errorf("cannot promote run system %q: not booted into a run system", systemLabel)
+	}
+
+	if booted.Label != systemLabel {
+		return fmt.Errorf("cannot promote run system %q while booted into %q", systemLabel, booted.Label)
+	}
+
+	if !booted.Trying {
+		return fmt.Errorf("cannot promote run system %q: it is not being tried", systemLabel)
+	}
+
+	modeenvLock()
+	defer modeenvUnlock()
+
+	bl, err := runSystemBootloader()
+	if err != nil {
+		return err
+	}
+
+	// Leave try_run_system alone, it may hold a newer candidate.
+	return bl.SetBootVars(map[string]string{"run_system": systemLabel})
+}

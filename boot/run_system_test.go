@@ -19,6 +19,8 @@
 package boot_test
 
 import (
+	"os"
+	"path/filepath"
 	"time"
 
 	. "gopkg.in/check.v1"
@@ -27,12 +29,14 @@ import (
 	"github.com/snapcore/snapd/bootloader"
 	"github.com/snapcore/snapd/bootloader/bootloadertest"
 	"github.com/snapcore/snapd/dirs"
+	"github.com/snapcore/snapd/osutil/kcmdline"
 	"github.com/snapcore/snapd/testutil"
 )
 
 type runSystemSuite struct {
 	testutil.BaseTest
-	bl *bootloadertest.MockBootloader
+	bl      *bootloadertest.MockBootloader
+	cmdline string
 }
 
 var _ = Suite(&runSystemSuite{})
@@ -45,6 +49,13 @@ func (s *runSystemSuite) SetUpTest(c *C) {
 	s.bl = bootloadertest.Mock("mock", c.MkDir())
 	bootloader.Force(s.bl)
 	s.AddCleanup(func() { bootloader.Force(nil) })
+
+	s.cmdline = filepath.Join(c.MkDir(), "cmdline")
+	s.AddCleanup(kcmdline.MockProcCmdline(s.cmdline))
+}
+
+func (s *runSystemSuite) mockCmdline(c *C, content string) {
+	c.Assert(os.WriteFile(s.cmdline, []byte(content), 0644), IsNil)
 }
 
 func (s *runSystemSuite) TestTryRejectsDifferentPendingSystem(c *C) {
@@ -169,4 +180,89 @@ func (s *runSystemSuite) TestClearTrySerializesWithConcurrentTry(c *C) {
 	state, err := boot.CurrentRunSystem()
 	c.Assert(err, IsNil)
 	c.Check(state, DeepEquals, &boot.RunSystemState{Current: "poc-a", Try: "poc-c"})
+}
+
+func (s *runSystemSuite) TestPromoteTriedRunSystem(c *C) {
+	c.Assert(s.bl.SetBootVars(map[string]string{"run_system": "poc-a"}), IsNil)
+	c.Assert(boot.SetTryRunSystem("poc-b"), IsNil)
+
+	// the bootloader clears try_run_system before booting the candidate
+	c.Assert(s.bl.SetBootVars(map[string]string{"try_run_system": ""}), IsNil)
+	s.mockCmdline(c, "snapd_recovery_mode=run snapd_run_system=poc-b snapd_run_system_status=trying")
+
+	c.Assert(boot.PromoteTriedRunSystem("poc-b"), IsNil)
+
+	state, err := boot.CurrentRunSystem()
+	c.Assert(err, IsNil)
+	c.Check(state, DeepEquals, &boot.RunSystemState{Current: "poc-b"})
+}
+
+func (s *runSystemSuite) TestPromoteKeepsNewerCandidate(c *C) {
+	c.Assert(s.bl.SetBootVars(map[string]string{"run_system": "poc-a", "try_run_system": "poc-c"}), IsNil)
+	s.mockCmdline(c, "snapd_recovery_mode=run snapd_run_system=poc-b snapd_run_system_status=trying")
+
+	c.Assert(boot.PromoteTriedRunSystem("poc-b"), IsNil)
+
+	state, err := boot.CurrentRunSystem()
+	c.Assert(err, IsNil)
+	c.Check(state, DeepEquals, &boot.RunSystemState{Current: "poc-b", Try: "poc-c"})
+}
+
+func (s *runSystemSuite) TestPromoteRejectsUntriedRunSystem(c *C) {
+	for _, tc := range []struct {
+		cmdline string
+		err     string
+	}{{
+		// the candidate is pending but has not been booted yet
+		cmdline: "snapd_recovery_mode=run snapd_run_system=poc-a",
+		err:     `cannot promote run system "poc-b" while booted into "poc-a"`,
+	}, {
+		cmdline: "snapd_recovery_mode=run snapd_run_system=poc-c snapd_run_system_status=trying",
+		err:     `cannot promote run system "poc-b" while booted into "poc-c"`,
+	}, {
+		cmdline: "snapd_recovery_mode=run snapd_run_system=poc-b",
+		err:     `cannot promote run system "poc-b": it is not being tried`,
+	}, {
+		cmdline: "snapd_recovery_mode=run",
+		err:     `cannot promote run system "poc-b": not booted into a run system`,
+	}, {
+		cmdline: "snapd_recovery_mode=run snapd_run_system=",
+		err:     `cannot identify booted run system: cannot specify an empty run system`,
+	}} {
+		c.Logf("tc: %q", tc.cmdline)
+		c.Assert(s.bl.SetBootVars(map[string]string{"run_system": "poc-a", "try_run_system": "poc-b"}), IsNil)
+		s.bl.SetBootVarsCalls = 0
+		s.mockCmdline(c, tc.cmdline)
+
+		err := boot.PromoteTriedRunSystem("poc-b")
+		c.Check(err, ErrorMatches, tc.err)
+		c.Check(s.bl.SetBootVarsCalls, Equals, 0)
+
+		state, err := boot.CurrentRunSystem()
+		c.Assert(err, IsNil)
+		c.Check(state, DeepEquals, &boot.RunSystemState{Current: "poc-a", Try: "poc-b"})
+	}
+}
+
+func (s *runSystemSuite) TestPromoteRejectsInvalidLabel(c *C) {
+	s.mockCmdline(c, "snapd_recovery_mode=run snapd_run_system=Poc-B snapd_run_system_status=trying")
+
+	err := boot.PromoteTriedRunSystem("Poc-B")
+	c.Assert(err, ErrorMatches, `invalid seed system label: "Poc-B"`)
+	c.Check(s.bl.SetBootVarsCalls, Equals, 0)
+}
+
+func (s *runSystemSuite) TestPromoteSerializesWithConcurrentTry(c *C) {
+	c.Assert(s.bl.SetBootVars(map[string]string{"run_system": "poc-a"}), IsNil)
+	s.mockCmdline(c, "snapd_recovery_mode=run snapd_run_system=poc-b snapd_run_system_status=trying")
+
+	firstErr, secondErr := s.runOverlapping(c,
+		func() error { return boot.SetTryRunSystem("poc-c") },
+		func() error { return boot.PromoteTriedRunSystem("poc-b") })
+	c.Check(firstErr, IsNil)
+	c.Check(secondErr, IsNil)
+
+	state, err := boot.CurrentRunSystem()
+	c.Assert(err, IsNil)
+	c.Check(state, DeepEquals, &boot.RunSystemState{Current: "poc-b", Try: "poc-c"})
 }
