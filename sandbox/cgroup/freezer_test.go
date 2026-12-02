@@ -420,6 +420,67 @@ func (s *freezerV2Suite) TestFreezeThawSnapProcessesV2ErrNotFound(c *C) {
 	c.Check(g2, testutil.FileAbsent)
 }
 
+func (s *freezerV2Suite) TestFreezeSnapProcessesV2Excluded(c *C) {
+	defer cgroup.MockVersion(cgroup.V2, nil)()
+	dirs.SetRootDir(c.MkDir())
+	defer dirs.SetRootDir("")
+	defer cgroup.MockFreezerExcludeFileOwner(uint32(os.Getuid()))()
+
+	pid := os.Getpid()
+	procPidCgroup := filepath.Join(dirs.GlobalRootDir, fmt.Sprintf("proc/%v/cgroup", pid))
+	c.Assert(os.MkdirAll(filepath.Dir(procPidCgroup), 0755), IsNil)
+	c.Assert(os.WriteFile(procPidCgroup, []byte("0::/system.slice/snapd.service"), 0755), IsNil)
+
+	rt := filepath.Join(dirs.GlobalRootDir, "/sys/fs/cgroup/system.slice/snap.foo.rt.service/cgroup.freeze")
+	svc := filepath.Join(dirs.GlobalRootDir, "/sys/fs/cgroup/system.slice/snap.foo.svc.service/cgroup.freeze")
+	app := filepath.Join(dirs.GlobalRootDir, "/sys/fs/cgroup/system.slice/snap.foo.app.1234-1234-1234.scope/cgroup.freeze")
+	reset := func() {
+		for _, g := range []string{rt, svc, app} {
+			c.Assert(os.MkdirAll(filepath.Dir(g), 0755), IsNil)
+			c.Assert(os.WriteFile(g, []byte("0"), 0644), IsNil)
+		}
+	}
+	exclude := filepath.Join(dirs.SnapdStateDir(dirs.GlobalRootDir), "cgroup-freezer-exclude")
+	c.Assert(os.MkdirAll(filepath.Dir(exclude), 0755), IsNil)
+	content := "# realtime control loop\n\n  snap.foo.rt.service  \nsnap.foo.app.*.scope\n[invalid\nsnap.bar.*\n"
+
+	// excluded groups are not frozen, the others are
+	reset()
+	c.Assert(os.WriteFile(exclude, []byte(content), 0644), IsNil)
+	c.Assert(cgroup.FreezeSnapProcesses(context.TODO(), "foo"), IsNil)
+	c.Check(rt, testutil.FileEquals, "0")
+	c.Check(app, testutil.FileEquals, "0")
+	c.Check(svc, testutil.FileEquals, "1")
+
+	// an exclude file writable by group or others is ignored
+	reset()
+	c.Assert(os.Chmod(exclude, 0664), IsNil)
+	c.Assert(cgroup.FreezeSnapProcesses(context.TODO(), "foo"), IsNil)
+	c.Check(rt, testutil.FileEquals, "1")
+	c.Check(app, testutil.FileEquals, "1")
+	c.Check(svc, testutil.FileEquals, "1")
+
+	// so is one owned by another user
+	reset()
+	c.Assert(os.Chmod(exclude, 0644), IsNil)
+	restore := cgroup.MockFreezerExcludeFileOwner(uint32(os.Getuid()) + 1)
+	c.Assert(cgroup.FreezeSnapProcesses(context.TODO(), "foo"), IsNil)
+	restore()
+	c.Check(rt, testutil.FileEquals, "1")
+
+	// and a symlink
+	reset()
+	c.Assert(os.Rename(exclude, exclude+".real"), IsNil)
+	c.Assert(os.Symlink(exclude+".real", exclude), IsNil)
+	c.Assert(cgroup.FreezeSnapProcesses(context.TODO(), "foo"), IsNil)
+	c.Check(rt, testutil.FileEquals, "1")
+
+	// thawing applies to all groups
+	c.Assert(cgroup.ThawSnapProcesses("foo"), IsNil)
+	c.Check(rt, testutil.FileEquals, "0")
+	c.Check(svc, testutil.FileEquals, "0")
+}
+
 func (s *freezerV2Suite) TestApplyToSnapCallbacks(c *C) {
 	defer cgroup.MockVersion(cgroup.V2, nil)()
 	dirs.SetRootDir(c.MkDir())

@@ -172,3 +172,9 @@ func MockLoadDeviceMap(fn func(string) (DeviceMapAccessor, error)) (restore func
 func MockFindDeviceMapsForSnap(fn func(string) ([]string, error)) (restore func()) {
 	return testutil.Mock(&findDeviceMapsForSnapFunc, fn)
 }
+
+func MockFreezerExcludeFileOwner(uid uint32) (restore func()) {
+	old := freezerExcludeFileOwner
+	freezerExcludeFileOwner = uid
+	return func() { freezerExcludeFileOwner = old }
+}

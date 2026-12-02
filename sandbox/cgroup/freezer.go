@@ -28,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/snapcore/snapd/dirs"
@@ -233,6 +234,69 @@ func freezeOneV2(ctx context.Context, dir string) error {
 	}
 }
 
+// freezerExcludeFile returns the path of the optional, administrator-managed
+// file listing cgroups that must never be frozen. Each non-empty line not
+// starting with '#' is a shell pattern matched against the base name of a
+// snap's cgroup, e.g. "snap.my-snap.my-rt-service.service".
+//
+// Processes in excluded groups keep running while snap-update-ns changes
+// their mount namespace, which removes the protection the freezer provides
+// against them racing the update. Use this only for processes, such as
+// realtime control loops, that must not be stopped.
+// freezerExcludeFileOwner is the required owner of freezerExcludeFile.
+var freezerExcludeFileOwner uint32 = 0
+
+func freezerExcludeFile() string {
+	return filepath.Join(dirs.SnapdStateDir(dirs.GlobalRootDir), "cgroup-freezer-exclude")
+}
+
+// loadFreezerExcludes returns the patterns from freezerExcludeFile. The file
+// is ignored unless it is a regular file owned by root and not writable by
+// group or others. Invalid patterns are ignored.
+func loadFreezerExcludes() []string {
+	fname := freezerExcludeFile()
+	fi, err := os.Lstat(fname)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			logger.Noticef("cannot use %s: %v", fname, err)
+		}
+		return nil
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !fi.Mode().IsRegular() || !ok || st.Uid != freezerExcludeFileOwner || fi.Mode().Perm()&0022 != 0 {
+		logger.Noticef("ignoring %s: must be a regular file owned by root and not writable by group or others", fname)
+		return nil
+	}
+	data, err := osReadFile(fname)
+	if err != nil {
+		logger.Noticef("cannot use %s: %v", fname, err)
+		return nil
+	}
+	var patterns []string
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if _, err := filepath.Match(line, ""); err != nil {
+			logger.Noticef("ignoring invalid pattern %q in %s: %v", line, fname, err)
+			continue
+		}
+		patterns = append(patterns, line)
+	}
+	return patterns
+}
+
+func isFreezeExcluded(dir string, patterns []string) bool {
+	base := filepath.Base(dir)
+	for _, pattern := range patterns {
+		if ok, _ := filepath.Match(pattern, base); ok {
+			return true
+		}
+	}
+	return false
+}
+
 func skipErrNotExist(err error) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
@@ -249,10 +313,16 @@ func freezeSnapProcessesImplV2(ctx context.Context, snapName string) error {
 		return err
 	}
 	ownGroupDir := filepath.Join(dirs.GlobalRootDir, cgroupMountPoint, ownGroup)
+	excludes := loadFreezerExcludes()
 	freezeOne := func(dir string) error {
 		if dir == ownGroupDir {
 			// let's not freeze ourselves
 			logger.Debugf("freeze, skipping own group %v", dir)
+			return nil
+		}
+
+		if isFreezeExcluded(dir, excludes) {
+			logger.Noticef("freeze, skipping group %v excluded by %s", dir, freezerExcludeFile())
 			return nil
 		}
 		return freezeOneV2(ctx, dir)
