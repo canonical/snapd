@@ -226,6 +226,15 @@ ptrace (read, trace) peer=cri-containerd.apparmor.d,
 ptrace (read, readby, trace, tracedby) peer="cri-containerd.apparmor.d//&@{profile_name}",
 ptrace (read, readby, trace, tracedby) peer="@{profile_name}//&cri-containerd.apparmor.d",
 
+# AppArmor matches unix peers per profile, not by the stacked label, so allow the
+# container part here (the base template already allows @{profile_name}).
+unix (send, receive, connect, accept) peer=(label=docker-default),
+unix (send, receive, connect, accept) peer=(label=cri-containerd.apparmor.d),
+
+# Stacked containers bind abstract sockets, which live in the container's
+# network namespace.
+unix (bind, listen) addr="@**",
+
 # Graph (storage) driver bits
 /{dev,run}/shm/aufs.xino mrw,
 /proc/fs/aufs/plink_maint w,
