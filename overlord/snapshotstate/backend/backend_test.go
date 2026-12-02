@@ -1644,10 +1644,9 @@ func (s *snapshotSuite) TestMultiError(c *check.C) {
 }
 
 func (s *snapshotSuite) TestMultiErrorCycle(c *check.C) {
-	errs := []error{nil, fmt.Errorf("e5")}
-	me5 := backend.NewMultiError("he5", errs)
+	me5 := backend.NewMultiError("he5", []error{errors.New("tmp"), fmt.Errorf("e5")})
 	// very hard to happen in practice
-	errs[0] = me5
+	me5.(interface{ Unwrap() []error }).Unwrap()[0] = me5
 	me4 := backend.NewMultiError("he4", []error{me5})
 	me3 := backend.NewMultiError("he3", []error{me4})
 	me2 := backend.NewMultiError("he3", []error{me3})
@@ -1662,10 +1661,7 @@ func (s *snapshotSuite) TestMultiErrorCycle(c *check.C) {
     - he5:
      - he5:
       - he5:
-       - he5:
-        - circular or too deep error nesting \(max 8\)\?!
-        - e5
-       - e5
+       - cannot display errors beyond 8 levels
       - e5
      - e5`)
 }

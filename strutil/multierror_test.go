@@ -32,14 +32,62 @@ type multiErrorSuite struct{}
 
 var _ = Suite(&multiErrorSuite{})
 
+func nestOne(n int, inner error) error {
+	err := inner
+	for i := 0; i < n; i++ {
+		err = strutil.NewMultiError("wrap", []error{err})
+	}
+	return err
+}
+
+func unwrapErrs(err error) []error {
+	u, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		return nil
+	}
+	return u.Unwrap()
+}
+
+type typedError struct {
+	msg string
+}
+
+func (e *typedError) Error() string { return e.msg }
+
+type joinLike struct {
+	msg  string
+	errs []error
+}
+
+func (j joinLike) Error() string   { return j.msg }
+func (j joinLike) Unwrap() []error { return j.errs }
+
+func (s *multiErrorSuite) TestMultiErrorNilConstruct(c *C) {
+	c.Check(strutil.NewMultiError("header", nil), IsNil)
+	c.Check(strutil.NewMultiError("header", []error{}), IsNil)
+	c.Check(strutil.NewMultiError("header", []error{nil}), IsNil)
+	c.Check(strutil.NewMultiError("header", []error{(*strutil.MultiError)(nil)}), IsNil)
+	c.Check(strutil.NewMultiError("header", []error{nil, (*strutil.MultiError)(nil)}), IsNil)
+}
+
+func (s *multiErrorSuite) TestMultiErrorDropsNilsBesideChild(c *C) {
+	first := errors.New("first")
+	second := errors.New("second")
+	input := []error{nil, first, (*strutil.MultiError)(nil), second}
+	err := strutil.NewMultiError("header", input)
+	c.Check(err, ErrorMatches, "header:\n- first\n- second")
+	kept := unwrapErrs(err)
+	c.Assert(kept, HasLen, 2)
+	c.Check(kept[0], Equals, first)
+	c.Check(kept[1], Equals, second)
+
+	// The constructor copies the slice. Later changes to the caller's
+	// slice are not part of the MultiError.
+	input[1] = errors.New("replaced")
+	c.Check(err, ErrorMatches, "header:\n- first\n- second")
+}
+
 func (s *multiErrorSuite) TestMultiError(c *C) {
-	empty := strutil.NewMultiError("header", nil)
-	c.Check(empty, ErrorMatches, "header:\n")
-	c.Check(strutil.NewMultiError("header", []error{}), ErrorMatches, "header:\n")
-
-	oneNil := strutil.NewMultiError("header", []error{nil})
-	c.Check(oneNil, ErrorMatches, "header:\n- <nil>")
-
 	one := strutil.NewMultiError("header", []error{errors.New("the error")})
 	c.Check(one, ErrorMatches, "header:\n- the error")
 
@@ -66,11 +114,149 @@ func (s *multiErrorSuite) TestMultiError(c *C) {
 	c.Check(me, ErrorMatches, rendered)
 }
 
-type typedError struct {
-	msg string
+func (s *multiErrorSuite) TestMultiErrorEmptyHeader(c *C) {
+	err := strutil.NewMultiError("", []error{errors.New("the error")})
+	c.Check(err, ErrorMatches, ":\n- the error")
 }
 
-func (e *typedError) Error() string { return e.msg }
+func (s *multiErrorSuite) TestMultiErrorWrapIsOneBullet(c *C) {
+	inner := strutil.NewMultiError("inner", []error{errors.New("child")})
+	direct := strutil.NewMultiError("direct", []error{errors.New("plain")})
+	outer := strutil.NewMultiError("outer", []error{
+		fmt.Errorf("wrap: %w", inner),
+		direct,
+	})
+	c.Check(outer, ErrorMatches, `outer:
+- wrap: inner:
+- child
+- direct:
+ - plain`)
+}
+
+func (s *multiErrorSuite) TestMultiErrorJoinErrorsIsOneBullet(c *C) {
+	inner := strutil.NewMultiError("inner", []error{errors.New("child")})
+	direct := strutil.NewMultiError("direct", []error{errors.New("plain")})
+	outer := strutil.NewMultiError("header", []error{
+		strutil.JoinErrors(inner, errors.New("other")),
+		direct,
+	})
+	// JoinErrors is one bullet. The inner MultiError text keeps the
+	// indent it had when JoinErrors called Error, so "child" is not
+	// indented under header. The sibling *MultiError still nests.
+	c.Check(outer, ErrorMatches, `header:
+- inner:
+- child
+other
+- direct:
+ - plain`)
+}
+
+func (s *multiErrorSuite) TestMultiErrorJoinLikeIsOneBullet(c *C) {
+	inner := strutil.NewMultiError("inner", []error{errors.New("child")})
+	joined := joinLike{
+		msg:  inner.Error() + "\nother",
+		errs: []error{inner, errors.New("other")},
+	}
+	outer := strutil.NewMultiError("header", []error{joined})
+	c.Check(outer, ErrorMatches, `header:
+- inner:
+- child
+other`)
+}
+
+func (s *multiErrorSuite) TestMultiErrorDepthChain(c *C) {
+	c.Assert(strutil.MaxMultiErrorLevels, Equals, 8)
+
+	// Seven MultiError headings still print the plain child. The plain
+	// error is not itself a level.
+	inside := nestOne(strutil.MaxMultiErrorLevels-1, errors.New("near"))
+	c.Check(inside, ErrorMatches, `wrap:
+- wrap:
+ - wrap:
+  - wrap:
+   - wrap:
+    - wrap:
+     - wrap:
+      - near`)
+
+	// The eighth heading is kept. Its children are not walked.
+	atMax := nestOne(strutil.MaxMultiErrorLevels, errors.New("far"))
+	const atMaxText = `wrap:
+- wrap:
+ - wrap:
+  - wrap:
+   - wrap:
+    - wrap:
+     - wrap:
+      - wrap:
+       - cannot display errors beyond 8 levels`
+	c.Check(atMax, ErrorMatches, atMaxText)
+
+	// One more wrapper is still eight headings: the extra node is inside
+	// the node that is not walked.
+	pastMax := nestOne(strutil.MaxMultiErrorLevels+1, errors.New("far"))
+	c.Check(pastMax, ErrorMatches, atMaxText)
+}
+
+func (s *multiErrorSuite) TestMultiErrorListAtMax(c *C) {
+	c.Assert(strutil.MaxMultiErrorLevels, Equals, 8)
+	leaf := strutil.NewMultiError("leaf", []error{errors.New("a"), errors.New("e5")})
+	err := nestOne(strutil.MaxMultiErrorLevels-1, leaf)
+	// leaf is the eighth MultiError. Both of its children are omitted,
+	// including the plain sibling e5.
+	c.Check(err, ErrorMatches, `wrap:
+- wrap:
+ - wrap:
+  - wrap:
+   - wrap:
+    - wrap:
+     - wrap:
+      - leaf:
+       - cannot display errors beyond 8 levels`)
+}
+
+func (s *multiErrorSuite) TestMultiErrorSharedPointerPrintedTwice(c *C) {
+	inner := strutil.NewMultiError("inner", []error{errors.New("x")})
+	parent := strutil.NewMultiError("parent", []error{inner, inner})
+	c.Check(parent, ErrorMatches, `parent:
+- inner:
+ - x
+- inner:
+ - x`)
+}
+
+func (s *multiErrorSuite) TestMultiErrorDeepBesideShallow(c *C) {
+	c.Assert(strutil.MaxMultiErrorLevels, Equals, 8)
+	shallow := strutil.NewMultiError("shallow", []error{errors.New("near")})
+	deep := nestOne(strutil.MaxMultiErrorLevels, errors.New("far"))
+	// header is level 1, so the deep chain is one level lower than when
+	// printed alone. The cut is the seventh wrap. shallow still prints.
+	header := strutil.NewMultiError("header", []error{deep, shallow})
+	const rendered = `header:
+- wrap:
+ - wrap:
+  - wrap:
+   - wrap:
+    - wrap:
+     - wrap:
+      - wrap:
+       - cannot display errors beyond 8 levels
+- shallow:
+ - near`
+	c.Check(header, ErrorMatches, rendered)
+	c.Check(header, ErrorMatches, rendered)
+}
+
+func (s *multiErrorSuite) TestMultiErrorPrintSkipsNilAfterConstruct(c *C) {
+	sentinel := errors.New("keep")
+	err := strutil.NewMultiError("header", []error{sentinel, errors.New("drop")})
+	unwrapErrs(err)[1] = nil
+	c.Check(err, ErrorMatches, "header:\n- keep")
+
+	unwrapErrs(err)[0] = (*strutil.MultiError)(nil)
+	c.Check(err, ErrorMatches, "header:\n")
+	c.Check(errors.Is(err, sentinel), Equals, false)
+}
 
 func (s *multiErrorSuite) TestMultiErrorIsAndAs(c *C) {
 	sentinel := errors.New("sentinel")
@@ -106,20 +292,66 @@ func (s *multiErrorSuite) TestMultiErrorIsAndAs(c *C) {
 		fmt.Errorf("wrapped: %w", sentinel),
 	})
 	c.Check(errors.Is(wrapped, sentinel), Equals, true)
+	wrappedTyped := strutil.NewMultiError("header", []error{
+		fmt.Errorf("wrapped: %w", typed),
+	})
+	got = nil
+	c.Check(errors.As(wrappedTyped, &got), Equals, true)
+	c.Check(got, Equals, typed)
+
+	joined := strutil.NewMultiError("header", []error{
+		joinLike{msg: "joined", errs: []error{sentinel, typed}},
+	})
+	c.Check(errors.Is(joined, sentinel), Equals, true)
+	got = nil
+	c.Check(errors.As(joined, &got), Equals, true)
+	c.Check(got, Equals, typed)
+
+	joinFirst := strutil.NewMultiError("header", []error{
+		strutil.JoinErrors(sentinel, errors.New("later")),
+	})
+	c.Check(errors.Is(joinFirst, sentinel), Equals, true)
+	joinTyped := strutil.NewMultiError("header", []error{
+		strutil.JoinErrors(typed, errors.New("later")),
+	})
+	got = nil
+	c.Check(errors.As(joinTyped, &got), Equals, true)
+	c.Check(got, Equals, typed)
+	joinLater := strutil.NewMultiError("header", []error{
+		strutil.JoinErrors(errors.New("first"), sentinel),
+	})
+	c.Check(errors.Is(joinLater, sentinel), Equals, false)
+
+	// The first JoinErrors operand unwraps, so a sentinel inside that
+	// MultiError is visible. A sentinel only in a later operand is not.
+	nestedFirst := strutil.NewMultiError("header", []error{
+		strutil.JoinErrors(inner, errors.New("later")),
+	})
+	c.Check(errors.Is(nestedFirst, sentinel), Equals, true)
+	nestedLater := strutil.NewMultiError("header", []error{
+		strutil.JoinErrors(errors.New("first"), inner),
+	})
+	c.Check(errors.Is(nestedLater, sentinel), Equals, false)
+
 	c.Check(errors.Unwrap(outer), IsNil)
 }
 
+func (s *multiErrorSuite) TestMultiErrorNilReceiver(c *C) {
+	var me *strutil.MultiError
+	c.Check(me.Error(), Equals, "")
+	c.Check(me.Unwrap(), IsNil)
+}
+
 func (s *multiErrorSuite) TestMultiErrorCycle(c *C) {
-	errs := []error{nil, fmt.Errorf("e5")}
-	me5 := strutil.NewMultiError("he5", errs)
-	errs[0] = me5
+	me5 := strutil.NewMultiError("he5", []error{errors.New("tmp"), fmt.Errorf("e5")})
+	unwrapErrs(me5)[0] = me5
 	me4 := strutil.NewMultiError("he4", []error{me5})
 	me3 := strutil.NewMultiError("he3", []error{me4})
 	me2 := strutil.NewMultiError("he3", []error{me3})
 	me1 := strutil.NewMultiError("he1", []error{me2})
 	me := strutil.NewMultiError("he", []error{me1})
 
-	c.Check(me, ErrorMatches, `he:
+	const rendered = `he:
 - he1:
  - he3:
   - he3:
@@ -127,10 +359,9 @@ func (s *multiErrorSuite) TestMultiErrorCycle(c *C) {
     - he5:
      - he5:
       - he5:
-       - he5:
-        - circular or too deep error nesting \(max 8\)\?!
-        - e5
-       - e5
+       - cannot display errors beyond 8 levels
       - e5
-     - e5`)
+     - e5`
+	c.Check(me, ErrorMatches, rendered)
+	c.Check(me, ErrorMatches, rendered)
 }
