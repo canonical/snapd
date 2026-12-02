@@ -1555,8 +1555,8 @@ func initRefreshAllStoreUpdates(st *state.State, opts Options, allSnaps map[nami
 	return updates, nil
 }
 
-// PathComponent represents a component of a snap that is to be installed
-// alongside a PathSnap.
+// PathComponent represents a component of a snap that is to be installed,
+// either on its own or alongside a PathSnap.
 type PathComponent struct {
 	// SideInfo contains extra information about the component.
 	SideInfo *snap.ComponentSideInfo
