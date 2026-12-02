@@ -26,13 +26,14 @@ import (
 
 	"github.com/snapcore/snapd/dirs"
 	"github.com/snapcore/snapd/osutil"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/snapdtool"
 )
 
 // mountNsPath returns path of the mount namespace file of a given snap
-func mountNsPath(snapName string) string {
+func mountNsPath(instanceName naming.InstanceName) string {
 	// NOTE: This value has to be synchronized with snap-confine
-	return filepath.Join(dirs.SnapRunNsDir, fmt.Sprintf("%s.mnt", snapName))
+	return filepath.Join(dirs.SnapRunNsDir, fmt.Sprintf("%s.mnt", instanceName))
 }
 
 type runNamespaceToolOpts struct {
@@ -41,8 +42,8 @@ type runNamespaceToolOpts struct {
 }
 
 // Run an internal tool on a given snap namespace, if one exists.
-func runNamespaceTool(toolName, snapName string, runOpts runNamespaceToolOpts) ([]byte, error) {
-	mntFile := mountNsPath(snapName)
+func runNamespaceTool(toolName string, instanceName naming.InstanceName, runOpts runNamespaceToolOpts) ([]byte, error) {
+	mntFile := mountNsPath(instanceName)
 	if osutil.FileExists(mntFile) {
 		toolPath, err := snapdtool.InternalToolPath(toolName)
 		if err != nil {
@@ -53,7 +54,7 @@ func runNamespaceTool(toolName, snapName string, runOpts runNamespaceToolOpts) (
 		if runOpts.SnapIsLocked {
 			opts = append(opts, "--snap-already-locked")
 		}
-		opts = append(opts, snapName)
+		opts = append(opts, instanceName.String())
 		cmd := exec.Command(toolPath, opts...)
 		output, err := cmd.CombinedOutput()
 		return output, err
@@ -62,31 +63,31 @@ func runNamespaceTool(toolName, snapName string, runOpts runNamespaceToolOpts) (
 }
 
 // Discard the mount namespace of a given snap.
-func DiscardSnapNamespace(snapName string) error {
-	output, err := runNamespaceTool("snap-discard-ns", snapName, runNamespaceToolOpts{})
+func DiscardSnapNamespace(instanceName naming.InstanceName) error {
+	output, err := runNamespaceTool("snap-discard-ns", instanceName, runNamespaceToolOpts{})
 	if err != nil {
-		return fmt.Errorf("cannot discard preserved mount namespace of snap %q: %s", snapName, osutil.OutputErr(output, err))
+		return fmt.Errorf("cannot discard preserved mount namespace of snap %q: %s", instanceName, osutil.OutputErr(output, err))
 	}
 	return nil
 }
 
 // Discard the mount namespace of a given snap. The snap must be locked, which
 // the tool is expected to verify.
-func DiscardLockedSnapNamespace(snapName string) error {
-	output, err := runNamespaceTool("snap-discard-ns", snapName, runNamespaceToolOpts{
+func DiscardLockedSnapNamespace(instanceName naming.InstanceName) error {
+	output, err := runNamespaceTool("snap-discard-ns", instanceName, runNamespaceToolOpts{
 		SnapIsLocked: true,
 	})
 	if err != nil {
-		return fmt.Errorf("cannot discard preserved mount namespace of snap %q: %s", snapName, osutil.OutputErr(output, err))
+		return fmt.Errorf("cannot discard preserved mount namespace of snap %q: %s", instanceName, osutil.OutputErr(output, err))
 	}
 	return nil
 }
 
 // Update the mount namespace of a given snap.
-func UpdateSnapNamespace(snapName string) error {
-	output, err := runNamespaceTool("snap-update-ns", snapName, runNamespaceToolOpts{})
+func UpdateSnapNamespace(instanceName naming.InstanceName) error {
+	output, err := runNamespaceTool("snap-update-ns", instanceName, runNamespaceToolOpts{})
 	if err != nil {
-		return fmt.Errorf("cannot update preserved mount namespace of snap %q: %s", snapName, osutil.OutputErr(output, err))
+		return fmt.Errorf("cannot update preserved mount namespace of snap %q: %s", instanceName, osutil.OutputErr(output, err))
 	}
 	return nil
 }

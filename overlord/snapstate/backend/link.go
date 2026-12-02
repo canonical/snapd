@@ -34,6 +34,7 @@ import (
 	"github.com/snapcore/snapd/progress"
 	"github.com/snapcore/snapd/sandbox/cgroup"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/timings"
 	"github.com/snapcore/snapd/wrappers"
 )
@@ -469,17 +470,17 @@ func (b Backend) UnlinkComponent(cpi snap.ContainerPlaceInfo, snapRev snap.Revis
 	return nil
 }
 
-func (b Backend) KillSnapApps(snapName string, reason snap.AppKillReason, tm timings.Measurer) error {
+func (b Backend) KillSnapApps(instanceName naming.InstanceName, reason snap.AppKillReason, tm timings.Measurer) error {
 	if reason != snap.KillReasonOther {
-		logger.Debugf("KillSnapApps called for %q, reason: %v", snapName, reason)
+		logger.Debugf("KillSnapApps called for %q, reason: %v", instanceName, reason)
 	} else {
-		logger.Debugf("KillSnapApps called for %q", snapName)
+		logger.Debugf("KillSnapApps called for %q", instanceName)
 	}
 
 	var err error
-	timings.Run(tm, "kill-snap-apps", fmt.Sprintf("kill running apps for snap %s", snapName), func(timings.Measurer) {
+	timings.Run(tm, "kill-snap-apps", fmt.Sprintf("kill running apps for snap %s", instanceName), func(timings.Measurer) {
 		// TODO: Ideally the context should come from the caller
-		err = cgroupKillSnapProcesses(context.TODO(), snapName)
+		err = cgroupKillSnapProcesses(context.TODO(), instanceName.String())
 	})
 
 	return err

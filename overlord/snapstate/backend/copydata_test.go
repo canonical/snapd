@@ -1194,7 +1194,7 @@ func (s *copydataSuite) TestInitSnapUserHome(c *C) {
 	})
 	defer restore()
 
-	snapName := "some-snap"
+	const snapName = "some-snap"
 	rev, err := snap.ParseRevision("2")
 	c.Assert(err, IsNil)
 
@@ -1245,7 +1245,7 @@ func (s *copydataSuite) TestInitExposedHomeIgnoreXDGDirs(c *C) {
 	})
 	defer restore()
 
-	snapName := "some-snap"
+	const snapName = "some-snap"
 	rev, err := snap.ParseRevision("2")
 	c.Assert(err, IsNil)
 
@@ -1304,7 +1304,7 @@ func (s *copydataSuite) TestInitSnapFailOnFirstErr(c *C) {
 	})
 	defer restore()
 
-	snapName := "some-snap"
+	const snapName = "some-snap"
 	rev, err := snap.ParseRevision("2")
 	c.Assert(err, IsNil)
 
@@ -1353,7 +1353,7 @@ func (s *copydataSuite) TestInitSnapUndoOnErr(c *C) {
 	})
 	defer restore()
 
-	snapName := "some-snap"
+	const snapName = "some-snap"
 	rev, err := snap.ParseRevision("2")
 	c.Assert(err, IsNil)
 
@@ -1382,7 +1382,7 @@ func (s *copydataSuite) TestInitSnapNothingToCopy(c *C) {
 	})
 	defer restore()
 
-	snapName := "some-snap"
+	const snapName = "some-snap"
 	rev, err := snap.ParseRevision("2")
 	c.Assert(err, IsNil)
 
@@ -1410,7 +1410,7 @@ func (s *copydataSuite) TestInitAlreadyExistsFile(c *C) {
 	})
 	defer restore()
 
-	snapName := "some-snap"
+	const snapName = "some-snap"
 
 	// ~/Snap/some-snap already exists but is file
 	newHome := snap.UserExposedHomeDir(usr.HomeDir, snapName)
@@ -1441,7 +1441,7 @@ func (s *copydataSuite) TestInitAlreadyExistsDir(c *C) {
 	})
 	defer restore()
 
-	snapName := "some-snap"
+	const snapName = "some-snap"
 
 	// ~/Snap/some-snap already exists but is file
 	newHome := snap.UserExposedHomeDir(usr.HomeDir, snapName)
@@ -1476,7 +1476,7 @@ func (s *copydataSuite) TestRemoveExposedHome(c *C) {
 	})
 	defer restore()
 
-	snapName := "some-snap"
+	const snapName = "some-snap"
 	exposedDir := filepath.Join(usr.HomeDir, dirs.ExposedSnapHomeDir, snapName)
 	c.Assert(os.MkdirAll(exposedDir, 0700), IsNil)
 	c.Assert(os.WriteFile(filepath.Join(exposedDir, "file"), []byte("foo"), 0600), IsNil)
@@ -1510,7 +1510,7 @@ func (s *copydataSuite) TestRemoveExposedKeepGoingOnFail(c *C) {
 	})
 	defer restore()
 
-	snapName := "some-snap"
+	const snapName = "some-snap"
 	var undoInfo backend.UndoInfo
 	var usrs []*user.User
 	for _, usrName := range []string{"usr1", "usr2"} {
