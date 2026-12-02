@@ -1,3 +1,92 @@
+# New in snapd 2.79
+
+* FDE: allow FDE reprovision from admins logged through polkit
+* FDE: allow FDE key changes after reprovision before reboot
+* FDE: fix reprovision failure cleanup
+* FDE: advertise FDE reprovision is required when all keys are invalid
+* FDE: avoid FDE autorepair on reboot after incomplete reprovision
+* FDE: provide FDE post-install system details through API
+* FDE: rate-limit changing passphrases/PINs to avoid dictionary attack lockout
+* FDE: persist recovery keys, passphrases and PINs across snapd restarts
+* parallel instances: the feature is now enabled by default
+* parallel instances: some app settings and interfaces are marked unsupported for parallel instances
+* parallel instances: unsupported interfaces or app settings return an error during install / refresh of parallel instances unless `allow-unsupported-instances` is provided
+* parallel instances: allow all pre-installed unsupported parallel instances before this snapd version
+* parallel instances: disallow use of name "hook" for instance key with new installs
+* parallel instances: support for parallel instances of classic snaps
+* parallel instances: `listen-stream` abstract sockets are remapped from `@snap.<snap-name>.` to `@snap.<instance-name>.` prefix to enable parallel instances
+* parallel instances: fix `cups` interface snap variable expansion to refer to the correct instance
+* parallel instances: fix `content` interface by allowing `SNAP_INSTANCE_NAME` variable on slot's `source` attribute for paths starting with `SNAP_DATA` or `SNAP_COMMON` to enable parallel-installed snaps to share instance named data
+* parallel instances: fix `snapctl model` to check calling snap instance rather than base snap name
+* parallel instances: fix component paths for parallel-installed snaps
+* parallel instances: fix component install and removal handling for parallel-installed snaps
+* parallel instances: fix snap name incorrectly reported as instance name for broken snaps
+* parallel instances: fix snap home migration for parallel-installed snaps
+* confdb: fix incorrect confdb removals of multiple list items in one transaction
+* confdb: reject invalid confdb-schemas and list values
+* confdb: fix corner case in the confdb write's unused value check
+* confdb: reject confdb-schemas that expose the same data with inconsistent filters
+* remote device management: consolidate remote management feature flags
+* interfaces: plymouth-replace | add new interface
+* interfaces: hdmi-cec | add new interface
+* interfaces: docker-support | allow profile stacking of docker-default on the snap profile
+* interfaces: xilinx-dma | fix match rules for qdma devices
+* interfaces: vcio | support the modern vcio driver used by newer pi kernels
+* interfaces: ldconfig | use instance name in generated files to fix cache regeneration for parallel instances of a snap
+* interfaces: mediatek-accel | fix unit connection policy
+* LP: #2169517 interfaces: kerberos-tickets | add support for DIR: caches
+* LP: #2171069 Expose compute-only nvidia libs
+* LP: #2173627 Allow using '+' with snap find and related APIs
+* LP: #2168888 Snapd now masks the presence of the openat2 system call, allowing applications to fall back to older mechanisms without having to learn to handle sandbox denials
+* LP: #2169519 configcore: fix resilience.vitality-hint handling with duplicate entries
+* LP: #2167816 Make catalog refresh asynchronous
+* LP: #2165972 Cancel catalogRefresh's store requests when stopping snapd service
+* asserts: reject `allow-installation`/`deny-installation` constraints in snap and base declarations that contain no known constraint keys
+* asserts: initial support for external projects to add their assertion definitions
+* security logging: record a `sys_restart_snapd` event, with a `<type>-schedule-failed` or `<type>-request-failed` reason, when a requested system reboot, halt or poweroff cannot be scheduled or is rejected
+* security logging: log snapd startup, shutdown, restart, and signal events, authorization decisions, and system-user changes in the security log
+* snapstate: consider components in install/refresh disk space checks
+* snapstate: consider service daemon scope change across refresh as if the service were removed and a new service added
+* notices: do not mutate notices after they have been created
+* core-initrd: transition maintainership of core-initrd to Philip Meulengracht
+* packaging: snapd source releases now know their upstream version and have a distinct downstream version placeholder
+* packaging: build the snapd .deb packages with go 1.24 on jammy and noble
+* packaging: build the snapd snap with go 1.27/stable
+* snapcraft.yaml: simplify fips and non-fips snap build logic now that each has separate snapcraft.yaml
+* snapcraft.yaml: add ubuntu-core-tracks
+* features: remove gate-auto-refresh feature and remove support for non-system snap refresh holds
+* features: graduate the refresh-app-awareness-ux feature so it is always in effect and the flag is removed
+* features: introduce the concept of wip features and mark seed-refresh as a wip feature
+* snap-confine: allow snap-confine under SELinux to stat the modules directory
+* selinux: allow snapd to read /proc/<pid>/exe of calling processes
+* tasktest: add ability to query snap-specific tasks
+* tasktest: add assertions which can be run on selections of tasks
+* overlord: clarify state manager shutdown contract
+* daemon: lookup snap name from pid via apparmor label instead of cgroup path
+* daemon: carry access info in the request context instead of the remote addr string
+* daemon: perform snap name lookup from pid when connection is received
+* snap: suggest corrections for mistyped commands
+* Fix incorrect security tag to udev tag conversion for component hooks
+* Fix a crash that could occur during Ubuntu Core installation
+* Fix deadlock in enabling a default enabled experimental feature via gadget's defaults system configuration 
+* Fix to make sure task status is set at the end of link-snap
+* Fix default disk-reservation.size system option
+* Fix a case where it was possible to write a ubootenv file that was larger than 4kB
+* Fix a case where changes could get stuck in undo
+* Fix race condition between base removal and installs/refreshes
+* Fix system defaults being reset at boot on Ubuntu Core 26
+* Fix discovery of kernel 
+* Do not fail to mark the boot as successful on non-FDE Ubuntu Core systems when booted with unexpected trusted bootloader assets
+* Enable custom SSL certificate support for snaps on Ubuntu Core
+* Mount /run/mnt/data with private propagation on classic hybrid
+* Extend snap pack time validation of kernel snaps and their components
+* `snapctl get` allows retrieving the whole config doc if no keys are provided
+* Add workshop definition for snapd development
+* Parse content-type instead of literal matching
+* Treat "device or resource busy" DNS resolution failures as temporary network errors
+* snapd now allows applications to receive ActivationToken needed for desktop notifications
+* Avoid spurious AppArmor denial for optional mounts
+
 # New in snapd 2.78.1
 
 * GHSA-p962-3gwv-5ppc
