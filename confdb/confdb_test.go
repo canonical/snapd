@@ -2754,6 +2754,18 @@ func (s *viewSuite) TestGetValuesThroughPaths(c *C) {
 			expected: map[string]any{"foo.a": "value", "foo.b": "other"},
 		},
 		{
+			path:     "foo.{bar}[.kind={kind}].{bar}[.label={label}]",
+			suffix:   "{bar}",
+			value:    map[string]any{"a": "value"},
+			expected: map[string]any{"foo.a[.kind={kind}].a[.label={label}]": "value"},
+		},
+		{
+			path:     "foo[{n}][.kind={kind}]",
+			suffix:   "entries[{n}]",
+			value:    map[string]any{"entries": []any{"value"}},
+			expected: map[string]any{"foo[0][.kind={kind}]": "value"},
+		},
+		{
 			path:   "foo.{bar}.baz",
 			suffix: "{bar}.baz",
 			value: map[string]any{
@@ -6898,16 +6910,16 @@ func (s *viewSuite) TestConstrainedWriteMixedRemovals(c *C) {
 func (s *viewSuite) TestConstrainedListWriteDescendantFilters(c *C) {
 	for _, tc := range []struct {
 		name     string
-		request  string
-		storage  string
+		rules    []any
 		existing []any
 		value    []any
 		expected []any
 	}{
 		{
-			name:    "create property keys in existing entry",
-			request: "names[{n}].props.{key}",
-			storage: "items[{n}][.kind={kind}].props.{key}",
+			name: "create property keys in existing entry",
+			rules: []any{
+				map[string]any{"request": "names[{n}].props.{key}", "storage": "items[{n}][.kind={kind}].props.{key}"},
+			},
 			existing: []any{
 				map[string]any{"kind": "manual", "id": "keep"},
 				map[string]any{"kind": "managed", "id": "preserve"},
@@ -6919,9 +6931,10 @@ func (s *viewSuite) TestConstrainedListWriteDescendantFilters(c *C) {
 			},
 		},
 		{
-			name:    "create missing descendant field",
-			request: "names[{n}]",
-			storage: "items[{n}].sub[.kind={kind}].name",
+			name: "create missing descendant field",
+			rules: []any{
+				map[string]any{"request": "names[{n}]", "storage": "items[{n}].sub[.kind={kind}].name"},
+			},
 			existing: []any{
 				map[string]any{"sub": map[string]any{"kind": "manual", "name": "keep"}},
 				map[string]any{"sub": map[string]any{"kind": "managed", "id": "preserve"}},
@@ -6933,9 +6946,10 @@ func (s *viewSuite) TestConstrainedListWriteDescendantFilters(c *C) {
 			},
 		},
 		{
-			name:    "matching descendants share one list position",
-			request: "names[{n}].{key}",
-			storage: "items[{n}].children.{key}[.kind={kind}].name",
+			name: "matching descendants share one list position",
+			rules: []any{
+				map[string]any{"request": "names[{n}].{key}", "storage": "items[{n}].children.{key}[.kind={kind}].name"},
+			},
 			existing: []any{
 				map[string]any{"children": map[string]any{
 					"a": map[string]any{"kind": "managed", "name": "old-a"},
@@ -6961,14 +6975,31 @@ func (s *viewSuite) TestConstrainedListWriteDescendantFilters(c *C) {
 				}},
 			},
 		},
+		{
+			name: "preserve omitted field under unmatched key",
+			rules: []any{
+				map[string]any{"request": "names[{n}].{key}.name", "storage": "items[{n}].{key}[.kind={kind}].name"},
+				map[string]any{"request": "names[{n}].{key}.note", "storage": "notes[{n}].{key}.note"},
+			},
+			existing: []any{map[string]any{
+				"a": map[string]any{"kind": "managed", "name": "old"},
+				"b": map[string]any{"kind": "manual", "name": "keep"},
+			}},
+			value: []any{map[string]any{
+				"a": map[string]any{"name": "new"},
+				"b": map[string]any{"note": "a note"},
+			}},
+			expected: []any{map[string]any{
+				"a": map[string]any{"kind": "managed", "name": "new"},
+				"b": map[string]any{"kind": "manual", "name": "keep"},
+			}},
+		},
 	} {
 		cmt := Commentf("%s", tc.name)
 		views := map[string]any{
 			"test": map[string]any{
 				"parameters": map[string]any{"kind": map[string]any{}},
-				"rules": []any{
-					map[string]any{"request": tc.request, "storage": tc.storage},
-				},
+				"rules":      tc.rules,
 			},
 		}
 		schema, err := confdb.NewSchema("acc", "test", views, confdb.NewJSONSchema())

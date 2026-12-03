@@ -1961,10 +1961,7 @@ func getValuesThroughPathsImpl(storagePath []Accessor, unmatchedSuffix []Accesso
 			// suffix has an unmatched placeholder, try all possible values to fill it and
 			// find the corresponding nested value.
 			for cand, candVal := range mapVal {
-				// we're using the possible paths to extract the relevant values from an
-				// object to set so the field filters don't matter since these accessors
-				// won't be used to traverse the databag
-				newStoragePath := replaceAccessorWith(storagePath, unmatchedPart.Name(), KeyPlaceholderType, newKey(cand, nil))
+				newStoragePath := replacePlaceholderWith(storagePath, unmatchedPart, cand)
 				nestedPathValuePairs, err := getValuesThroughPathsImpl(newStoragePath, unmatchedSuffix[unmatchedIndex+1:], candVal)
 				if err != nil {
 					if errors.Is(err, &NoDataError{}) {
@@ -2009,9 +2006,7 @@ func getValuesThroughPathsImpl(storagePath []Accessor, unmatchedSuffix []Accesso
 			// match-aware instead of using these values to expand the matches?
 			var pathValuePairs []pathValuePair
 			for i, el := range list {
-				// constraints don't matter here (see comment under KeyPlaceholderType case)
-				cand := newIndex(strconv.Itoa(i), nil)
-				newStoragePath := replaceAccessorWith(storagePath, unmatchedPart.Name(), IndexPlaceholderType, cand)
+				newStoragePath := replacePlaceholderWith(storagePath, unmatchedPart, strconv.Itoa(i))
 				nestedPathValuePairs, err := getValuesThroughPathsImpl(newStoragePath, unmatchedSuffix[unmatchedIndex+1:], el)
 				if err != nil {
 					if errors.Is(err, &NoDataError{}) {
@@ -2041,13 +2036,20 @@ func getValuesThroughPathsImpl(storagePath []Accessor, unmatchedSuffix []Accesso
 	return []pathValuePair{{path: storagePath, value: val}}, nil
 }
 
-func replaceAccessorWith(path []Accessor, keyName string, accType AccessorType, newValue Accessor) []Accessor {
+func replacePlaceholderWith(path []Accessor, placeholder Accessor, newValue string) []Accessor {
 	replacedPath := make([]Accessor, len(path))
 	copy(replacedPath, path)
 
 	for i, part := range replacedPath {
-		if part.Type() == accType && part.Name() == keyName {
-			replacedPath[i] = newValue
+		if part.Type() != placeholder.Type() || part.Name() != placeholder.Name() {
+			continue
+		}
+
+		switch placeholder.Type() {
+		case KeyPlaceholderType:
+			replacedPath[i] = newKey(newValue, part.FieldFilters())
+		case IndexPlaceholderType:
+			replacedPath[i] = newIndex(newValue, part.FieldFilters())
 		}
 	}
 
