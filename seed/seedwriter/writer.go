@@ -65,6 +65,10 @@ type Options struct {
 	// any are enforced by the model, then image writing will fail.
 	EnforceValidation bool
 
+	// NoFetchMissingPrereqs if set, missing bases and default-providers
+	// are reported as errors instead of being downloaded.
+	NoFetchMissingPrereqs bool
+
 	// Assertions to inject into the built image
 	ExtraAssertions []asserts.Assertion
 }
@@ -259,6 +263,7 @@ type Writer struct {
 
 	snapsFromModel []*SeedSnap
 	extraSnaps     []*SeedSnap
+	prereqSnaps    []*OptionsSnap
 
 	consideredForAssertionsIndex int
 
@@ -851,6 +856,7 @@ const (
 	toDownloadImplicit
 	toDownloadExtra
 	toDownloadExtraImplicit
+	toDownloadPrereqs
 )
 
 var errSkipOptional = errors.New("skip")
@@ -1078,6 +1084,8 @@ func (w *Writer) SnapsToDownload() (snaps []*SeedSnap, err error) {
 		return w.extraSnapsToDownload(w.optExtraSnaps())
 	case toDownloadExtraImplicit:
 		return w.extraSnapsToDownload(w.policy.implicitExtraSnaps(w.availableByMode))
+	case toDownloadPrereqs:
+		return w.extraSnapsToDownload(w.prereqSnaps)
 	default:
 		panic(fmt.Sprintf("unknown to-download set: %d", w.toDownload))
 	}
@@ -1356,7 +1364,7 @@ func (w *Writer) Downloaded(fetchAsserts AssertsFetchFunc) (complete bool, err e
 		fallthrough
 	case toDownloadModel:
 		considered = w.snapsFromModel
-	case toDownloadExtraImplicit:
+	case toDownloadExtraImplicit, toDownloadPrereqs:
 		fallthrough
 	case toDownloadExtra:
 		considered = w.extraSnaps
@@ -1396,12 +1404,35 @@ func (w *Writer) Downloaded(fetchAsserts AssertsFetchFunc) (complete bool, err e
 			w.expectedStep = snapsToDownloadStep
 			return false, nil
 		}
+	case toDownloadPrereqs:
+		// prerequisites can need implicit snaps, e.g. core
+		implicitNeeded, err := w.policy.needsImplicitSnaps(w.availableByMode)
+		if err != nil {
+			return false, err
+		}
+		if implicitNeeded && len(w.policy.implicitExtraSnaps(w.availableByMode)) != 0 {
+			w.toDownload = toDownloadExtraImplicit
+			w.expectedStep = snapsToDownloadStep
+			return false, nil
+		}
 	case toDownloadExtraImplicit:
 		// nothing to do
 		// TODO: consider generalizing the logic and optionally asking
 		// the policy again
 	default:
 		panic(fmt.Sprintf("unknown to-download set: %d", w.toDownload))
+	}
+
+	// add missing bases and default-providers as extra snaps
+	prereqSnaps, err := w.missingPrereqs()
+	if err != nil {
+		return false, err
+	}
+	if len(prereqSnaps) != 0 {
+		w.prereqSnaps = prereqSnaps
+		w.toDownload = toDownloadPrereqs
+		w.expectedStep = snapsToDownloadStep
+		return false, nil
 	}
 
 	if err := w.ensureARefs(nil, fetchAsserts); err != nil {
@@ -1413,6 +1444,41 @@ func (w *Writer) Downloaded(fetchAsserts AssertsFetchFunc) (complete bool, err e
 	}
 
 	return true, nil
+}
+
+// missingPrereqs returns the missing run mode prerequisites to fetch as extra
+// snaps. Snaps in the seed or the model are left for checkPrereqs to report.
+func (w *Writer) missingPrereqs() ([]*OptionsSnap, error) {
+	if w.opts.NoFetchMissingPrereqs || w.policy.allowsDangerousFeatures() != nil {
+		return nil, nil
+	}
+	prqt := snap.NewSelfContainedSetPrereqTracker()
+	for _, sn := range w.byModeSnaps["run"] {
+		prqt.Add(sn.Info)
+	}
+	missing := prqt.MissingPrereqs()
+	if len(missing) == 0 {
+		return nil, nil
+	}
+	modelSnaps := naming.NewSnapSet(nil)
+	for _, modSnap := range w.model.AllSnaps() {
+		modelSnaps.Add(modSnap)
+	}
+	var prereqSnaps []*OptionsSnap
+	for _, name := range missing {
+		if _, instanceKey := snap.SplitInstanceName(name); instanceKey != "" {
+			return nil, fmt.Errorf("cannot add prerequisite snap %q, parallel snap instances are unsupported", name)
+		}
+		if err := naming.ValidateSnap(name); err != nil {
+			return nil, fmt.Errorf("cannot add prerequisite snap: %v", err)
+		}
+		ref := naming.Snap(name)
+		if w.availableSnaps.Contains(ref) || modelSnaps.Contains(ref) {
+			continue
+		}
+		prereqSnaps = append(prereqSnaps, &OptionsSnap{Name: name})
+	}
+	return prereqSnaps, nil
 }
 
 func (w *Writer) checkPrereqs() error {

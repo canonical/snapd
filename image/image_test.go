@@ -2802,8 +2802,8 @@ func (s *imageSuite) TestSetupSeedMissingContentProvider(c *C) {
 	}
 
 	err := image.SetupSeed(s.tsto, model, opts)
-	// XXX content is empty because we disable SanitizePlugsSlots
-	c.Check(err, ErrorMatches, `prerequisites need to be added explicitly: cannot use snap "snap-req-content-provider": default provider "gtk-common-themes" or any alternative provider for content "" is missing`)
+	// the missing default provider is fetched
+	c.Check(err, ErrorMatches, `no "gtk-common-themes" in the fake store`)
 }
 
 func (s *imageSuite) TestSetupSeedClassic(c *C) {
