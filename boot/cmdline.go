@@ -61,7 +61,7 @@ type RunSystemBoot struct {
 // RunSystemFromKernelCommandLine returns the run system selected by the
 // bootloader. A nil result indicates the legacy run-mode boot path.
 func RunSystemFromKernelCommandLine() (*RunSystemBoot, error) {
-	m, err := kcmdline.KeyValues("snapd_recovery_mode", "snapd_run_system", "snapd_run_system_status")
+	m, err := kcmdline.KeyValues("snapd_run_system", "snapd_run_system_status")
 	if err != nil {
 		return nil, err
 	}
@@ -77,10 +77,6 @@ func RunSystemFromKernelCommandLine() (*RunSystemBoot, error) {
 
 	if label == "" {
 		return nil, fmt.Errorf("cannot specify an empty run system")
-	}
-
-	if m["snapd_recovery_mode"] != ModeRun {
-		return nil, fmt.Errorf("cannot specify run system %q outside run mode", label)
 	}
 
 	if err := asserts.IsValidSystemLabel(label); err != nil {

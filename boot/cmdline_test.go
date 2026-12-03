@@ -134,39 +134,31 @@ func (s *kernelCommandLineSuite) TestRunSystem(c *C) {
 		err      string
 	}{
 		{
-			cmd: "snapd_recovery_mode=run",
-		}, {
-			cmd:      "snapd_recovery_mode=run snapd_run_system=poc-a",
+			cmd:      "snapd_run_system=poc-a",
 			expected: &boot.RunSystemBoot{Label: "poc-a"},
 		}, {
-			cmd:      "snapd_recovery_mode=run snapd_run_system=poc-b snapd_run_system_status=trying",
+			cmd:      "snapd_run_system=poc-b snapd_run_system_status=trying",
 			expected: &boot.RunSystemBoot{Label: "poc-b", Trying: true},
 		}, {
-			cmd: "snapd_recovery_mode=run snapd_run_system_status=trying",
+			cmd: "snapd_run_system_status=trying",
 			err: "cannot specify run system status without a run system",
 		}, {
-			cmd: "snapd_recovery_mode=run snapd_run_system=",
+			cmd: "snapd_run_system=",
 			err: "cannot specify an empty run system",
 		}, {
-			cmd: "snapd_recovery_mode=run snapd_run_system",
+			cmd: "snapd_run_system",
 			err: "cannot specify an empty run system",
 		}, {
-			cmd: "snapd_recovery_mode=run snapd_run_system= snapd_run_system_status=trying",
+			cmd: "snapd_run_system= snapd_run_system_status=trying",
 			err: "cannot specify an empty run system",
 		}, {
-			cmd: "snapd_recovery_mode=recover snapd_run_system=",
+			cmd: "snapd_run_system=",
 			err: "cannot specify an empty run system",
 		}, {
-			cmd: "snapd_recovery_mode=recover snapd_run_system=poc-b",
-			err: `cannot specify run system "poc-b" outside run mode`,
-		}, {
-			cmd: "snapd_run_system=poc-b",
-			err: `cannot specify run system "poc-b" outside run mode`,
-		}, {
-			cmd: "snapd_recovery_mode=run snapd_run_system=../poc-b",
+			cmd: "snapd_run_system=../poc-b",
 			err: `invalid seed system label: "../poc-b"`,
 		}, {
-			cmd: "snapd_recovery_mode=run snapd_run_system=poc-b snapd_run_system_status=bad",
+			cmd: "snapd_run_system=poc-b snapd_run_system_status=bad",
 			err: `cannot use run system status "bad"`,
 		},
 	} {
