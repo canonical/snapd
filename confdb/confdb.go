@@ -228,10 +228,14 @@ type Databag interface {
 	// PruneEmpty removes every empty map or list in the databag.
 	PruneEmpty() error
 
-	// Resolve returns the concrete paths selected by path and constraints, with
-	// placeholders replaced by the values they matched and field filters removed.
-	// The databag is not modified.
-	Resolve(path []Accessor, constraints map[string]any) ([][]Accessor, error)
+	// ResolveRemoval selects concrete existing paths for removal, applying the
+	// constraints. Any paths that cannot be followed in the data are omitted.
+	ResolveRemoval(path []Accessor, constraints map[string]any) ([][]Accessor, error)
+
+	// ResolveWrite selects write destinations, including eligible list entries
+	// with missing fields. Returned paths are concrete up to the second index
+	// placeholder (see adjustListWrites for why we resolve paths one list index at a time).
+	ResolveWrite(path []Accessor, constraints map[string]any) ([][]Accessor, error)
 }
 
 type Visibility uint
@@ -1554,7 +1558,7 @@ func requireMatchingEntry(bag Databag, path []Accessor, constraints map[string]a
 		return nil
 	}
 
-	matched, err := bag.Resolve(path[:last+1], constraints)
+	matched, err := bag.ResolveRemoval(path[:last+1], constraints)
 	if err != nil {
 		return err
 	}
@@ -1580,21 +1584,21 @@ func adjustListWrites(pairs []pathValuePair, bag Databag, path []Accessor, const
 
 	if !hasValue {
 		// With no replacement value, collect the rule's matching destinations.
-		selected, err := bag.Resolve(path, constraints)
+		selected, err := bag.ResolveRemoval(path, constraints)
 		return adjustedWrites{removals: selected}, err
 	}
 
 	// we need to find the next index placeholder to adjust the indexes taken
 	// by the write paths
-	position := -1
+	listAccIndex := -1
 	for i, acc := range path {
 		if acc.Type() == IndexPlaceholderType {
-			position = i
+			listAccIndex = i
 			break
 		}
 	}
 
-	if position == -1 {
+	if listAccIndex == -1 {
 		// a constrained write with no list indexes replaces an existing object,
 		// so it must have a destination selected by the constraints
 		if err := requireMatchingEntry(bag, path, constraints); err != nil {
@@ -1605,9 +1609,7 @@ func adjustListWrites(pairs []pathValuePair, bag Databag, path []Accessor, const
 		return result, nil
 	}
 
-	// resolve the path up to the next list
-	parentPath := path[:position]
-	selected, err := bag.Resolve(path[:position+1], constraints)
+	selected, err := bag.ResolveWrite(path, constraints)
 	if err != nil {
 		return adjustedWrites{}, err
 	}
@@ -1617,7 +1619,7 @@ func adjustListWrites(pairs []pathValuePair, bag Databag, path []Accessor, const
 	groups := make(map[int][]pathValuePair)
 	var indexes []int
 	for _, pair := range pairs {
-		index, _ := strconv.Atoi(pair.path[position].Name())
+		index, _ := strconv.Atoi(pair.path[listAccIndex].Name())
 		if _, ok := groups[index]; !ok {
 			indexes = append(indexes, index)
 		}
@@ -1627,6 +1629,7 @@ func adjustListWrites(pairs []pathValuePair, bag Databag, path []Accessor, const
 
 	// find out the list length, where we'll put items to be appended
 	nextAppend := 0
+	parentPath := path[:listAccIndex]
 	stored, err := bag.Get(parentPath, nil)
 	if err != nil && !errors.Is(err, &NoDataError{}) {
 		return adjustedWrites{}, err
@@ -1658,11 +1661,11 @@ func adjustListWrites(pairs []pathValuePair, bag Databag, path []Accessor, const
 		for _, pair := range group {
 			// use the resolved path up to the list (this will include the right index
 			// to be replaced) plus the remaining of the pair's write path
-			writePath := append(append([]Accessor(nil), destination...), pair.path[position+1:]...)
+			writePath := append(append([]Accessor(nil), destination...), pair.path[listAccIndex+1:]...)
 			if pair.value == nil {
 				// the element has no data for the rest of the rule, so unset the
 				// scoped path at its destination
-				unset, err := bag.Resolve(writePath, constraints)
+				unset, err := bag.ResolveRemoval(writePath, constraints)
 				if err != nil {
 					return adjustedWrites{}, err
 				}
@@ -1680,7 +1683,7 @@ func adjustListWrites(pairs []pathValuePair, bag Databag, path []Accessor, const
 		// we've rewritten the indexes for the current list but there may be other
 		// nested lists. We need to group paths according to the next list and
 		// repeat the process recursively until we have fully concrete paths
-		nestedPath := append(append([]Accessor(nil), destination...), path[position+1:]...)
+		nestedPath := append(append([]Accessor(nil), destination...), path[listAccIndex+1:]...)
 		nestedGroups := groupWritePairs(nestedPath, partialAdjusts)
 		for _, grp := range nestedGroups {
 			child, err := adjustListWrites(grp.pairs, bag, grp.selectionPath, constraints)
@@ -1695,8 +1698,8 @@ func adjustListWrites(pairs []pathValuePair, bag Databag, path []Accessor, const
 
 	// there are less input entries than the selected list, so remove the rest
 	for i := len(indexes); i < len(selected); i++ {
-		childPath := append(append([]Accessor(nil), selected[i]...), path[position+1:]...)
-		unused, err := bag.Resolve(childPath, constraints)
+		childPath := append(append([]Accessor(nil), selected[i]...), path[listAccIndex+1:]...)
+		unused, err := bag.ResolveRemoval(childPath, constraints)
 		if err != nil {
 			return adjustedWrites{}, err
 		}
@@ -1778,7 +1781,7 @@ func (v *View) Unset(databag Databag, request string, constraints map[string]any
 		// Resolve every match before applying removals so earlier removals cannot
 		// change the data against which later filters are evaluated.
 		for _, match := range matches {
-			matchedPaths, err := databag.Resolve(match.storagePath, constraints)
+			matchedPaths, err := databag.ResolveRemoval(match.storagePath, constraints)
 			if err != nil {
 				return err
 			}
@@ -3858,34 +3861,133 @@ func unsetList(accessors []Accessor, accIndex int, node []json.RawMessage) (json
 	return json.Marshal(node)
 }
 
-// Resolve returns the concrete paths selected by accessors and constraints.
-// Placeholders are resolved to literals and field filters are removed from the
-// returned paths. Duplicate and descendant paths are not removed and no
-// particular order is guaranteed. The databag is not modified.
-func (s JSONDatabag) Resolve(accessors []Accessor, constraints map[string]any) ([][]Accessor, error) {
+type ResolveOptions struct {
+	// SkipMissing makes Resolve return nil if the entire path cannot be followed.
+	// If set to false, the paths are still returned if the constraints are
+	// matched (used for writes, as the value can create those paths).
+	SkipMissing bool
+}
+
+// ResolveRemoval returns the stored data's concrete paths selected by accessors
+// and pruned by filters that could be removed. If the path cannot be completely
+// traversed, it returns nil (as there is nothing to remove). Duplicate and
+// descendant paths are not removed and no particular order is guaranteed.
+// The databag is not modified.
+func (s JSONDatabag) ResolveRemoval(accessors []Accessor, constraints map[string]any) ([][]Accessor, error) {
 	var resolved [][]Accessor
-	if err := resolvePaths(accessors, 0, s, constraints, nil, &resolved); err != nil {
+	opts := ResolveOptions{SkipMissing: true}
+	err := resolvePaths(accessors, 0, s, constraints, nil, &resolved, opts)
+	if err != nil {
 		return nil, err
 	}
 	return resolved, nil
 }
 
-func resolvePaths(accessors []Accessor, index int, node any, constraints map[string]any, curPath []Accessor, resolved *[][]Accessor) error {
+// ResolveWrite returns the stored data's concrete paths selected by accessors
+// and pruned by filters up to the second index placeholder (see adjustListWrites
+// for why). The same caveats as in ResolveRemoval apply.
+func (s JSONDatabag) ResolveWrite(accessors []Accessor, constraints map[string]any) ([][]Accessor, error) {
+	selectionIndex := -1
+	for i, acc := range accessors {
+		if acc.Type() == IndexPlaceholderType {
+			selectionIndex = i
+			break
+		}
+	}
+
+	// when resolving entries of a list we include any accessors up to the next
+	// list that have filters because they may remove the item. The rest of the
+	// paths doesn't need to exist because the write may be creating it
+	if selectionIndex != -1 {
+		selectionEnd := selectionIndex + 1
+		for i := selectionIndex + 1; i < len(accessors); i++ {
+			if accessors[i].Type() == IndexPlaceholderType {
+				break
+			}
+			for _, parameter := range accessors[i].FieldFilters() {
+				if _, supplied := constraints[parameter]; supplied {
+					selectionEnd = i + 1
+				}
+			}
+		}
+
+		accessors = accessors[:selectionEnd]
+	}
+
+	opts := ResolveOptions{
+		SkipMissing: false,
+	}
+	var resolved [][]Accessor
+	if err := resolvePaths(accessors, 0, s, constraints, nil, &resolved, opts); err != nil {
+		return nil, err
+	}
+
+	if selectionIndex == -1 {
+		return resolved, nil
+	}
+
+	// filter out paths that are descendants of the same list. We only care which
+	// items of the list have data that can be replaced
+	seen := make(map[string]bool)
+	selected := make([][]Accessor, 0)
+	for _, path := range resolved {
+		path = path[:selectionIndex+1]
+		key := JoinAccessors(path)
+		if !seen[key] {
+			seen[key] = true
+			selected = append(selected, path)
+		}
+	}
+
+	return selected, nil
+}
+
+func resolvePaths(accessors []Accessor, index int, node any, constraints map[string]any, curPath []Accessor, resolved *[][]Accessor, opts ResolveOptions) error {
 	if bag, ok := node.(JSONDatabag); ok {
 		node = map[string]json.RawMessage(bag)
 	}
 
 	if obj, ok := node.(map[string]json.RawMessage); ok {
-		return resolveMapPaths(accessors, index, obj, constraints, curPath, resolved)
+		return resolveMapPaths(accessors, index, obj, constraints, curPath, resolved, opts)
 	} else if list, ok := node.([]json.RawMessage); ok {
-		return resolveListPaths(accessors, index, list, constraints, curPath, resolved)
+		return resolveListPaths(accessors, index, list, constraints, curPath, resolved, opts)
 	}
 
 	pathPrefix := JoinAccessors(accessors[:index+1])
 	return fmt.Errorf("internal error: expected level %q to be map or list but got %T", pathPrefix, node)
 }
 
-func resolveMapPaths(accessors []Accessor, index int, node map[string]json.RawMessage, constraints map[string]any, curPath []Accessor, resolved *[][]Accessor) error {
+// resolveMissingPath resolves a path for which there is no data, if it's already
+// concrete. If there are any placeholders, it returns nil as they cannot be
+// made concrete from the stored data.
+func resolveMissingPath(accessors []Accessor, index int, constraints map[string]any, curPath []Accessor) []Accessor {
+	for _, acc := range accessors[index:] {
+		if isPlaceholderAccessor(acc) {
+			return nil
+		}
+
+		// if there are any placeholders or constraints to fulfill, we cannot follow
+		// this path
+		for _, parameter := range acc.FieldFilters() {
+			if _, supplied := constraints[parameter]; supplied {
+				return nil
+			}
+		}
+	}
+
+	path := make([]Accessor, len(curPath), len(curPath)+len(accessors)-index)
+	copy(path, curPath)
+	for _, acc := range accessors[index:] {
+		if acc.Type() == MapKeyType {
+			path = append(path, newKey(acc.Name(), nil))
+		} else {
+			path = append(path, newIndex(acc.Name(), nil))
+		}
+	}
+	return path
+}
+
+func resolveMapPaths(accessors []Accessor, index int, node map[string]json.RawMessage, constraints map[string]any, curPath []Accessor, resolved *[][]Accessor, opts ResolveOptions) error {
 	acc := accessors[index]
 	pathPrefix := JoinAccessors(accessors[:index])
 	if acc.Type() != MapKeyType && acc.Type() != KeyPlaceholderType {
@@ -3908,6 +4010,11 @@ func resolveMapPaths(accessors []Accessor, index int, node map[string]json.RawMe
 
 		raw, ok := node[acc.Name()]
 		if !ok {
+			if !opts.SkipMissing {
+				if path := resolveMissingPath(accessors, index, constraints, curPath); path != nil {
+					*resolved = append(*resolved, path)
+				}
+			}
 			return nil
 		}
 
@@ -3924,6 +4031,11 @@ func resolveMapPaths(accessors []Accessor, index int, node map[string]json.RawMe
 	resolveKey := func(key string) error {
 		nextLevelRaw, ok := node[key]
 		if !ok {
+			if !opts.SkipMissing {
+				if path := resolveMissingPath(accessors, index, constraints, curPath); path != nil {
+					*resolved = append(*resolved, path)
+				}
+			}
 			return nil
 		}
 
@@ -3940,7 +4052,7 @@ func resolveMapPaths(accessors []Accessor, index int, node map[string]json.RawMe
 			return err
 		}
 		path := appendAccessor(curPath, newKey(key, nil))
-		return resolvePaths(accessors, index+1, nextLevel, constraints, path, resolved)
+		return resolvePaths(accessors, index+1, nextLevel, constraints, path, resolved, opts)
 	}
 
 	if acc.Type() == KeyPlaceholderType {
@@ -3961,7 +4073,7 @@ func resolveMapPaths(accessors []Accessor, index int, node map[string]json.RawMe
 	return nil
 }
 
-func resolveListPaths(accessors []Accessor, accIndex int, node []json.RawMessage, constraints map[string]any, curPath []Accessor, resolved *[][]Accessor) error {
+func resolveListPaths(accessors []Accessor, accIndex int, node []json.RawMessage, constraints map[string]any, curPath []Accessor, resolved *[][]Accessor, opts ResolveOptions) error {
 	acc := accessors[accIndex]
 	pathPrefix := JoinAccessors(accessors[:accIndex])
 	if acc.Type() != ListIndexType && acc.Type() != IndexPlaceholderType {
@@ -4011,7 +4123,7 @@ func resolveListPaths(accessors []Accessor, accIndex int, node []json.RawMessage
 			return err
 		}
 		path := appendAccessor(curPath, newIndex(strconv.Itoa(i), nil))
-		return resolvePaths(accessors, accIndex+1, nextLevel, constraints, path, resolved)
+		return resolvePaths(accessors, accIndex+1, nextLevel, constraints, path, resolved, opts)
 	}
 
 	if acc.Type() == IndexPlaceholderType {

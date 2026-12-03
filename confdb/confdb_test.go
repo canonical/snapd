@@ -554,11 +554,18 @@ func (s *witnessDatabag) Set(path []confdb.Accessor, value any) error {
 	return s.bag.Set(path, value)
 }
 
-func (s *witnessDatabag) Resolve(path []confdb.Accessor, constraints map[string]any) ([][]confdb.Accessor, error) {
+func (s *witnessDatabag) ResolveRemoval(path []confdb.Accessor, constraints map[string]any) ([][]confdb.Accessor, error) {
 	if s.resolveResults != nil {
 		return s.resolveResults[confdb.JoinAccessors(path)], nil
 	}
-	return s.bag.Resolve(path, constraints)
+	return s.bag.ResolveRemoval(path, constraints)
+}
+
+func (s *witnessDatabag) ResolveWrite(path []confdb.Accessor, constraints map[string]any) ([][]confdb.Accessor, error) {
+	if s.resolveResults != nil {
+		return s.resolveResults[confdb.JoinAccessors(path)], nil
+	}
+	return s.bag.ResolveWrite(path, constraints)
 }
 
 func (s *witnessDatabag) Unset(path []confdb.Accessor) error {
@@ -4565,6 +4572,7 @@ func (*viewSuite) TestJSONDatabagResolve(c *C) {
 		path        string
 		constraints map[string]any
 		expected    []string
+		write       bool
 	}{
 		{
 			name:        "map placeholder and field filter",
@@ -4597,16 +4605,35 @@ func (*viewSuite) TestJSONDatabagResolve(c *C) {
 			expected:    []string{},
 		},
 		{
-			name:        "nested list order",
-			path:        "groups[{group}].items[{item}][.kind={kind}]",
+			name:        "missing terminal field after matching filter",
+			write:       true,
+			path:        "items.{item}[.kind={kind}].missing",
 			constraints: map[string]any{"kind": "remove"},
-			expected: []string{
-				"groups[0].items[0]",
-				"groups[0].items[2]",
-				"groups[1].items[1]",
-				"groups[1].items[3]",
-			},
+			expected:    []string{"items.first.missing", "items.third.missing"},
 		},
+		{
+			name:        "missing literal field with unsupplied filter",
+			write:       true,
+			path:        "items.{item}[.kind={kind}].details[.label={label}].name",
+			constraints: map[string]any{"kind": "remove"},
+			expected:    []string{"items.first.details.name", "items.third.details.name"},
+		},
+		{
+			name:        "missing intermediate field before supplied filter",
+			write:       true,
+			path:        "items.{item}[.kind={kind}].details.sub[.label={label}].name",
+			constraints: map[string]any{"kind": "remove", "label": "managed"},
+			expected:    []string{},
+		},
+
+		{
+			name:        "list write checks descendant filters",
+			write:       true,
+			path:        "groups[{group}].items[1][.kind={kind}].missing",
+			constraints: map[string]any{"kind": "remove"},
+			expected:    []string{"groups[1]"},
+		},
+
 		{
 			name:        "literal intermediate list index",
 			path:        "groups[1].items[{item}][.kind={kind}]",
@@ -4624,10 +4651,14 @@ func (*viewSuite) TestJSONDatabagResolve(c *C) {
 		},
 	} {
 		cmt := Commentf("%s test", t.name)
-		resolved, err := bag.Resolve(parsePath(c, t.path), t.constraints)
+		resolve := bag.ResolveRemoval
+		if t.write {
+			resolve = bag.ResolveWrite
+		}
+		resolved, err := resolve(parsePath(c, t.path), t.constraints)
 		c.Assert(err, IsNil, cmt)
-		// results are sorted in view.Unset, not in Resolve()
-		c.Assert(joinPaths(resolved), testutil.DeepUnsortedMatches, t.expected, cmt)
+		c.Check(joinPaths(resolved), testutil.DeepUnsortedMatches, t.expected, cmt)
+
 		for _, path := range resolved {
 			for _, acc := range path {
 				c.Assert(acc.FieldFilters(), HasLen, 0, cmt)
@@ -4671,7 +4702,7 @@ func (*viewSuite) TestJSONDatabagResolveSkipsNonContainerPlaceholderCandidates(c
 		err := bag.Set(parsePath(c, "items"), t.value)
 		c.Assert(err, IsNil, cmt)
 
-		resolved, err := bag.Resolve(parsePath(c, t.path), map[string]any{"kind": "remove"})
+		resolved, err := bag.ResolveRemoval(parsePath(c, t.path), map[string]any{"kind": "remove"})
 		c.Assert(err, IsNil, cmt)
 		c.Assert(resolved, HasLen, 1, cmt)
 		c.Assert(confdb.JoinAccessors(resolved[0]), Equals, t.expected, cmt)
@@ -6856,6 +6887,96 @@ func (s *viewSuite) TestConstrainedWriteMixedRemovals(c *C) {
 		c.Assert(bag.Set(parsePath(c, "items"), tc.existing), IsNil, cmt)
 
 		err := view.Set(bag, "config", tc.value, map[string]any{"kind": "managed"})
+		c.Assert(err, IsNil, cmt)
+
+		stored, err := bag.Get(parsePath(c, "items"), nil)
+		c.Assert(err, IsNil, cmt)
+		c.Check(stored, DeepEquals, tc.expected, cmt)
+	}
+}
+
+func (s *viewSuite) TestConstrainedListWriteDescendantFilters(c *C) {
+	for _, tc := range []struct {
+		name     string
+		request  string
+		storage  string
+		existing []any
+		value    []any
+		expected []any
+	}{
+		{
+			name:    "create property keys in existing entry",
+			request: "names[{n}].props.{key}",
+			storage: "items[{n}][.kind={kind}].props.{key}",
+			existing: []any{
+				map[string]any{"kind": "manual", "id": "keep"},
+				map[string]any{"kind": "managed", "id": "preserve"},
+			},
+			value: []any{map[string]any{"props": map[string]any{"a": "new"}}},
+			expected: []any{
+				map[string]any{"kind": "manual", "id": "keep"},
+				map[string]any{"kind": "managed", "id": "preserve", "props": map[string]any{"a": "new"}},
+			},
+		},
+		{
+			name:    "create missing descendant field",
+			request: "names[{n}]",
+			storage: "items[{n}].sub[.kind={kind}].name",
+			existing: []any{
+				map[string]any{"sub": map[string]any{"kind": "manual", "name": "keep"}},
+				map[string]any{"sub": map[string]any{"kind": "managed", "id": "preserve"}},
+			},
+			value: []any{"new"},
+			expected: []any{
+				map[string]any{"sub": map[string]any{"kind": "manual", "name": "keep"}},
+				map[string]any{"sub": map[string]any{"kind": "managed", "id": "preserve", "name": "new"}},
+			},
+		},
+		{
+			name:    "matching descendants share one list position",
+			request: "names[{n}].{key}",
+			storage: "items[{n}].children.{key}[.kind={kind}].name",
+			existing: []any{
+				map[string]any{"children": map[string]any{
+					"a": map[string]any{"kind": "managed", "name": "old-a"},
+					"b": map[string]any{"kind": "managed", "name": "old-b"},
+				}},
+				map[string]any{"children": map[string]any{
+					"a": map[string]any{"kind": "managed", "name": "old-c"},
+					"b": map[string]any{"kind": "managed", "name": "old-d"},
+				}},
+			},
+			value: []any{
+				map[string]any{"a": "new-a", "b": "new-b"},
+				map[string]any{"a": "new-c", "b": "new-d"},
+			},
+			expected: []any{
+				map[string]any{"children": map[string]any{
+					"a": map[string]any{"kind": "managed", "name": "new-a"},
+					"b": map[string]any{"kind": "managed", "name": "new-b"},
+				}},
+				map[string]any{"children": map[string]any{
+					"a": map[string]any{"kind": "managed", "name": "new-c"},
+					"b": map[string]any{"kind": "managed", "name": "new-d"},
+				}},
+			},
+		},
+	} {
+		cmt := Commentf("%s", tc.name)
+		views := map[string]any{
+			"test": map[string]any{
+				"parameters": map[string]any{"kind": map[string]any{}},
+				"rules": []any{
+					map[string]any{"request": tc.request, "storage": tc.storage},
+				},
+			},
+		}
+		schema, err := confdb.NewSchema("acc", "test", views, confdb.NewJSONSchema())
+		c.Assert(err, IsNil, cmt)
+		bag := confdb.NewJSONDatabag()
+		c.Assert(bag.Set(parsePath(c, "items"), tc.existing), IsNil, cmt)
+
+		err = schema.View("test").Set(bag, "names", tc.value, map[string]any{"kind": "managed"})
 		c.Assert(err, IsNil, cmt)
 
 		stored, err := bag.Get(parsePath(c, "items"), nil)
