@@ -48,6 +48,10 @@ const umuSupportConnectedPlugAppArmor = `
 # Allow to read Unix domain socket information in /proc
 @{PROC}/@{pids}/net/unix r,
 
+# Allow reading process mount table
+@{PROC}/mounts r,
+owner @{PROC}/@{pid}/mounts r,
+
 # Access to mounting points
 /media/ r,
 /mnt/ r,

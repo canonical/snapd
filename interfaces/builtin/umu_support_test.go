@@ -86,6 +86,9 @@ func (s *UMUSupportInterfaceSuite) TestAppArmorSpec(c *C) {
 
 	c.Check(snippet, testutil.Contains, "@{PROC}/@{pids}/net/unix r,")
 
+	c.Check(snippet, testutil.Contains, "@{PROC}/mounts r,")
+	c.Check(snippet, testutil.Contains, "owner @{PROC}/@{pid}/mounts r,")
+
 	c.Check(snippet, testutil.Contains, "/media/ r,")
 	c.Check(snippet, testutil.Contains, "/mnt/ r,")
 	c.Check(snippet, testutil.Contains, "/run/media/ r,")
