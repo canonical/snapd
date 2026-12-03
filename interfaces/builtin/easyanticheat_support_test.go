@@ -20,11 +20,15 @@
 package builtin_test
 
 import (
+	"strings"
+
 	. "gopkg.in/check.v1"
 
 	"github.com/snapcore/snapd/interfaces"
 	"github.com/snapcore/snapd/interfaces/apparmor"
 	"github.com/snapcore/snapd/interfaces/builtin"
+	"github.com/snapcore/snapd/interfaces/mount"
+	"github.com/snapcore/snapd/osutil"
 	"github.com/snapcore/snapd/snap"
 	"github.com/snapcore/snapd/testutil"
 )
@@ -85,9 +89,32 @@ func (s *easyAntiCheatSupportInterfaceSuite) TestAppArmorSpec(c *C) {
 	c.Check(snippet, testutil.Contains, "@{PROC}/sys/kernel/tainted r,")
 }
 
+func (s *easyAntiCheatSupportInterfaceSuite) TestMountSpec(c *C) {
+	spec := &mount.Specification{}
+	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.coreSlot), IsNil)
+	c.Check(spec.MountEntries(), DeepEquals, []osutil.MountEntry{{
+		Name:    "/var/lib/snapd/hostfs/var/lib/easyanticheat_eos",
+		Dir:     "/var/lib/easyanticheat_eos",
+		Options: []string{"bind", "ro"},
+	}})
+}
+
+func (s *easyAntiCheatSupportInterfaceSuite) TestAppArmorUpdateNS(c *C) {
+	appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
+	c.Assert(err, IsNil)
+	spec := apparmor.NewSpecification(appSet)
+	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.coreSlot), IsNil)
+	updateNS := strings.Join(spec.UpdateNS(), "")
+	c.Check(updateNS, testutil.Contains, "  mount options=(bind) /var/lib/snapd/hostfs/var/lib/easyanticheat_eos/ -> /var/lib/easyanticheat_eos/,\n")
+	c.Check(updateNS, testutil.Contains, "  remount options=(bind, ro) /var/lib/easyanticheat_eos/,\n")
+	c.Check(updateNS, testutil.Contains, "  umount /var/lib/easyanticheat_eos/,\n")
+	// writable mimic of /var/lib to create the mount point
+	c.Check(updateNS, testutil.Contains, "  # Writable mimic /var/lib\n")
+}
+
 func (s *easyAntiCheatSupportInterfaceSuite) TestStaticInfo(c *C) {
 	si := interfaces.StaticInfoOf(s.iface)
-	c.Assert(si.ImplicitOnCore, Equals, true)
+	c.Assert(si.ImplicitOnCore, Equals, false)
 	c.Assert(si.ImplicitOnClassic, Equals, true)
 	c.Assert(si.Summary, Equals, `allows games to use the host Easy Anti-Cheat service`)
 	c.Assert(si.BaseDeclarationSlots, testutil.Contains, "easyanticheat-support")
