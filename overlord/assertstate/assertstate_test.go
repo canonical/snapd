@@ -1094,7 +1094,7 @@ func (s *assertMgrSuite) stateFromDecl(c *C, decl *asserts.SnapDeclaration, inst
 	c.Assert(snapName, Equals, decl.SnapName().String())
 
 	snapID := decl.SnapID()
-	snapstate.Set(s.state, instanceName, &snapstate.SnapState{
+	snapstate.Set(s.state, naming.InstanceName(instanceName), &snapstate.SnapState{
 		Active: true,
 		Sequence: snapstatetest.NewSequenceFromSnapSideInfos([]*snap.SideInfo{
 			{RealName: snapName, SnapID: snapID, Revision: revno},
@@ -1238,6 +1238,19 @@ func (s *assertMgrSuite) TestRefreshSnapDeclarationsNop(c *C) {
 	err := assertstate.RefreshSnapDeclarations(s.state, 0, &assertstate.RefreshAssertionsOptions{IsAutoRefresh: true})
 	c.Assert(err, IsNil)
 	c.Check(s.fakeStore.(*assertstatetest.FakeStore).Opts.Scheduled, Equals, true)
+}
+
+func (s *assertMgrSuite) TestRefreshSnapDeclarationsBrokenSnapsState(c *C) {
+	s.state.Lock()
+	defer s.state.Unlock()
+
+	s.setModel(sysdb.GenericClassicModel())
+
+	// a "snaps" entry that cannot be unmarshalled into snap states
+	s.state.Set("snaps", "broken")
+
+	err := assertstate.RefreshSnapDeclarations(s.state, 0, nil)
+	c.Assert(err, ErrorMatches, `internal error: could not unmarshal state entry "snaps": json: cannot unmarshal string .*`)
 }
 
 func (s *assertMgrSuite) TestRefreshSnapDeclarationsNoStore(c *C) {
