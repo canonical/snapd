@@ -747,6 +747,9 @@ ptrace (read, trace) peer=unconfined,
 # rule for more context.
 # below are auto-generated rules using GenerateAAREExclusionPatterns
 ###EXCL{<> rwlix,:/snap/snapd/*/usr/lib/snapd/snap-confine,/snap/core/*/usr/lib/snapd/snap-confine}###
+
+# Stacked containers lock files anywhere in their own filesystem.
+/** k,
 `
 
 const dockerSupportPrivilegedSecComp = `

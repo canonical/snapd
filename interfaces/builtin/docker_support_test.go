@@ -164,6 +164,7 @@ func (s *DockerSupportInterfaceSuite) TestSanitizePlugWithPrivilegedTrue(c *C) {
 	c.Assert(apparmorSpec.AddConnectedPlug(s.iface, s.privContainersPlug, s.slot), IsNil)
 	c.Assert(apparmorSpec.SecurityTags(), DeepEquals, []string{"snap.docker.app"})
 	c.Assert(apparmorSpec.SnippetForTag("snap.docker.app"), testutil.Contains, `change_profile unsafe /**,`)
+	c.Check(apparmorSpec.SnippetForTag("snap.docker.app"), testutil.Contains, "/** k,\n")
 
 	appSet, err = interfaces.NewSnapAppSet(s.privContainersPlug.Snap(), nil)
 	c.Assert(err, IsNil)
@@ -907,6 +908,9 @@ ptrace (read, trace) peer=unconfined,
 /snap/snapd/*/usr/lib/snapd/snap-conf[^i]** rwlix,
 /snap/snapd/*/usr/lib/snapd/snap-confi[^n]** rwlix,
 /snap/snapd/*/usr/lib/snapd/snap-confin[^e]** rwlix,
+
+# Stacked containers lock files anywhere in their own filesystem.
+/** k,
 `
 
 	// Generate profile to compare with
