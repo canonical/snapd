@@ -23,12 +23,16 @@ permissions:
 #   built as a proper sync (merge master into fips with the snapcraft
 #   override), never as a plain copy of master.
 # For an existing sync PR:
-# - approved: leave the PR alone, keep a pinned comment with the list of
-#   commits waiting on master;
+# - approved: leave the PR alone, keep the sync status section of the PR
+#   description updated with the list of commits waiting on master;
 # - not approved, no conflicts: update the branch, mark the PR ready;
 # - not approved, merge conflicts: update the branch at master, mark the
 #   PR draft;
 # With no sync PR: open a PR, or a draft PR listing the conflicts.
+# Sync status is kept in a marked section of the PR description, not in
+# comments: the spread results reporter posts and edits comments as the
+# same github-actions[bot] identity, so a rolling comment here would be
+# overwritten by it, and vice versa.
 
 concurrency:
   group: sync-master-to-fips
@@ -72,9 +76,37 @@ jobs:
             --jq 'sort_by(.createdAt) | reverse | .[0] // empty | "\(.number) \(.state)"')"
           read -r sync_pr sync_pr_state <<<"$pr_info"
 
-          # Keep a single comment up to date instead of adding one per run.
-          comment_pr() {
-            gh pr comment "$sync_pr" --edit-last --create-if-none --body "$1"
+          # Sync status lives in a marked section of the PR description rather
+          # than in a comment: the spread results reporter posts and edits
+          # comments as the same github-actions[bot] identity, so a rolling
+          # comment here would be overwritten by it, and vice versa.
+          status_start='<!-- sync-master-to-fips:status:start -->'
+          status_end='<!-- sync-master-to-fips:status:end -->'
+
+          set_status() {
+            local body
+            body="$(gh pr view "$sync_pr" --json body --jq '.body // ""')"
+            if [[ -z "$body" ]]; then
+              body="$status_start
+          $1
+          $status_end"
+            elif [[ "$body" != *"$status_start"* ]]; then
+              body="$body
+
+          $status_start
+          $1
+          $status_end"
+            else
+              body="$(status="$1" awk -v start="$status_start" -v end="$status_end" '
+                index($0, start) {
+                  print start; print ENVIRON["status"]; print end
+                  skip = 1; next
+                }
+                skip { if (index($0, end)) skip = 0; next }
+                { print }
+              ' <<<"$body")"
+            fi
+            gh pr edit "$sync_pr" --body "$body"
           }
 
           # Build a proper sync: merge master into fips, use master's
@@ -98,7 +130,7 @@ jobs:
                 if [[ "$(gh pr view "$sync_pr" --json isDraft --jq '.isDraft')" == false ]]; then
                   gh pr ready "$sync_pr" --undo
                 fi
-                comment_pr "The automated merge faced conflicts on master, so the branch was reset to master and the PR marked as a draft. Resolve these files, push, and mark the PR ready for review:
+                set_status "The automated merge faced conflicts on master, so the branch was reset to master and the PR marked as a draft. Resolve these files, push, and mark the PR ready for review:
 
           $conflicts"
               else
@@ -147,7 +179,7 @@ jobs:
               branch_missing=true
             fi
             gh pr reopen "$sync_pr"
-            comment_pr "This PR was closed while master still needed synchronizing, so the workflow reopened it. Disable or edit the workflow to stop the sync."
+            set_status "This PR was closed while master still needed synchronizing, so the workflow reopened it. Disable or edit the workflow to stop the sync."
             if [[ "$branch_missing" == true ]]; then
               build_and_push_sync
               # the rebuilt branch always contains master, nothing left to do
@@ -167,15 +199,15 @@ jobs:
               grep -cvxF "$bot_email")" || foreign=0
             if [[ "$foreign" -gt 0 ]]; then
               if [[ -n "$sync_pr" ]]; then
-                comment_pr "This branch has commits that were not written by the synchronization workflow, so auto-updates are skipped. Update it manually to take in the latest master."
+                set_status "This branch has commits that were not written by the synchronization workflow, so auto-updates are skipped. Update it manually to take in the latest master."
               else
                 # No PR to comment on, surface the situation as a draft PR so it
                 # does not only live in the workflow run log.
                 pr_url="$(gh pr create --draft --base fips --head sync-master-to-fips \
                   --title "chore: Synchronize fips with master" \
-                  --body "The synchronization workflow found commits on this branch that it did not write, so auto-updates are skipped. Update it manually to take in the latest master. See the comment below.")"
+                  --body "The synchronization workflow found commits on this branch that it did not write, so auto-updates are skipped. Update it manually to take in the latest master.")"
                 sync_pr="${pr_url##*/}"
-                comment_pr "This branch has commits that were not written by the synchronization workflow, so auto-updates are skipped. Update it manually to take in the latest master."
+                set_status "This branch has commits that were not written by the synchronization workflow, so auto-updates are skipped. Update it manually to take in the latest master."
               fi
               exit 0
             fi
@@ -196,7 +228,7 @@ jobs:
                 if [[ -z "$branch_sha" ]]; then
                   exit 0
                 fi
-                comment_pr "The head branch was gone, so the workflow rebuilt it from the latest master before leaving this approved PR to land."
+                set_status "The head branch was gone, so the workflow rebuilt it from the latest master before leaving this approved PR to land."
                 exit 0
               fi
               total="$(git rev-list --count origin/sync-master-to-fips..origin/master)"
@@ -205,7 +237,7 @@ jobs:
                 new_commits="$new_commits
           ... and $((total - 30)) more"
               fi
-              comment_pr "This approved PR is left untouched so that it can land. Commits on master waiting for the next synchronization:
+              set_status "This approved PR is left untouched so that it can land. Commits on master waiting for the next synchronization:
 
           $new_commits"
               exit 0
