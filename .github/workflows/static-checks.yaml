@@ -48,11 +48,6 @@ jobs:
       run: |
           sudo snap install --classic --channel=${{ inputs.gochannel }} go
 
-    - name: Install ShellCheck as a snap
-      run: |
-          sudo apt-get remove --purge shellcheck
-          sudo snap install shellcheck
-
     - name: Get C vendoring
       run: |
         cd c-vendor && ./vendor.sh
@@ -80,5 +75,5 @@ jobs:
               export SKIP_GOFMT=1
               echo "Formatting checks will be skipped due to the use of Go version ${{ inputs.gochannel }}"
           fi
-          sudo apt-get install -y python3-yamlordereddictloader
+          sudo apt-get install -y python3-yamlordereddictloader shellcheck
           ./run-checks --static

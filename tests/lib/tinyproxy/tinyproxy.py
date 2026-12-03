@@ -47,15 +47,18 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
             return False
         return True
 
+    def _stall(self):
+        if self.stall_for_seconds > 0:
+            self.log_message("stalling for %d seconds", self.stall_for_seconds)
+            time.sleep(self.stall_for_seconds)
+
     def do_CONNECT(self):
         if self.block_all:
             self.log_error("blocking all traffic")
             self.send_error(400, "All traffic blocked")
             return
 
-        if self.stall_for_seconds > 0:
-            self.log_message("stalling for %d seconds", self.stall_for_seconds)
-            time.sleep(self.stall_for_seconds)
+        self._stall()
 
         soc = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
@@ -72,6 +75,7 @@ class ProxyHandler(http.server.BaseHTTPRequestHandler):
             self.connection.close()
 
     def do_GET(self):
+        self._stall()
         (scm, netloc, path, params, query, fragment) = urllib.parse.urlparse(
             self.path, "http"
         )
