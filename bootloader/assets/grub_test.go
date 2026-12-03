@@ -79,7 +79,7 @@ func (s *grubAssetsTestSuite) TestGrubRecoveryConf(c *C) {
 	s.testGrubConfigContains(c, "grub-recovery.cfg", 3,
 		"snapd_recovery_mode",
 		"snapd_recovery_system",
-		`if [ -z "$snapd_seed_boot" ]; then`,
+		`if [ "$snapd_seed_boot" != "1" ]; then`,
 		`elif [ "$snapd_seed_boot" = "1" -a "$snapd_recovery_mode" = "run" -a -n "$snapd_recovery_system" ]; then`,
 		"if save_env snapd_try_recovery_system; then",
 		"snapd_recovery_system=$run_label snapd_run_system_status=$run_status",
@@ -90,7 +90,7 @@ func (s *grubAssetsTestSuite) TestGrubRecoveryConf(c *C) {
 func (s *grubAssetsTestSuite) TestGrubRecoveryHybridConf(c *C) {
 	s.testGrubConfigContains(c, "grub-recovery-hybrid.cfg", 3,
 		`menuentry "Continue to run mode"`,
-		`if [ -z "$snapd_seed_boot" ]; then`,
+		`if [ "$snapd_seed_boot" != "1" ]; then`,
 		`elif [ "$snapd_seed_boot" = "1" -a "$snapd_recovery_mode" = "run" -a -n "$snapd_recovery_system" ]; then`,
 		`menuentry 'UEFI Firmware Settings'`,
 		`if [ "$snapd_recovery_mode" != "run" ]; then`,
