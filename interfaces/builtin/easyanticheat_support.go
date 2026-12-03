@@ -64,8 +64,11 @@ owner @{PROC}/@{pid}/uid_map r,
 
 // The service state lives on the host and isn't part of the snap's base, so
 // it is bind mounted from the host. The setup program creates it only when
-// the service is installed. If it is missing, snap-update-ns logs the failed
-// mount and tries again the next time the snap's apps are started.
+// the service is installed. If it is missing when the snap's mount namespace
+// is created, snap-update-ns logs the failed mount and skips it. Preserved
+// namespaces are not updated on later launches, so if the service is
+// installed afterwards the namespace must be updated by snapd (for example
+// by reconnecting the plug) or by running snap-update-ns for the snap.
 const easyAntiCheatStateDir = "/var/lib/easyanticheat_eos"
 
 type easyAntiCheatSupportInterface struct {
