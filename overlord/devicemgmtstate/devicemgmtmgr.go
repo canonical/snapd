@@ -748,13 +748,13 @@ func (m *DeviceMgmtManager) doValidateMessage(t *state.Task, tomb *tomb.Tomb) er
 		return nil
 	}
 
-	setMsgResponse := func(status asserts.MessageStatus, message string) {
+	setMsgResponse := func(status asserts.MessageStatus, body map[string]any) {
 		msg.ResponseStatus = status
-		msg.ResponseBody = map[string]any{"message": message}
+		msg.ResponseBody = body
 		m.setState(ms)
 	}
 	rejectMsg := func(reason string) {
-		setMsgResponse(asserts.MessageStatusRejected, reason)
+		setMsgResponse(asserts.MessageStatusRejected, map[string]any{"message": reason})
 	}
 
 	a, err := asserts.Decode(msg.RawAssertion)
@@ -780,7 +780,7 @@ func (m *DeviceMgmtManager) doValidateMessage(t *state.Task, tomb *tomb.Tomb) er
 			}
 		}
 
-		setMsgResponse(asserts.MessageStatusError, fmt.Sprintf("cannot fetch signing key: %v", fetchErr))
+		setMsgResponse(asserts.MessageStatusError, map[string]any{"message": fmt.Sprintf("cannot fetch signing key: %v", fetchErr)})
 		return nil
 	}
 
@@ -829,7 +829,7 @@ func (m *DeviceMgmtManager) doValidateMessage(t *state.Task, tomb *tomb.Tomb) er
 		if errors.As(err, &unauthorizedErr) {
 			status = asserts.MessageStatusUnauthorized
 		}
-		reason := err.Error()
+		body := handlerErrorBody(err)
 
 		// MessageHandler.Validate may drop the state lock internally. Concurrent tasks
 		// in other lanes may have mutated the state in that window, so re-read before mutating.
@@ -838,7 +838,7 @@ func (m *DeviceMgmtManager) doValidateMessage(t *state.Task, tomb *tomb.Tomb) er
 			return err
 		}
 
-		setMsgResponse(status, reason)
+		setMsgResponse(status, body)
 		return nil
 	}
 
@@ -916,7 +916,7 @@ func (m *DeviceMgmtManager) doApplyMessage(t *state.Task, tomb *tomb.Tomb) error
 
 	if applyErr != nil {
 		msg.ResponseStatus = asserts.MessageStatusError
-		msg.ResponseBody = map[string]any{"message": applyErr.Error()}
+		msg.ResponseBody = handlerErrorBody(applyErr)
 	} else {
 		msg.ApplyChangeID = chgID
 	}
@@ -1047,10 +1047,23 @@ func (m *DeviceMgmtManager) responseFromChange(ctx context.Context, t *state.Tas
 		return "", nil, &state.Retry{}
 	}
 	if err != nil {
-		return asserts.MessageStatusError, map[string]any{"message": err.Error()}, nil
+		return asserts.MessageStatusError, handlerErrorBody(err), nil
 	}
 
 	return asserts.MessageStatusSuccess, body, nil
+}
+
+// handlerErrorBody builds a response body for an error returned by a
+// MessageHandler, including its kind if it has one.
+func handlerErrorBody(err error) map[string]any {
+	body := map[string]any{"message": err.Error()}
+
+	var handlerErr *handlers.Error
+	if errors.As(err, &handlerErr) && handlerErr.Kind != "" {
+		body["kind"] = string(handlerErr.Kind)
+	}
+
+	return body
 }
 
 // parseRequestMessage decodes a store message body into a RequestMessage.
