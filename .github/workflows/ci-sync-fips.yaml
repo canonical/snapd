@@ -134,13 +134,17 @@ jobs:
 
           $conflicts"
               else
+                # the status section carries the conflict list, later runs
+                # replace it in place, no stale copy is left behind
                 gh pr create --draft --base fips --head sync-master-to-fips \
                   --title "chore: Synchronize fips with master" \
-                  --body "The automated merge failed (${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}). Unresolved files:
+                  --body "This branch starts at master. Merge the latest fips and master into it, resolve the conflicts, and copy build-aux/snap/local/snapcraft-fips.yaml from master to build-aux/snap/snapcraft.yaml. Push the result and mark this PR ready for review. Merge using 'Create a merge commit'.
+
+          $status_start
+          The automated merge failed (${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}). Unresolved files:
 
           $conflicts
-
-          This branch starts at master. Merge the latest fips and master into it, resolve the conflicts, and copy build-aux/snap/local/snapcraft-fips.yaml from master to build-aux/snap/snapcraft.yaml. Push the result and mark this PR ready for review. Merge using 'Create a merge commit'."
+          $status_end"
               fi
             else
               git commit -m "Merge master into fips, using snapcraft-fips.yaml"
@@ -152,7 +156,11 @@ jobs:
               else
                 gh pr create --base fips --head sync-master-to-fips \
                   --title "chore: Synchronize fips with master" \
-                  --body 'Synchronize fips with master, using snapcraft-fips.yaml from master as snapcraft.yaml. Merge using "Create a merge commit".'
+                  --body "Synchronize fips with master, using snapcraft-fips.yaml from master as snapcraft.yaml. Merge using \"Create a merge commit\".
+
+          $status_start
+          The branch is up to date with master.
+          $status_end"
               fi
             fi
           }
