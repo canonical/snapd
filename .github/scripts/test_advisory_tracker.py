@@ -160,6 +160,7 @@ def jira_issue(
     parent=PARENT,
     label=None,
     bug_link=None,
+    priority="Medium",
 ):
     labels = []
     if label is not None:
@@ -192,6 +193,8 @@ def jira_issue(
             "parent": {"key": parent} if parent else None,
         },
     }
+    if priority:
+        issue["fields"]["priority"] = {"name": priority}
     if bug_link:
         issue["fields"][BUG_LINK_FIELD] = bug_link
     return issue
@@ -351,6 +354,9 @@ class FakeClient(tracker.HttpClient):
         link = fields.get(BUG_LINK_FIELD)
         if isinstance(link, str) and link != "":
             issue["fields"][BUG_LINK_FIELD] = link
+        priority = fields.get("priority")
+        if isinstance(priority, dict) and isinstance(priority.get("name"), str):
+            issue["fields"]["priority"] = {"name": priority["name"]}
         self.catalog.append(issue)
         return {"id": "100", "key": key}
 
@@ -798,6 +804,73 @@ class AdvisoryTrackerTests(unittest.TestCase):
         markdown = tracker.render_markdown(report)
         self.assertNotIn("<td>urgent</td>", markdown)
         self.assertNotIn("<td>Medium</td>", markdown)
+
+    def test_existing_ticket_priority_follows_severity(self):
+        advisory = sample_advisory(
+            EMBER, "pins a map (Ember Falcon)", severity="critical"
+        )
+        client = FakeClient(
+            [advisory],
+            [
+                anchor(),
+                jira_issue(
+                    "SNAPDENG-20",
+                    "Ember Falcon",
+                    "Triage",
+                    EMBER,
+                    priority="Low",
+                    bug_link=advisory["html_url"],
+                ),
+            ],
+        )
+        run(client)
+        self.assertEqual(
+            client.edits,
+            [("SNAPDENG-20", {"priority": {"name": "Highest"}})],
+        )
+        run(client)
+        self.assertEqual(
+            client.edits,
+            [("SNAPDENG-20", {"priority": {"name": "Highest"}})],
+        )
+
+    def test_matching_priority_is_left_alone(self):
+        advisory = sample_advisory(
+            EMBER, "pins a map (Ember Falcon)", severity="high"
+        )
+        client = FakeClient(
+            [advisory],
+            [
+                anchor(),
+                jira_issue(
+                    "SNAPDENG-20",
+                    "Ember Falcon",
+                    "Triage",
+                    EMBER,
+                    priority="High",
+                    bug_link=advisory["html_url"],
+                ),
+            ],
+        )
+        run(client)
+        self.assertEqual(client.edits, [])
+
+    def test_dry_run_records_a_priority_change(self):
+        advisory = sample_advisory(
+            EMBER, "pins a map (Ember Falcon)", severity="critical"
+        )
+        client = FakeClient(
+            [advisory],
+            [
+                anchor(),
+                jira_issue(
+                    "SNAPDENG-20", "Ember Falcon", "Triage", EMBER, priority="Low"
+                ),
+            ],
+        )
+        report = run(client, dry_run=True)
+        self.assertIn("would set priority Highest", report.advisories[0].notifications)
+        self.assertEqual(client.edits, [])
 
     def test_petname_alone_does_not_claim_another_ticket(self):
         advisory = sample_advisory(EMBER, "pins a map (Quiet Lantern)")

@@ -43,7 +43,8 @@ validating codenames.
 
 sync --dry-run reads GitHub and Jira and does not create, rename, or post.
 A new bug is titled "<pet name>: <GHSA>" with priority from the advisory
-severity, or Medium when the severity is missing. Its description is only
+severity, or Medium when the severity is missing. A later run sets that
+same priority when the ticket's priority differs. Its description is only
 "GitHub-Advisory: <GHSA>"; the writeup stays on the advisory. HTTP 401 and
 403 from GitHub or Jira abort the run. Other API failures are recorded
 without the response body. A failed creation post does not undo the ticket.
@@ -97,6 +98,7 @@ ISSUE_FIELDS = (
     "created",
     "issuetype",
     "parent",
+    "priority",
 )
 GHSA_RE = re.compile(r"^GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}$")
 ISSUE_KEY_RE = re.compile(r"^[A-Z][A-Z0-9]+-\d+$")
@@ -188,6 +190,7 @@ class Issue:
     reporter_id: str | None = None
     reporter_name: str | None = None
     bug_link: str | None = None
+    priority: str | None = None
 
 
 @dataclass
@@ -1134,6 +1137,15 @@ def bug_link_field_id(jira: Any, env: Mapping[str, str]) -> str:
     return found[0]
 
 
+def _priority_name(value: Any) -> str | None:
+    if not isinstance(value, dict):
+        return None
+    name = value.get("name")
+    if isinstance(name, str) and name != "":
+        return name
+    return None
+
+
 def _bug_link_value(fields: Mapping[str, Any], field_id: str) -> str | None:
     if field_id == "":
         return None
@@ -1202,6 +1214,7 @@ def issue_from_json(
         reporter_id=reporter_id,
         reporter_name=reporter_name,
         bug_link=_bug_link_value(fields, bug_link_field),
+        priority=_priority_name(fields.get("priority")),
     )
 
 
@@ -1604,6 +1617,13 @@ class Tracker:
             data={"fields": {self.bug_link_field: url}},
         )
 
+    def set_priority(self, key: str, name: str) -> None:
+        _call_jira(
+            self.jira.edit_issue,
+            key,
+            data={"fields": {"priority": {"name": name}}},
+        )
+
     def description_of(self, key: str) -> Any:
         payload = _call_jira(self.jira.get_issue, key, fields="description")
         if not isinstance(payload, dict):
@@ -1961,6 +1981,31 @@ def _ensure_bug_link(
         _remember_error(report, row, f"{row.ghsa_id}: {exc}")
 
 
+def _ensure_priority(
+    tracker: Tracker,
+    report: Report,
+    row: AdvisoryRow,
+    issue: Issue,
+    writes: Permissions,
+    mode: str,
+) -> None:
+    if issue.parent_key != tracker.config.parent_key:
+        return
+    desired = jira_priority(tracker.config, row.severity)
+    if issue.priority == desired:
+        return
+    if not writes.advisory_tracker_create:
+        if preview_writes_allowed(tracker, report, mode):
+            row.notifications.append(f"would set priority {desired}")
+        return
+    try:
+        tracker.set_priority(issue.key, desired)
+    except TrackerError as exc:
+        if exc.status in {401, 403}:
+            raise
+        _remember_error(report, row, f"{row.ghsa_id}: {exc}")
+
+
 def _process(
     tracker: Tracker,
     report: Report,
@@ -2023,6 +2068,7 @@ def _process(
             row.action = "tracked"
     if not created_now:
         _ensure_bug_link(tracker, report, row, issue, writes, mode)
+        _ensure_priority(tracker, report, row, issue, writes, mode)
     if named_on_advisory:
         return
     try:
