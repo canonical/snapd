@@ -78,6 +78,15 @@ func setViaView(bag confdb.Databag, view *confdb.View, requests map[string]any) 
 		}
 	}
 
+	data, err := bag.Data()
+	if err != nil {
+		return err
+	}
+
+	if err := confdb.ValidateDatabagSize(data); err != nil {
+		return err
+	}
+
 	return nil
 }
 

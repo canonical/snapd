@@ -438,6 +438,7 @@ func (s *confdbSuite) TestSetViewError(c *C) {
 		{name: "no match", err: confdb.NewNoMatchError(view, "", nil), status: 400, kind: client.ErrorKindOptionNotAvailable},
 		{name: "internal", err: errors.New("internal"), status: 500},
 		{name: "bad query", err: &confdb.BadRequestError{}, status: 400},
+		{name: "databag too large", err: &confdb.DatabagSizeError{}, status: 400},
 	} {
 		restore := daemon.MockConfdbstateWriteConfdb(func(context.Context, *state.State, *confdb.View, map[string]any) (string, error) {
 			return "", t.err

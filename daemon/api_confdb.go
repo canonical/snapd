@@ -190,7 +190,8 @@ func toAPIError(err error) *apiError {
 	switch {
 	case errors.Is(err, &confdb.BadRequestError{}),
 		errors.Is(err, &confdb.UnconstrainedParamsError{}),
-		errors.Is(err, &confdb.UnmatchedConstraintsError{}):
+		errors.Is(err, &confdb.UnmatchedConstraintsError{}),
+		errors.Is(err, &confdb.DatabagSizeError{}):
 		return BadRequest(err.Error())
 	default:
 		return InternalError(err.Error())

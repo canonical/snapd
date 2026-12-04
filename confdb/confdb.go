@@ -1372,9 +1372,6 @@ func (v *View) Set(databag Databag, request string, value any) error {
 	if err != nil {
 		return err
 	}
-	if err := ValidateDatabagSize(data); err != nil {
-		return badRequestErrorFrom(v, "set", request, err.Error())
-	}
 
 	// TODO: when using a transaction, the data only changes on commit so
 	// this is a bit of a waste. Maybe cache the result so we only do the first

@@ -3417,16 +3417,6 @@ func (s *viewSuite) TestSetWithNilAndNonNilLeaves(c *C) {
 	})
 }
 
-func (*viewSuite) TestValidateDatabagSize(c *C) {
-	const maxSize = 1 * 1024 * 1024
-
-	c.Assert(confdb.ValidateDatabagSize(make([]byte, maxSize)), IsNil)
-
-	err := confdb.ValidateDatabagSize(make([]byte, maxSize+1))
-	c.Assert(err, testutil.ErrorIs, &confdb.DatabagSizeError{})
-	c.Assert(err, ErrorMatches, "databag size 1048577 exceeds maximum size 1048576 bytes")
-}
-
 func (*viewSuite) TestSetEnforcesNestednessLimit(c *C) {
 	restore := confdb.MockMaxValueDepth(2)
 	defer restore()

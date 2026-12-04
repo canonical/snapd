@@ -37,6 +37,7 @@ var (
 	SetWriteTransaction     = setWriteTransaction
 	AddReadTransaction      = addReadTransaction
 	UnsetOngoingTransaction = unsetOngoingTransaction
+	SetViaView              = setViaView
 )
 
 type (
