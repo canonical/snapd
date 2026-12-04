@@ -295,6 +295,63 @@ func (s *proxyconfSuite) TestProxySettingsInvalidProxy(c *C) {
 	c.Check(err.Error(), Not(Matches), `.*secret.*`)
 }
 
+func (s *proxyconfSuite) checkInvalidOption(c *C, proxyConf *proxyconf.ProxySettings, reqURL, key string) {
+	req, err := http.NewRequest("GET", reqURL, nil)
+	c.Assert(err, IsNil)
+	_, err = proxyConf.Conf(req)
+	// the message is matched in full, so it does not contain the value
+	c.Check(err, ErrorMatches, `cannot use invalid core config option "`+key+`"`, Commentf("%s", reqURL))
+}
+
+func (s *proxyconfSuite) TestProxySettingsInvalidProxyUnused(c *C) {
+	st := state.New(nil)
+	setCoreConfig(st, map[string]string{
+		"proxy.http":     "http://some-proxy:3128/%zz",
+		"proxy.https":    "http://some-proxy:3128",
+		"proxy.no-proxy": "example.com",
+	})
+
+	proxyConf := proxyconf.New(st)
+	// the other scheme has a valid proxy
+	s.checkProxy(c, proxyConf, "https://example.org", "http://some-proxy:3128")
+	// no proxy is needed for these
+	s.checkProxy(c, proxyConf, "http://example.com", "")
+	s.checkProxy(c, proxyConf, "http://localhost:11028/", "")
+	s.checkProxy(c, proxyConf, "http://127.0.0.1:3142/", "")
+
+	s.checkInvalidOption(c, proxyConf, "http://example.org", "proxy.http")
+}
+
+func (s *proxyconfSuite) TestProxySettingsNotAString(c *C) {
+	st := state.New(nil)
+	st.Lock()
+	tr := config.NewTransaction(st)
+	tr.Set("core", "proxy.https", []string{"http://user:secret@some-proxy:3128"})
+	tr.Commit()
+	st.Unlock()
+
+	proxyConf := proxyconf.New(st)
+	s.checkInvalidOption(c, proxyConf, "https://example.org", "proxy.https")
+	s.checkProxy(c, proxyConf, "http://example.org", "")
+	s.checkProxy(c, proxyConf, "https://localhost/", "")
+}
+
+func (s *proxyconfSuite) TestProxySettingsNoProxyNotAString(c *C) {
+	st := state.New(nil)
+	st.Lock()
+	tr := config.NewTransaction(st)
+	tr.Set("core", "proxy.http", "http://some-proxy:3128")
+	tr.Set("core", "proxy.no-proxy", []string{"example.com"})
+	tr.Commit()
+	st.Unlock()
+
+	proxyConf := proxyconf.New(st)
+	s.checkInvalidOption(c, proxyConf, "http://example.com", "proxy.no-proxy")
+	// no proxy would be used, with or without proxy.no-proxy
+	s.checkProxy(c, proxyConf, "https://example.com", "")
+	s.checkProxy(c, proxyConf, "http://localhost/", "")
+}
+
 func (s *proxyconfSuite) TestProxySettingsCGI(c *C) {
 	s.setenv(c, "REQUEST_METHOD", "GET")
 	s.setenv(c, "HTTP_PROXY", "http://env-proxy:3128")
