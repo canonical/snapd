@@ -1750,8 +1750,8 @@ type disabledServices struct {
 	FoundUserServiceEnablement        *wrappers.UserServiceEnablement
 }
 
-// Deprecated task key, read only when undoing tasks created by older snapd.
-const oldLastActiveDisabledUserServicesKey = "old-last-active-disabled-user-services"
+// Deprecated task key used to undo tasks created by older snapd versions.
+const legacyOldLastActiveDisabledUserServicesKey = "old-last-active-disabled-user-services"
 
 func mergeUserServiceEnablement(dst, src *wrappers.UserServiceEnablement) *wrappers.UserServiceEnablement {
 	if dst == nil {
@@ -3058,6 +3058,8 @@ func (m *SnapManager) startSnapServices(t *state.Task, _ *tomb.Tomb) error {
 	// save the current last-active-disabled-services before we re-write it in case we
 	// need to undo this
 	t.Set("old-last-active-disabled-services", snapst.LastActiveDisabledServices)
+	// Preserve legacy state so undo can restore the pre-link snap state.
+	t.Set(legacyOldLastActiveDisabledUserServicesKey, snapst.LegacyLastActiveDisabledUserServices)
 	t.Set("old-last-active-disabled-global-user-services", snapst.LastActiveDisabledGlobalUserServices)
 	t.Set("old-last-active-user-service-enablement", snapst.LastActiveUserServiceEnablement)
 
@@ -3065,6 +3067,9 @@ func (m *SnapManager) startSnapServices(t *state.Task, _ *tomb.Tomb) error {
 	// go to a different revision with potentially different service names, the
 	// currently missing service names will be re-disabled if they exist later
 	snapst.LastActiveDisabledServices = missingSvcsOverview.MissingSystemServices
+	// Consume legacy entries applied to this revision, retaining only entries for
+	// missing services in case they reappear in a later revision.
+	snapst.LegacyLastActiveDisabledUserServices = missingSvcsOverview.LegacyMissingDisabledUserServices
 	snapst.LastActiveDisabledGlobalUserServices = missingSvcsOverview.MissingGlobalUserServices
 	snapst.LastActiveUserServiceEnablement = missingSvcsOverview.MissingUserServiceEnablement
 
@@ -3109,15 +3114,15 @@ func (m *SnapManager) undoStartSnapServices(t *state.Task, _ *tomb.Tomb) error {
 	}
 
 	var oldLastActiveDisabledServices []string
-	var oldLastActiveDisabledUserServices map[int][]string
-	hasOldLastActiveDisabledUserServices := false
+	var legacyOldLastActiveDisabledUserServices map[int][]string
+	hasLegacyOldLastActiveDisabledUserServices := false
 	var oldLastActiveDisabledGlobalUserServices []string
 	var oldLastActiveUserServiceEnablement *wrappers.UserServiceEnablement
 	if err := t.Get("old-last-active-disabled-services", &oldLastActiveDisabledServices); err != nil && !errors.Is(err, state.ErrNoState) {
 		return err
 	}
-	if err := t.Get(oldLastActiveDisabledUserServicesKey, &oldLastActiveDisabledUserServices); err == nil {
-		hasOldLastActiveDisabledUserServices = true
+	if err := t.Get(legacyOldLastActiveDisabledUserServicesKey, &legacyOldLastActiveDisabledUserServices); err == nil {
+		hasLegacyOldLastActiveDisabledUserServices = true
 	} else if !errors.Is(err, state.ErrNoState) {
 		return err
 	}
@@ -3128,8 +3133,8 @@ func (m *SnapManager) undoStartSnapServices(t *state.Task, _ *tomb.Tomb) error {
 		return err
 	}
 	snapst.LastActiveDisabledServices = oldLastActiveDisabledServices
-	if hasOldLastActiveDisabledUserServices {
-		snapst.LegacyLastActiveDisabledUserServices = oldLastActiveDisabledUserServices
+	if hasLegacyOldLastActiveDisabledUserServices {
+		snapst.LegacyLastActiveDisabledUserServices = legacyOldLastActiveDisabledUserServices
 	}
 	snapst.LastActiveDisabledGlobalUserServices = oldLastActiveDisabledGlobalUserServices
 	snapst.LastActiveUserServiceEnablement = oldLastActiveUserServiceEnablement
@@ -3302,15 +3307,15 @@ func (m *SnapManager) undoStopSnapServices(t *state.Task, _ *tomb.Tomb) error {
 	}
 
 	var oldLastActiveDisabledServices []string
-	var oldLastActiveDisabledUserServices map[int][]string
-	hasOldLastActiveDisabledUserServices := false
+	var legacyOldLastActiveDisabledUserServices map[int][]string
+	hasLegacyOldLastActiveDisabledUserServices := false
 	var oldLastActiveDisabledGlobalUserServices []string
 	var oldLastActiveUserServiceEnablement *wrappers.UserServiceEnablement
 	if err := t.Get("old-last-active-disabled-services", &oldLastActiveDisabledServices); err != nil && !errors.Is(err, state.ErrNoState) {
 		return err
 	}
-	if err := t.Get(oldLastActiveDisabledUserServicesKey, &oldLastActiveDisabledUserServices); err == nil {
-		hasOldLastActiveDisabledUserServices = true
+	if err := t.Get(legacyOldLastActiveDisabledUserServicesKey, &legacyOldLastActiveDisabledUserServices); err == nil {
+		hasLegacyOldLastActiveDisabledUserServices = true
 	} else if !errors.Is(err, state.ErrNoState) {
 		return err
 	}
@@ -3321,8 +3326,8 @@ func (m *SnapManager) undoStopSnapServices(t *state.Task, _ *tomb.Tomb) error {
 		return err
 	}
 	snapst.LastActiveDisabledServices = oldLastActiveDisabledServices
-	if hasOldLastActiveDisabledUserServices {
-		snapst.LegacyLastActiveDisabledUserServices = oldLastActiveDisabledUserServices
+	if hasLegacyOldLastActiveDisabledUserServices {
+		snapst.LegacyLastActiveDisabledUserServices = legacyOldLastActiveDisabledUserServices
 	}
 	snapst.LastActiveDisabledGlobalUserServices = oldLastActiveDisabledGlobalUserServices
 	snapst.LastActiveUserServiceEnablement = oldLastActiveUserServiceEnablement

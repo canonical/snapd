@@ -8291,19 +8291,65 @@ func (s *snapmgrTestSuite) TestStartSnapServicesWithDisabledServicesMissing(c *C
 	c.Assert(buf.String(), Matches, `(?s).*previously disabled service old-disabled-svc no longer exists\n.*`)
 }
 
+func (s *snapmgrTestSuite) TestStartSnapServicesConsumesLegacyDisabledUserServices(c *C) {
+	s.state.Lock()
+	defer s.state.Unlock()
+
+	si := &snap.SideInfo{RealName: "hello-snap", SnapID: "hello-snap-id", Revision: snap.R(1)}
+	snaptest.MockSnap(c, servicesSnap+` user-svc:
+   command: bin/hello
+   daemon: simple
+   daemon-scope: user
+`, si)
+
+	snapstate.Set(s.state, "hello-snap", &snapstate.SnapState{
+		Active:   true,
+		Sequence: snapstatetest.NewSequenceFromSnapSideInfos([]*snap.SideInfo{si}),
+		Current:  si.Revision,
+		SnapType: "app",
+		LegacyLastActiveDisabledUserServices: map[int][]string{
+			1000: {"user-svc", "missing-svc"},
+		},
+	})
+	snapstate.MockSnapReadInfo(snap.ReadInfo)
+
+	chg := s.state.NewChange("services", "")
+	t := s.state.NewTask("start-snap-services", "")
+	t.Set("snap-setup", &snapstate.SnapSetup{SideInfo: si})
+	chg.AddTask(t)
+
+	s.settle(c)
+	c.Assert(chg.Status(), Equals, state.DoneStatus)
+
+	startOp := s.fakeBackend.ops.First("start-snap-services")
+	c.Assert(startOp, NotNil)
+	c.Check(startOp.disabledGlobalUserServices, DeepEquals, []string{"user-svc"})
+
+	var snapst snapstate.SnapState
+	c.Assert(snapstate.Get(s.state, "hello-snap", &snapst), IsNil)
+	c.Check(snapst.LegacyLastActiveDisabledUserServices, DeepEquals, map[int][]string{
+		1000: {"missing-svc"},
+	})
+}
+
 func (s *snapmgrTestSuite) TestStartSnapServicesUndo(c *C) {
 	s.state.Lock()
 	defer s.state.Unlock()
 
 	si := &snap.SideInfo{RealName: "hello-snap", SnapID: "hello-snap-id", Revision: snap.R(1)}
-	snaptest.MockSnap(c, servicesSnap, si)
+	snaptest.MockSnap(c, servicesSnap+` user-svc:
+   command: bin/hello
+   daemon: simple
+   daemon-scope: user
+`, si)
 
 	snapstate.Set(s.state, "hello-snap", &snapstate.SnapState{
-		Active:                     true,
-		Sequence:                   snapstatetest.NewSequenceFromSnapSideInfos([]*snap.SideInfo{si}),
-		Current:                    si.Revision,
-		SnapType:                   "app",
-		LastActiveDisabledServices: []string{"old-svc"},
+		Active:                               true,
+		Sequence:                             snapstatetest.NewSequenceFromSnapSideInfos([]*snap.SideInfo{si}),
+		Current:                              si.Revision,
+		SnapType:                             "app",
+		LastActiveDisabledServices:           []string{"old-svc"},
+		LegacyLastActiveDisabledUserServices: map[int][]string{1000: {"user-svc", "missing-svc"}},
 	})
 
 	// using MockSnap, we want to read the bits on disk
@@ -8324,23 +8370,25 @@ func (s *snapmgrTestSuite) TestStartSnapServicesUndo(c *C) {
 	c.Check(chg.Status(), Equals, state.ErrorStatus)
 	c.Check(t.Status(), Equals, state.UndoneStatus)
 
-	expected := fakeOps{
-		{
-			op:       "start-snap-services",
-			path:     filepath.Join(dirs.SnapMountDir, "hello-snap/1"),
-			services: []string{"svc1", "svc2"},
-		},
-		{
-			op:       "stop-snap-services:",
-			path:     filepath.Join(dirs.SnapMountDir, "hello-snap/1"),
-			services: []string{"svc1", "svc2"},
-		},
-	}
-	c.Check(s.fakeBackend.ops, DeepEquals, expected)
+	c.Assert(s.fakeBackend.ops, HasLen, 2)
+	c.Check(s.fakeBackend.ops[0].op, Equals, "start-snap-services")
+	c.Check(s.fakeBackend.ops[0].path, Equals, filepath.Join(dirs.SnapMountDir, "hello-snap/1"))
+	c.Check(s.fakeBackend.ops[0].services, testutil.DeepUnsortedMatches, []string{"svc1", "svc2", "user-svc"})
+	c.Check(s.fakeBackend.ops[0].disabledGlobalUserServices, DeepEquals, []string{"user-svc"})
+	c.Check(s.fakeBackend.ops[1].op, Equals, "stop-snap-services:")
+	c.Check(s.fakeBackend.ops[1].path, Equals, filepath.Join(dirs.SnapMountDir, "hello-snap/1"))
+	c.Check(s.fakeBackend.ops[1].services, testutil.DeepUnsortedMatches, []string{"svc1", "svc2", "user-svc"})
 
 	var oldDisabledSvcs []string
 	c.Check(t.Get("old-last-active-disabled-services", &oldDisabledSvcs), IsNil)
 	c.Check(oldDisabledSvcs, DeepEquals, []string{"old-svc"})
+	var legacyOldDisabledUserSvcs map[int][]string
+	c.Check(t.Get("old-last-active-disabled-user-services", &legacyOldDisabledUserSvcs), IsNil)
+	c.Check(legacyOldDisabledUserSvcs, DeepEquals, map[int][]string{1000: {"user-svc", "missing-svc"}})
+
+	var snapst snapstate.SnapState
+	c.Assert(snapstate.Get(s.state, "hello-snap", &snapst), IsNil)
+	c.Check(snapst.LegacyLastActiveDisabledUserServices, DeepEquals, legacyOldDisabledUserSvcs)
 }
 
 func (s *snapmgrTestSuite) TestStopSnapServicesUndo(c *C) {
