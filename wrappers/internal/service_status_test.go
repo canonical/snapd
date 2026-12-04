@@ -137,7 +137,9 @@ NeedDaemonReload=no
 	})
 
 	sysd := systemd.New(systemd.SystemMode, progress.Null)
-	svcs, usrSvcs, err := internal.QueryServiceStatusMany(sorted, sysd)
+	svcs, _, err := internal.QueryServiceStatusMany(sorted, sysd, nil)
+	c.Assert(err, IsNil)
+	usrSvcs, err := internal.QueryUserServiceStatusMany(sorted)
 	c.Assert(err, IsNil)
 	c.Assert(svcs, HasLen, 1)
 	c.Check(svcs[0].Name(), Equals, "bar")
@@ -148,6 +150,7 @@ NeedDaemonReload=no
 		Name:             barSrvFile,
 		Names:            []string{barSrvFile},
 		Enabled:          true,
+		UnitFileState:    "enabled",
 		Active:           true,
 		Installed:        true,
 		NeedDaemonReload: false,
@@ -169,6 +172,7 @@ NeedDaemonReload=no
 		Name:             fooSrvFile,
 		Names:            []string{fooSrvFile},
 		Enabled:          true,
+		UnitFileState:    "enabled",
 		Active:           false, // ActiveState=inactive
 		Installed:        true,
 		NeedDaemonReload: false,
@@ -238,7 +242,9 @@ NeedDaemonReload=no
 	})
 
 	sysd := systemd.New(systemd.SystemMode, progress.Null)
-	svcs, usrSvcs, err := internal.QueryServiceStatusMany(sorted, sysd)
+	svcs, _, err := internal.QueryServiceStatusMany(sorted, sysd, nil)
+	c.Assert(err, IsNil)
+	usrSvcs, err := internal.QueryUserServiceStatusMany(sorted)
 	c.Assert(err, IsNil)
 	c.Assert(svcs, HasLen, 1)
 	c.Check(svcs[0].Name(), Equals, "bar")
@@ -249,6 +255,7 @@ NeedDaemonReload=no
 		Name:             barSrvFile,
 		Names:            []string{barSrvFile},
 		Enabled:          true,
+		UnitFileState:    "enabled",
 		Active:           true,
 		Installed:        true,
 		NeedDaemonReload: false,
@@ -260,6 +267,7 @@ NeedDaemonReload=no
 			Name:             barSockSrvFile,
 			Names:            []string{barSockSrvFile},
 			Enabled:          true,
+			UnitFileState:    "enabled",
 			Active:           true,
 			Installed:        true,
 			NeedDaemonReload: false,
@@ -282,6 +290,7 @@ NeedDaemonReload=no
 		Name:             fooSrvFile,
 		Names:            []string{fooSrvFile},
 		Enabled:          true,
+		UnitFileState:    "enabled",
 		Active:           true, // ActiveState=active
 		Installed:        true,
 		NeedDaemonReload: false,
@@ -293,6 +302,7 @@ NeedDaemonReload=no
 			Name:             fooSockSrvFile,
 			Names:            []string{fooSockSrvFile},
 			Enabled:          true,
+			UnitFileState:    "enabled",
 			Active:           true,
 			Installed:        true,
 			NeedDaemonReload: false,
@@ -357,7 +367,9 @@ NeedDaemonReload=no
 	})
 
 	sysd := systemd.New(systemd.SystemMode, progress.Null)
-	svcs, usrSvcs, err := internal.QueryServiceStatusMany(sorted, sysd)
+	svcs, _, err := internal.QueryServiceStatusMany(sorted, sysd, nil)
+	c.Assert(err, IsNil)
+	usrSvcs, err := internal.QueryUserServiceStatusMany(sorted)
 	c.Assert(err, IsNil)
 	c.Assert(svcs, HasLen, 1)
 	c.Check(svcs[0].Name(), Equals, "bar")
@@ -368,6 +380,7 @@ NeedDaemonReload=no
 		Name:             barSrvFile,
 		Names:            []string{barSrvFile},
 		Enabled:          true,
+		UnitFileState:    "enabled",
 		Active:           true,
 		Installed:        true,
 		NeedDaemonReload: false,
@@ -379,6 +392,7 @@ NeedDaemonReload=no
 			Name:             barTimerSrvFile,
 			Names:            []string{barTimerSrvFile},
 			Enabled:          true,
+			UnitFileState:    "enabled",
 			Active:           true,
 			Installed:        true,
 			NeedDaemonReload: false,
@@ -401,6 +415,7 @@ NeedDaemonReload=no
 		Name:             fooSrvFile,
 		Names:            []string{fooSrvFile},
 		Enabled:          true,
+		UnitFileState:    "enabled",
 		Active:           true, // ActiveState=active
 		Installed:        true,
 		NeedDaemonReload: false,
@@ -412,6 +427,7 @@ NeedDaemonReload=no
 			Name:             fooTimerSrvFile,
 			Names:            []string{fooTimerSrvFile},
 			Enabled:          true,
+			UnitFileState:    "enabled",
 			Active:           true,
 			Installed:        true,
 			NeedDaemonReload: false,
@@ -461,10 +477,9 @@ apps:
 	})
 
 	sysd := systemd.New(systemd.SystemMode, progress.Null)
-	svcs, usrSvcs, err := internal.QueryServiceStatusMany(sorted, sysd)
+	svcs, _, err := internal.QueryServiceStatusMany(sorted, sysd, nil)
 	c.Assert(err, ErrorMatches, `oh noes`)
 	c.Assert(svcs, HasLen, 0)
-	c.Assert(usrSvcs, HasLen, 0)
 
 	c.Check(s.sysdLog, DeepEquals, [][]string{
 		{"daemon-reload"},
@@ -517,7 +532,9 @@ NeedDaemonReload=no
 	})
 
 	sysd := systemd.New(systemd.SystemMode, progress.Null)
-	svcs, usrSvcs, err := internal.QueryServiceStatusMany(sorted, sysd)
+	svcs, _, err := internal.QueryServiceStatusMany(sorted, sysd, nil)
+	c.Assert(err, IsNil)
+	usrSvcs, err := internal.QueryUserServiceStatusMany(sorted)
 	c.Assert(err, IsNil)
 	c.Assert(svcs, HasLen, 0)
 	c.Assert(usrSvcs, HasLen, 0)
@@ -563,7 +580,9 @@ apps:
 	defer r()
 
 	sysd := systemd.New(systemd.SystemMode, progress.Null)
-	svcs, usrSvcs, err := internal.QueryServiceStatusMany(sorted, sysd)
+	svcs, _, err := internal.QueryServiceStatusMany(sorted, sysd, nil)
+	c.Assert(err, IsNil)
+	usrSvcs, err := internal.QueryUserServiceStatusMany(sorted)
 	c.Assert(err, ErrorMatches, `internal error: no status received for service snap.test-snap.bar.service`)
 	c.Assert(svcs, HasLen, 0)
 	c.Assert(usrSvcs, HasLen, 0)

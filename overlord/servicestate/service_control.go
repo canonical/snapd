@@ -161,7 +161,7 @@ func (m *ServiceManager) doServiceControl(t *state.Task, _ *tomb.Tomb) error {
 			ScopeOptions: sc.ScopeOptions,
 		}
 		st.Unlock()
-		err = wrappers.StartServices(startupOrdered, nil, opts, meter, perfTimings)
+		err = wrappers.StartServices(startupOrdered, nil, nil, opts, meter, perfTimings)
 		st.Lock()
 		if err != nil {
 			return err

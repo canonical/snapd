@@ -86,10 +86,12 @@ type fakeOp struct {
 	skipKernelExtraction bool
 	integrityDataParams  integrity.IntegrityDataParams
 
-	services             []string
-	removedServices      []string
-	disabledServices     []string
-	disabledUserServices map[int][]string
+	services                   []string
+	removedServices            []string
+	disabledServices           []string
+	disabledGlobalUserServices []string
+	legacyDisabledUserServices map[int][]string
+	userServiceEnablement      *wrappers.UserServiceEnablement
 
 	vitalityRank int
 
@@ -1090,8 +1092,12 @@ type fakeSnappyBackend struct {
 	copySnapDataFailTrigger string
 	emptyContainer          snap.Container
 
-	servicesCurrentlyDisabled     []string
-	userServicesCurrentlyDisabled map[int][]string
+	servicesCurrentlyDisabled           []string
+	globalUserServicesCurrentlyDisabled []string
+	legacyUserServicesCurrentlyDisabled map[int][]string
+	userServiceEnablement               *wrappers.UserServiceEnablement
+	queryDisabledServicesError          error
+	queryUserServiceEnablementError     error
 
 	lockDir string
 
@@ -1528,7 +1534,28 @@ func svcSnapMountDir(svcs []*snap.AppInfo) string {
 	return svcs[0].Snap.MountDir()
 }
 
-func (f *fakeSnappyBackend) StartServices(svcs []*snap.AppInfo, disabledSvcs *wrappers.DisabledServices, meter progress.Meter, tm timings.Measurer) error {
+func cloneUserServices(services map[int][]string) map[int][]string {
+	if services == nil {
+		return nil
+	}
+	cloned := make(map[int][]string, len(services))
+	for uid, units := range services {
+		cloned[uid] = append([]string(nil), units...)
+	}
+	return cloned
+}
+
+func cloneUserServiceEnablement(enablement *wrappers.UserServiceEnablement) *wrappers.UserServiceEnablement {
+	if enablement == nil {
+		return nil
+	}
+	return &wrappers.UserServiceEnablement{
+		EnabledUnits: cloneUserServices(enablement.EnabledUnits),
+		MaskedUnits:  cloneUserServices(enablement.MaskedUnits),
+	}
+}
+
+func (f *fakeSnappyBackend) StartServices(svcs []*snap.AppInfo, disabledSvcs *wrappers.DisabledServices, userServiceEnablement *wrappers.UserServiceEnablement, meter progress.Meter, tm timings.Measurer) error {
 	startupOrdered, err := snap.SortServices(svcs)
 	if err != nil {
 		return err
@@ -1547,15 +1574,21 @@ func (f *fakeSnappyBackend) StartServices(svcs []*snap.AppInfo, disabledSvcs *wr
 		if len(disabledSvcs.SystemServices) != 0 {
 			op.disabledServices = disabledSvcs.SystemServices
 		}
-		if len(disabledSvcs.UserServices) != 0 {
-			op.disabledUserServices = disabledSvcs.UserServices
+		if len(disabledSvcs.LegacyPerUserServices) != 0 {
+			op.legacyDisabledUserServices = disabledSvcs.LegacyPerUserServices
 		}
+		if len(disabledSvcs.GlobalUserServices) != 0 {
+			op.disabledGlobalUserServices = disabledSvcs.GlobalUserServices
+		}
+	}
+	if userServiceEnablement != nil && (len(userServiceEnablement.EnabledUnits) != 0 || len(userServiceEnablement.MaskedUnits) != 0) {
+		op.userServiceEnablement = cloneUserServiceEnablement(userServiceEnablement)
 	}
 	f.appendOp(&op)
 	return f.maybeErr(&op)
 }
 
-func (f *fakeSnappyBackend) StopServices(svcs []*snap.AppInfo, rmSvcs map[string]*snap.AppInfo, disabledSvcs *wrappers.DisabledServices, reason snap.ServiceStopReason, undoer backend.Undoer, meter progress.Meter, tm timings.Measurer) error {
+func (f *fakeSnappyBackend) StopServices(svcs []*snap.AppInfo, rmSvcs map[string]*snap.AppInfo, disabledSvcs *wrappers.DisabledServices, userServiceEnablement *wrappers.UserServiceEnablement, reason snap.ServiceStopReason, undoer backend.Undoer, meter progress.Meter, tm timings.Measurer) error {
 	meter.Notify("stop-services")
 
 	var svcNames []string
@@ -1578,7 +1611,7 @@ func (f *fakeSnappyBackend) StopServices(svcs []*snap.AppInfo, rmSvcs map[string
 	}
 
 	undoer.AddUndo(func() error {
-		return f.StartServices(svcs, disabledSvcs, meter, tm)
+		return f.StartServices(svcs, disabledSvcs, userServiceEnablement, meter, tm)
 	})
 
 	op := &fakeOp{
@@ -1586,6 +1619,12 @@ func (f *fakeSnappyBackend) StopServices(svcs []*snap.AppInfo, rmSvcs map[string
 		path:            svcSnapMountDir(svcs),
 		services:        svcNames,
 		removedServices: rmSvcNames,
+	}
+	if disabledSvcs != nil && (len(disabledSvcs.GlobalUserServices) != 0 || len(disabledSvcs.LegacyPerUserServices) != 0 || userServiceEnablement != nil && (len(userServiceEnablement.EnabledUnits) != 0 || len(userServiceEnablement.MaskedUnits) != 0)) {
+		op.disabledServices = append([]string(nil), disabledSvcs.SystemServices...)
+		op.disabledGlobalUserServices = append([]string(nil), disabledSvcs.GlobalUserServices...)
+		op.legacyDisabledUserServices = cloneUserServices(disabledSvcs.LegacyPerUserServices)
+		op.userServiceEnablement = cloneUserServiceEnablement(userServiceEnablement)
 	}
 	f.appendOp(op)
 	return f.maybeErr(op)
@@ -1609,46 +1648,71 @@ func (f *fakeSnappyBackend) KillSnapApps(snapName string, reason snap.AppKillRea
 }
 
 func (f *fakeSnappyBackend) QueryDisabledServices(info *snap.Info, meter progress.Meter) (*wrappers.DisabledServices, error) {
-	// return the disabled services as disabled and nothing else
-	m := make(map[string]bool)
+	systemDisabled := make(map[string]bool)
 	for _, svc := range f.servicesCurrentlyDisabled {
-		m[svc] = true
+		systemDisabled[svc] = true
 	}
-
-	um := make(map[int]map[string]bool)
-	for uid, svcs := range f.userServicesCurrentlyDisabled {
+	globalUserDisabled := make(map[string]bool)
+	for _, svc := range f.globalUserServicesCurrentlyDisabled {
+		globalUserDisabled[svc] = true
+	}
+	legacyUserDisabled := make(map[int]map[string]bool)
+	for uid, svcs := range f.legacyUserServicesCurrentlyDisabled {
 		umi := make(map[string]bool)
 		for _, svc := range svcs {
 			umi[svc] = true
 		}
-		um[uid] = umi
+		legacyUserDisabled[uid] = umi
 	}
 
-	var l []string
-	ul := make(map[int][]string)
+	var systemServices, globalUserServices []string
+	legacyPerUserServices := make(map[int][]string)
 	for _, svc := range info.Services() {
-		if m[svc.Name] {
-			l = append(l, svc.Name)
-		} else {
-			for uid, umi := range um {
+		switch svc.DaemonScope {
+		case snap.UserDaemon:
+			if globalUserDisabled[svc.Name] {
+				globalUserServices = append(globalUserServices, svc.Name)
+			}
+			for uid, umi := range legacyUserDisabled {
 				if umi[svc.Name] {
-					ul[uid] = append(ul[uid], svc.Name)
+					legacyPerUserServices[uid] = append(legacyPerUserServices[uid], svc.Name)
 				}
+			}
+		default:
+			if systemDisabled[svc.Name] {
+				systemServices = append(systemServices, svc.Name)
 			}
 		}
 	}
 
 	op := &fakeOp{
-		op:                   "current-snap-service-states",
-		disabledServices:     f.servicesCurrentlyDisabled,
-		disabledUserServices: f.userServicesCurrentlyDisabled,
+		op:                         "current-snap-service-states",
+		disabledServices:           f.servicesCurrentlyDisabled,
+		disabledGlobalUserServices: f.globalUserServicesCurrentlyDisabled,
+		legacyDisabledUserServices: f.legacyUserServicesCurrentlyDisabled,
 	}
 	f.appendOp(op)
 
 	return &wrappers.DisabledServices{
-		SystemServices: l,
-		UserServices:   ul,
-	}, f.maybeErr(op)
+		SystemServices:        systemServices,
+		GlobalUserServices:    globalUserServices,
+		LegacyPerUserServices: legacyPerUserServices,
+	}, f.queryDisabledServicesError
+}
+
+func (f *fakeSnappyBackend) QueryUserServiceEnablement(info *snap.Info, globallyDisabled []string) (*wrappers.UserServiceEnablement, error) {
+	enablement := cloneUserServiceEnablement(f.userServiceEnablement)
+	if enablement == nil {
+		enablement = &wrappers.UserServiceEnablement{}
+	}
+	if f.userServiceEnablement != nil || f.queryUserServiceEnablementError != nil {
+		f.appendOp(&fakeOp{
+			op:                         "current-user-service-enablement",
+			disabledGlobalUserServices: append([]string(nil), globallyDisabled...),
+			userServiceEnablement:      cloneUserServiceEnablement(enablement),
+		})
+	}
+	return enablement, f.queryUserServiceEnablementError
 }
 
 func (f *fakeSnappyBackend) UndoSetupSnap(s snap.PlaceInfo, typ snap.Type, installRecord *backend.InstallRecord, dev snap.Device, p progress.Meter) error {

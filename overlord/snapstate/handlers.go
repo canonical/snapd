@@ -35,7 +35,6 @@ import (
 	"github.com/snapcore/snapd/asserts"
 	"github.com/snapcore/snapd/asserts/snapasserts"
 	"github.com/snapcore/snapd/boot"
-	"github.com/snapcore/snapd/client/clientutil"
 	"github.com/snapcore/snapd/cmd/snaplock"
 	"github.com/snapcore/snapd/cmd/snaplock/runinhibit"
 	"github.com/snapcore/snapd/dirs"
@@ -1041,6 +1040,10 @@ func (m *SnapManager) queryDisabledServices(info *snap.Info, pb progress.Meter) 
 	return m.backend.QueryDisabledServices(info, pb)
 }
 
+func (m *SnapManager) queryUserServiceEnablement(info *snap.Info, globallyDisabled []string) (*wrappers.UserServiceEnablement, error) {
+	return m.backend.QueryUserServiceEnablement(info, globallyDisabled)
+}
+
 // restoreUnlinkOnError assumes that state is locked.
 func (m *SnapManager) restoreUnlinkOnError(t *state.Task, info *snap.Info, otherInstances bool, tm timings.Measurer) error {
 	st := t.State()
@@ -1737,30 +1740,55 @@ func writeSeqFile(name string, snapst *SnapState) error {
 }
 
 type disabledServices struct {
-	MissingSystemServices []string
-	FoundSystemServices   []string
-	MissingUserServices   map[int][]string
-	FoundUserServices     map[int][]string
+	MissingSystemServices             []string
+	FoundSystemServices               []string
+	MissingGlobalUserServices         []string
+	FoundGlobalUserServices           []string
+	LegacyMissingDisabledUserServices map[int][]string
+	LegacyFoundDisabledUserServices   map[int][]string
+	MissingUserServiceEnablement      *wrappers.UserServiceEnablement
+	FoundUserServiceEnablement        *wrappers.UserServiceEnablement
 }
 
-// missingDisabledServices returns lists of services that are present in
-// this snap info and should be disabled as well as lists of disabled
-// services that are currently missing (i.e. they were renamed).
-// present in this snap info.
-// the first arg is the disabled system services when the snap was last active
-// the second arg is the disabled user services when the snap was last active
-func missingDisabledServices(sysSvcs []string, userSvcs map[int][]string, info *snap.Info) (*disabledServices, error) {
+// Deprecated task key, read only when undoing tasks created by older snapd.
+const oldLastActiveDisabledUserServicesKey = "old-last-active-disabled-user-services"
+
+func mergeUserServiceEnablement(dst, src *wrappers.UserServiceEnablement) *wrappers.UserServiceEnablement {
+	if dst == nil {
+		dst = &wrappers.UserServiceEnablement{}
+	}
+	merge := func(dst *map[int][]string, src map[int][]string) {
+		if len(src) == 0 {
+			return
+		}
+		if *dst == nil {
+			*dst = make(map[int][]string)
+		}
+		for uid, units := range src {
+			(*dst)[uid] = append((*dst)[uid], units...)
+		}
+	}
+	merge(&dst.EnabledUnits, src.EnabledUnits)
+	merge(&dst.MaskedUnits, src.MaskedUnits)
+	return dst
+}
+
+// missingDisabledServices splits persisted service state into entries present
+// in the current revision and entries that must remain persisted because their
+// application or unit is currently missing.
+func missingDisabledServices(sysSvcs, globalUserSvcs []string, legacyUserSvcs map[int][]string, userEnablement *wrappers.UserServiceEnablement, info *snap.Info) (*disabledServices, error) {
 	overview := &disabledServices{
-		MissingUserServices: make(map[int][]string),
-		FoundUserServices:   make(map[int][]string),
+		LegacyMissingDisabledUserServices: make(map[int][]string),
+		LegacyFoundDisabledUserServices:   make(map[int][]string),
+		MissingUserServiceEnablement:      &wrappers.UserServiceEnablement{},
+		FoundUserServiceEnablement:        &wrappers.UserServiceEnablement{},
 	}
 
-	categorize := func(names []string) ([]string, []string) {
+	categorize := func(names []string, scope snap.DaemonScope) ([]string, []string) {
 		foundSvcs := []string{}
 		missingSvcs := []string{}
 		for _, name := range names {
-			// check if the service is an app _and_ is a service
-			if app, ok := info.Apps[name]; ok && app.IsService() {
+			if app, ok := info.Apps[name]; ok && app.IsService() && (app.DaemonScope == scope || scope == snap.SystemDaemon && app.DaemonScope == "") {
 				foundSvcs = append(foundSvcs, name)
 			} else {
 				missingSvcs = append(missingSvcs, name)
@@ -1771,11 +1799,45 @@ func missingDisabledServices(sysSvcs []string, userSvcs map[int][]string, info *
 		return foundSvcs, missingSvcs
 	}
 
-	overview.FoundSystemServices, overview.MissingSystemServices = categorize(sysSvcs)
-	for uid, svcs := range userSvcs {
-		found, missing := categorize(svcs)
-		overview.FoundUserServices[uid] = found
-		overview.MissingUserServices[uid] = missing
+	overview.FoundSystemServices, overview.MissingSystemServices = categorize(sysSvcs, snap.SystemDaemon)
+	overview.FoundGlobalUserServices, overview.MissingGlobalUserServices = categorize(globalUserSvcs, snap.UserDaemon)
+	for uid, svcs := range legacyUserSvcs {
+		found, missing := categorize(svcs, snap.UserDaemon)
+		overview.LegacyFoundDisabledUserServices[uid] = found
+		overview.LegacyMissingDisabledUserServices[uid] = missing
+	}
+
+	currentUserUnits := make(map[string]bool)
+	for _, app := range info.Services() {
+		if app.DaemonScope != snap.UserDaemon {
+			continue
+		}
+		if app.Snap == nil {
+			continue
+		}
+		service, activators := wrappers.SnapServiceUnits(app)
+		currentUserUnits[service] = true
+		for _, unit := range activators {
+			currentUserUnits[unit] = true
+		}
+	}
+	splitUnits := func(source map[int][]string) (map[int][]string, map[int][]string) {
+		found := make(map[int][]string)
+		missing := make(map[int][]string)
+		for uid, units := range source {
+			for _, unit := range units {
+				if currentUserUnits[unit] {
+					found[uid] = append(found[uid], unit)
+				} else {
+					missing[uid] = append(missing[uid], unit)
+				}
+			}
+		}
+		return found, missing
+	}
+	if userEnablement != nil {
+		overview.FoundUserServiceEnablement.EnabledUnits, overview.MissingUserServiceEnablement.EnabledUnits = splitUnits(userEnablement.EnabledUnits)
+		overview.FoundUserServiceEnablement.MaskedUnits, overview.MissingUserServiceEnablement.MaskedUnits = splitUnits(userEnablement.MaskedUnits)
 	}
 	return overview, nil
 }
@@ -2868,48 +2930,26 @@ func installModeDisabledSystemServices(snapst *SnapState, currentInfo *snap.Info
 	return svcsToDisable
 }
 
-// installModeDisabledUserServices returns a map of currently active users
-// with user services that have been marked for 'install-mode: disable', which
-// were not already disabled for each of the active users.
-// The reason we are doing this only for users currently logged in, is because we
-// do a best-effort handling of user services - we can only query the user service
-// agent for users that have it running.
-func installModeDisabledUserServices(snapst *SnapState, currentInfo *snap.Info, prevCurrentSvcs map[string]bool) (map[int][]string, error) {
-	availableUids, err := clientutil.AvailableUserSessions()
-	if err != nil {
-		return nil, err
-	}
-
-	enabledByHookSvcs := make(map[int]map[string]bool)
-	for uid, svcs := range snapst.UserServicesEnabledByHooks {
-		enabledByHookSvcs[uid] = make(map[string]bool)
-		for _, svcName := range svcs {
-			enabledByHookSvcs[uid][svcName] = true
-		}
-	}
-
-	svcsToDisable := make(map[int][]string)
+// installModeDisabledUserServices returns newly introduced user services marked
+// with 'install-mode: disable'. User service installation mode controls global
+// enablement and does not depend on which users happen to be logged in.
+func installModeDisabledUserServices(currentInfo *snap.Info, prevCurrentSvcs map[string]bool) (svcsToDisable []string) {
 	for _, svc := range currentInfo.Services() {
 		if svc.DaemonScope != snap.UserDaemon {
 			continue
 		}
 
 		if svc.InstallMode == "disable" && !prevCurrentSvcs[svc.Name] {
-			// determine if it was enabled for the any of the users
-			for _, uid := range availableUids {
-				if len(enabledByHookSvcs[uid]) == 0 || !enabledByHookSvcs[uid][svc.Name] {
-					svcsToDisable[uid] = append(svcsToDisable[uid], svc.Name)
-				}
-			}
+			svcsToDisable = append(svcsToDisable, svc.Name)
 		}
 	}
-	return svcsToDisable, nil
+	return svcsToDisable
 }
 
 // installModeDisabledServices returns what services with
 // "install-mode: disabled" should be disabled. Only services
 // seen for the first time are considered.
-func installModeDisabledServices(st *state.State, snapst *SnapState, currentInfo *snap.Info) (sysSvcsToDisable []string, usrSvcsToDisable map[int][]string, err error) {
+func installModeDisabledServices(st *state.State, snapst *SnapState, currentInfo *snap.Info) (sysSvcsToDisable, usrSvcsToDisable []string, err error) {
 	// find what services the previous snap had
 	prevCurrentSvcs := map[string]bool{}
 	if psi := snapst.previousSideInfo(); psi != nil {
@@ -2930,10 +2970,7 @@ func installModeDisabledServices(st *state.State, snapst *SnapState, currentInfo
 	// do not need special handling. They are either still disabled
 	// or something has enabled them and then they should stay enabled.
 	sysSvcsToDisable = installModeDisabledSystemServices(snapst, currentInfo, prevCurrentSvcs)
-	usrSvcsToDisable, err = installModeDisabledUserServices(snapst, currentInfo, prevCurrentSvcs)
-	if err != nil {
-		return nil, nil, err
-	}
+	usrSvcsToDisable = installModeDisabledUserServices(currentInfo, prevCurrentSvcs)
 	return sysSvcsToDisable, usrSvcsToDisable, nil
 }
 
@@ -2971,7 +3008,9 @@ func (m *SnapManager) startSnapServices(t *state.Task, _ *tomb.Tomb) error {
 	// snapst for persistent storage
 	missingSvcsOverview, err := missingDisabledServices(
 		snapst.LastActiveDisabledServices,
-		snapst.LastActiveDisabledUserServices,
+		snapst.LastActiveDisabledGlobalUserServices,
+		snapst.LegacyLastActiveDisabledUserServices,
+		snapst.LastActiveUserServiceEnablement,
 		currentInfo)
 	if err != nil {
 		return err
@@ -2985,28 +3024,49 @@ func (m *SnapManager) startSnapServices(t *state.Task, _ *tomb.Tomb) error {
 
 	// append the system services that should be disabled (i.e those that were not enabled by hooks)
 	missingSvcsOverview.FoundSystemServices = append(missingSvcsOverview.FoundSystemServices, sysSvcsToDisableFromInstallMode...)
-	// merge user services disabled by hooks
-	for uid, svcs := range usrSvcsToDisableFromInstallMode {
-		missingSvcsOverview.FoundUserServices[uid] = append(missingSvcsOverview.FoundUserServices[uid], svcs...)
+	missingSvcsOverview.FoundGlobalUserServices = append(missingSvcsOverview.FoundGlobalUserServices, usrSvcsToDisableFromInstallMode...)
+	// Legacy per-user disabled state also suppressed global enablement. Keep
+	// doing that until an authoritative global query replaces the old state.
+	for _, serviceNames := range missingSvcsOverview.LegacyFoundDisabledUserServices {
+		missingSvcsOverview.FoundGlobalUserServices = append(missingSvcsOverview.FoundGlobalUserServices, serviceNames...)
+	}
+	for uid, serviceNames := range snapst.UserServicesEnabledByHooks {
+		for _, serviceName := range serviceNames {
+			app := currentInfo.Apps[serviceName]
+			if app == nil || app.DaemonScope != snap.UserDaemon {
+				continue
+			}
+			service, activators := wrappers.SnapServiceUnits(app)
+			units := activators
+			if len(units) == 0 {
+				units = []string{service}
+			}
+			missingSvcsOverview.FoundUserServiceEnablement.EnabledUnits = mergeUserServiceEnablement(
+				missingSvcsOverview.FoundUserServiceEnablement,
+				&wrappers.UserServiceEnablement{EnabledUnits: map[int][]string{uid: units}},
+			).EnabledUnits
+		}
 	}
 
 	// append system services that were disabled by hooks (they should not get re-enabled)
 	missingSvcsOverview.FoundSystemServices = append(missingSvcsOverview.FoundSystemServices, snapst.ServicesDisabledByHooks...)
 	// merge user services disabled by hooks
-	for uid, svcs := range snapst.UserServicesDisabledByHooks {
-		missingSvcsOverview.FoundUserServices[uid] = append(missingSvcsOverview.FoundUserServices[uid], svcs...)
+	for _, svcs := range snapst.UserServicesDisabledByHooks {
+		missingSvcsOverview.FoundGlobalUserServices = append(missingSvcsOverview.FoundGlobalUserServices, svcs...)
 	}
 
 	// save the current last-active-disabled-services before we re-write it in case we
 	// need to undo this
 	t.Set("old-last-active-disabled-services", snapst.LastActiveDisabledServices)
-	t.Set("old-last-active-disabled-user-services", snapst.LastActiveDisabledUserServices)
+	t.Set("old-last-active-disabled-global-user-services", snapst.LastActiveDisabledGlobalUserServices)
+	t.Set("old-last-active-user-service-enablement", snapst.LastActiveUserServiceEnablement)
 
 	// commit the missing services to state so when we unlink this revision and
 	// go to a different revision with potentially different service names, the
 	// currently missing service names will be re-disabled if they exist later
 	snapst.LastActiveDisabledServices = missingSvcsOverview.MissingSystemServices
-	snapst.LastActiveDisabledUserServices = missingSvcsOverview.MissingUserServices
+	snapst.LastActiveDisabledGlobalUserServices = missingSvcsOverview.MissingGlobalUserServices
+	snapst.LastActiveUserServiceEnablement = missingSvcsOverview.MissingUserServiceEnablement
 
 	// reset services tracked by operations from hooks
 	snapst.ServicesDisabledByHooks = nil
@@ -3022,9 +3082,9 @@ func (m *SnapManager) startSnapServices(t *state.Task, _ *tomb.Tomb) error {
 
 	st.Unlock()
 	err = m.backend.StartServices(svcs, &wrappers.DisabledServices{
-		SystemServices: missingSvcsOverview.FoundSystemServices,
-		UserServices:   missingSvcsOverview.FoundUserServices,
-	}, pb, perfTimings)
+		SystemServices:     missingSvcsOverview.FoundSystemServices,
+		GlobalUserServices: missingSvcsOverview.FoundGlobalUserServices,
+	}, missingSvcsOverview.FoundUserServiceEnablement, pb, perfTimings)
 	st.Lock()
 
 	return err
@@ -3050,14 +3110,29 @@ func (m *SnapManager) undoStartSnapServices(t *state.Task, _ *tomb.Tomb) error {
 
 	var oldLastActiveDisabledServices []string
 	var oldLastActiveDisabledUserServices map[int][]string
+	hasOldLastActiveDisabledUserServices := false
+	var oldLastActiveDisabledGlobalUserServices []string
+	var oldLastActiveUserServiceEnablement *wrappers.UserServiceEnablement
 	if err := t.Get("old-last-active-disabled-services", &oldLastActiveDisabledServices); err != nil && !errors.Is(err, state.ErrNoState) {
 		return err
 	}
-	if err := t.Get("old-last-active-disabled-user-services", &oldLastActiveDisabledUserServices); err != nil && !errors.Is(err, state.ErrNoState) {
+	if err := t.Get(oldLastActiveDisabledUserServicesKey, &oldLastActiveDisabledUserServices); err == nil {
+		hasOldLastActiveDisabledUserServices = true
+	} else if !errors.Is(err, state.ErrNoState) {
+		return err
+	}
+	if err := t.Get("old-last-active-disabled-global-user-services", &oldLastActiveDisabledGlobalUserServices); err != nil && !errors.Is(err, state.ErrNoState) {
+		return err
+	}
+	if err := t.Get("old-last-active-user-service-enablement", &oldLastActiveUserServiceEnablement); err != nil && !errors.Is(err, state.ErrNoState) {
 		return err
 	}
 	snapst.LastActiveDisabledServices = oldLastActiveDisabledServices
-	snapst.LastActiveDisabledUserServices = oldLastActiveDisabledUserServices
+	if hasOldLastActiveDisabledUserServices {
+		snapst.LegacyLastActiveDisabledUserServices = oldLastActiveDisabledUserServices
+	}
+	snapst.LastActiveDisabledGlobalUserServices = oldLastActiveDisabledGlobalUserServices
+	snapst.LastActiveUserServiceEnablement = oldLastActiveUserServiceEnablement
 
 	Set(st, snapsup.InstanceName(), snapst)
 
@@ -3071,7 +3146,7 @@ func (m *SnapManager) undoStartSnapServices(t *state.Task, _ *tomb.Tomb) error {
 
 	// stop the services
 	st.Unlock()
-	err = m.backend.StopServices(svcs, nil, nil, stopReason, NullUndoer, progress.Null, perfTimings)
+	err = m.backend.StopServices(svcs, nil, nil, nil, stopReason, NullUndoer, progress.Null, perfTimings)
 	st.Lock()
 	if err != nil {
 		return err
@@ -3159,7 +3234,12 @@ func (m *SnapManager) stopSnapServices(t *state.Task, _ *tomb.Tomb) (retErr erro
 	}
 
 	// stop the services
-	err = m.backend.StopServices(svcs, rmSvcs, disabledServices, stopReason, undoerUnlocked, pb, perfTimings)
+	userServiceEnablement, err := m.queryUserServiceEnablement(currentInfo, disabledServices.GlobalUserServices)
+	if err != nil {
+		return err
+	}
+
+	err = m.backend.StopServices(svcs, rmSvcs, disabledServices, userServiceEnablement, stopReason, undoerUnlocked, pb, perfTimings)
 	if err != nil {
 		return err
 	}
@@ -3169,9 +3249,11 @@ func (m *SnapManager) stopSnapServices(t *state.Task, _ *tomb.Tomb) (retErr erro
 
 	// for undo
 	t.Set("old-last-active-disabled-services", snapst.LastActiveDisabledServices)
-	t.Set("old-last-active-disabled-user-services", snapst.LastActiveDisabledUserServices)
+	t.Set("old-last-active-disabled-global-user-services", snapst.LastActiveDisabledGlobalUserServices)
+	t.Set("old-last-active-user-service-enablement", snapst.LastActiveUserServiceEnablement)
 	// undo could queryDisabledServices, but this avoids it
 	t.Set("disabled-services", disabledServices)
+	t.Set("user-service-enablement", userServiceEnablement)
 
 	// add to the disabled services list in snapst services which were disabled
 	// for usage across changes like in reverting and enabling after being
@@ -3183,15 +3265,11 @@ func (m *SnapManager) stopSnapServices(t *state.Task, _ *tomb.Tomb) (retErr erro
 		snapst.LastActiveDisabledServices,
 		disabledServices.SystemServices...,
 	)
-	// and merge the two user-services maps...
-	if len(snapst.LastActiveDisabledUserServices) > 0 {
-		for uid, svcs := range disabledServices.UserServices {
-			snapst.LastActiveDisabledUserServices[uid] = append(snapst.LastActiveDisabledUserServices[uid], svcs...)
-		}
-	} else {
-		snapst.LastActiveDisabledUserServices = disabledServices.UserServices
-	}
-
+	snapst.LastActiveDisabledGlobalUserServices = append(
+		snapst.LastActiveDisabledGlobalUserServices,
+		disabledServices.GlobalUserServices...,
+	)
+	snapst.LastActiveUserServiceEnablement = mergeUserServiceEnablement(snapst.LastActiveUserServiceEnablement, userServiceEnablement)
 	// reset services tracked by operations from hooks
 	snapst.ServicesDisabledByHooks = nil
 	snapst.ServicesEnabledByHooks = nil
@@ -3225,23 +3303,49 @@ func (m *SnapManager) undoStopSnapServices(t *state.Task, _ *tomb.Tomb) error {
 
 	var oldLastActiveDisabledServices []string
 	var oldLastActiveDisabledUserServices map[int][]string
+	hasOldLastActiveDisabledUserServices := false
+	var oldLastActiveDisabledGlobalUserServices []string
+	var oldLastActiveUserServiceEnablement *wrappers.UserServiceEnablement
 	if err := t.Get("old-last-active-disabled-services", &oldLastActiveDisabledServices); err != nil && !errors.Is(err, state.ErrNoState) {
 		return err
 	}
-	if err := t.Get("old-last-active-disabled-user-services", &oldLastActiveDisabledUserServices); err != nil && !errors.Is(err, state.ErrNoState) {
+	if err := t.Get(oldLastActiveDisabledUserServicesKey, &oldLastActiveDisabledUserServices); err == nil {
+		hasOldLastActiveDisabledUserServices = true
+	} else if !errors.Is(err, state.ErrNoState) {
+		return err
+	}
+	if err := t.Get("old-last-active-disabled-global-user-services", &oldLastActiveDisabledGlobalUserServices); err != nil && !errors.Is(err, state.ErrNoState) {
+		return err
+	}
+	if err := t.Get("old-last-active-user-service-enablement", &oldLastActiveUserServiceEnablement); err != nil && !errors.Is(err, state.ErrNoState) {
 		return err
 	}
 	snapst.LastActiveDisabledServices = oldLastActiveDisabledServices
-	snapst.LastActiveDisabledUserServices = oldLastActiveDisabledUserServices
+	if hasOldLastActiveDisabledUserServices {
+		snapst.LegacyLastActiveDisabledUserServices = oldLastActiveDisabledUserServices
+	}
+	snapst.LastActiveDisabledGlobalUserServices = oldLastActiveDisabledGlobalUserServices
+	snapst.LastActiveUserServiceEnablement = oldLastActiveUserServiceEnablement
 	Set(st, snapsup.InstanceName(), snapst)
 
 	var disabledServices wrappers.DisabledServices
 	if err := t.Get("disabled-services", &disabledServices); err != nil && !errors.Is(err, state.ErrNoState) {
 		return err
 	}
+	var userServiceEnablement wrappers.UserServiceEnablement
+	hasUserServiceEnablement := true
+	if err := t.Get("user-service-enablement", &userServiceEnablement); errors.Is(err, state.ErrNoState) {
+		hasUserServiceEnablement = false
+	} else if err != nil {
+		return err
+	}
+	var userServiceEnablementPtr *wrappers.UserServiceEnablement
+	if hasUserServiceEnablement {
+		userServiceEnablementPtr = &userServiceEnablement
+	}
 
 	st.Unlock()
-	err = m.backend.StartServices(svcs, &disabledServices, progress.Null, perfTimings)
+	err = m.backend.StartServices(svcs, &disabledServices, userServiceEnablementPtr, progress.Null, perfTimings)
 	st.Lock()
 	if err != nil {
 		return err
@@ -3337,7 +3441,7 @@ func (m *SnapManager) doKillSnapApps(t *state.Task, _ *tomb.Tomb) (retErr error)
 
 	// Make sure snap services are stopped because they may have started through snapctl
 	// TODO: replace TODOUndoer with an UndoTracker for non-remove reason
-	err = m.backend.StopServices(svcs, nil, nil, snap.ServiceStopReason(reason), TODOUndoer, pb, perfTimings)
+	err = m.backend.StopServices(svcs, nil, nil, nil, snap.ServiceStopReason(reason), TODOUndoer, pb, perfTimings)
 	if err != nil {
 		return err
 	}

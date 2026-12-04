@@ -226,19 +226,63 @@ func querySystemServiceStatusMany(sysd systemd.Systemd, apps []*snap.AppInfo, un
 	return svcsStatuses, nil
 }
 
-// QueryServiceStatusMany queries service statuses for all the provided apps. A list of system-service statuses
-// is returned, and a map detailing the statuses of services per logged in user.
-func QueryServiceStatusMany(apps []*snap.AppInfo, sysd systemd.Systemd) (sysSvcs []*ServiceStatus, userSvcs map[int][]*ServiceStatus, err error) {
+func queryGlobalUserServiceStatusMany(sysd systemd.Systemd, apps []*snap.AppInfo, units []string) ([]*ServiceStatus, error) {
+	if len(units) == 0 {
+		return nil, nil
+	}
+	unitStss, err := sysd.Status(units)
+	if err != nil {
+		return nil, err
+	}
+
+	unitStatusByName := make(map[string]*systemd.UnitStatus, len(unitStss))
+	for _, status := range unitStss {
+		unitStatusByName[status.Name] = status
+	}
+	var statuses []*ServiceStatus
+	for _, app := range apps {
+		if !app.IsService() || app.DaemonScope != snap.UserDaemon {
+			continue
+		}
+		service, activators := SnapServiceUnits(app)
+		status := &ServiceStatus{
+			name:        app.Name,
+			user:        true,
+			service:     unitStatusByName[service],
+			slotEnabled: serviceIsSlotActivated(app),
+		}
+		if len(activators) > 0 {
+			for _, activator := range activators {
+				status.activators = append(status.activators, unitStatusByName[activator])
+			}
+		}
+		statuses = append(statuses, status)
+	}
+	return statuses, nil
+}
+
+// QueryServiceStatusMany queries system service status and global user service
+// enablement for all provided apps.
+func QueryServiceStatusMany(apps []*snap.AppInfo, sysd, globalUserSysd systemd.Systemd) (sysSvcs, globalUserSvcs []*ServiceStatus, err error) {
 	sysUnits, usrUnits := appServiceUnitsMany(apps)
 	sysSvcs, err = querySystemServiceStatusMany(sysd, apps, sysUnits)
 	if err != nil {
 		return nil, nil, err
 	}
-	userSvcs, err = queryUserServiceStatusMany(apps, usrUnits)
-	if err != nil {
-		return nil, nil, err
+	if globalUserSysd != nil {
+		globalUserSvcs, err = queryGlobalUserServiceStatusMany(globalUserSysd, apps, usrUnits)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
-	return sysSvcs, userSvcs, nil
+	return sysSvcs, globalUserSvcs, nil
+}
+
+// QueryUserServiceStatusMany queries effective user service status for each
+// available user session.
+func QueryUserServiceStatusMany(apps []*snap.AppInfo) (map[int][]*ServiceStatus, error) {
+	_, usrUnits := appServiceUnitsMany(apps)
+	return queryUserServiceStatusMany(apps, usrUnits)
 }
 
 // SnapServiceUnits returns the service unit of the primary service, and a list

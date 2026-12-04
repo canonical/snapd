@@ -449,6 +449,7 @@ type ServiceUnitStatus struct {
 	Name             string   `json:"name"`
 	Names            []string `json:"names"`
 	Enabled          bool     `json:"enabled"`
+	UnitFileState    string   `json:"unit-file-state"`
 	Active           bool     `json:"active"`
 	Installed        bool     `json:"installed"`
 	NeedDaemonReload bool     `json:"needs-reload"`
@@ -461,6 +462,7 @@ func (us *ServiceUnitStatus) SystemdUnitStatus() *systemd.UnitStatus {
 		Name:             us.Name,
 		Names:            us.Names,
 		Enabled:          us.Enabled,
+		UnitFileState:    us.UnitFileState,
 		Active:           us.Active,
 		Installed:        us.Installed,
 		NeedDaemonReload: us.NeedDaemonReload,

@@ -309,6 +309,7 @@ func unitStatusToClientUnitStatus(units []*systemd.UnitStatus) []*client.Service
 			Name:             u.Name,
 			Names:            u.Names,
 			Enabled:          u.Enabled,
+			UnitFileState:    u.UnitFileState,
 			Active:           u.Active,
 			Installed:        u.Installed,
 			NeedDaemonReload: u.NeedDaemonReload,

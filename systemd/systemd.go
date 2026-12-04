@@ -769,7 +769,10 @@ type UnitStatus struct {
 	// aliases for the unit.
 	Names   []string
 	Enabled bool
-	Active  bool
+	// UnitFileState is the raw state reported by systemd, such as enabled,
+	// disabled, masked, or masked-runtime.
+	UnitFileState string
+	Active        bool
 	// Installed is false if the queried unit doesn't exist.
 	Installed bool
 	// NeedDaemonReload is true when systemd reports that the unit on disk
@@ -880,6 +883,7 @@ func (s *systemd) getUnitStatus(properties []string, unitNames []string) ([]*Uni
 		case "UnitFileState":
 			// "static" means it can't be disabled
 			cur.Enabled = v == "enabled" || v == "static"
+			cur.UnitFileState = v
 			cur.Installed = v != ""
 		case "Names":
 			// This list can include Alias names for a unit (but also includes Id)

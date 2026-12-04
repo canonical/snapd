@@ -8410,9 +8410,179 @@ func (s *snapmgrTestSuite) TestStopSnapServicesUndo(c *C) {
 	var disabled wrappers.DisabledServices
 	c.Check(t.Get("disabled-services", &disabled), IsNil)
 	c.Check(disabled, DeepEquals, wrappers.DisabledServices{
-		SystemServices: []string{"svc1"},
-		UserServices:   map[int][]string{},
+		SystemServices:        []string{"svc1"},
+		LegacyPerUserServices: map[int][]string{},
 	})
+}
+
+func (s *snapmgrTestSuite) TestStopSnapServicesPersistsGlobalAndPerUserState(c *C) {
+	s.state.Lock()
+	defer s.state.Unlock()
+
+	si := &snap.SideInfo{RealName: "hello-snap", SnapID: "hello-snap-id", Revision: snap.R(1)}
+	info := snaptest.MockSnap(c, `name: hello-snap
+version: 1
+apps:
+  sys:
+    daemon: simple
+  user:
+    daemon: simple
+    daemon-scope: user
+`, si)
+	userUnit := info.Apps["user"].ServiceName()
+	enablement := &wrappers.UserServiceEnablement{
+		EnabledUnits: map[int][]string{1000: {userUnit}},
+		MaskedUnits:  map[int][]string{1001: {userUnit}},
+	}
+	s.fakeBackend.servicesCurrentlyDisabled = []string{"sys"}
+	s.fakeBackend.globalUserServicesCurrentlyDisabled = []string{"user"}
+	s.fakeBackend.userServiceEnablement = enablement
+
+	snapstate.Set(s.state, "hello-snap", &snapstate.SnapState{
+		Active:   true,
+		Sequence: snapstatetest.NewSequenceFromSnapSideInfos([]*snap.SideInfo{si}),
+		Current:  si.Revision,
+		SnapType: "app",
+	})
+	snapstate.MockSnapReadInfo(snap.ReadInfo)
+
+	chg := s.state.NewChange("services", "")
+	t := s.state.NewTask("stop-snap-services", "")
+	t.Set("snap-setup", &snapstate.SnapSetup{SideInfo: si})
+	t.Set("stop-reason", snap.StopReasonDisable)
+	chg.AddTask(t)
+
+	s.settle(c)
+	c.Assert(chg.Err(), IsNil)
+	c.Assert(s.fakeBackend.ops, HasLen, 3)
+	c.Check(s.fakeBackend.ops[0].op, Equals, "current-snap-service-states")
+	c.Check(s.fakeBackend.ops[0].disabledServices, DeepEquals, []string{"sys"})
+	c.Check(s.fakeBackend.ops[0].disabledGlobalUserServices, DeepEquals, []string{"user"})
+	c.Check(s.fakeBackend.ops[1].op, Equals, "current-user-service-enablement")
+	c.Check(s.fakeBackend.ops[1].disabledGlobalUserServices, DeepEquals, []string{"user"})
+	c.Check(s.fakeBackend.ops[1].userServiceEnablement, DeepEquals, enablement)
+	c.Check(s.fakeBackend.ops[2].op, Equals, "stop-snap-services:disable")
+	c.Check(s.fakeBackend.ops[2].path, Equals, info.MountDir())
+	c.Check(s.fakeBackend.ops[2].services, DeepEquals, []string{"sys", "user"})
+	c.Check(s.fakeBackend.ops[2].disabledServices, DeepEquals, []string{"sys"})
+	c.Check(s.fakeBackend.ops[2].disabledGlobalUserServices, DeepEquals, []string{"user"})
+	c.Check(s.fakeBackend.ops[2].userServiceEnablement, DeepEquals, enablement)
+
+	var disabled wrappers.DisabledServices
+	c.Assert(t.Get("disabled-services", &disabled), IsNil)
+	c.Check(disabled.SystemServices, DeepEquals, []string{"sys"})
+	c.Check(disabled.GlobalUserServices, DeepEquals, []string{"user"})
+	var gotEnablement wrappers.UserServiceEnablement
+	c.Assert(t.Get("user-service-enablement", &gotEnablement), IsNil)
+	c.Check(&gotEnablement, DeepEquals, enablement)
+
+	var snapst snapstate.SnapState
+	c.Assert(snapstate.Get(s.state, "hello-snap", &snapst), IsNil)
+	c.Check(snapst.LastActiveDisabledServices, DeepEquals, []string{"sys"})
+	c.Check(snapst.LastActiveDisabledGlobalUserServices, DeepEquals, []string{"user"})
+	c.Check(snapst.LastActiveUserServiceEnablement, DeepEquals, enablement)
+}
+
+func (s *snapmgrTestSuite) TestUndoStopSnapServicesReadsLegacyTaskState(c *C) {
+	s.state.Lock()
+	defer s.state.Unlock()
+
+	si := &snap.SideInfo{RealName: "hello-snap", SnapID: "hello-snap-id", Revision: snap.R(1)}
+	snaptest.MockSnap(c, servicesSnap, si)
+	snapstate.Set(s.state, "hello-snap", &snapstate.SnapState{
+		Active:                               true,
+		Sequence:                             snapstatetest.NewSequenceFromSnapSideInfos([]*snap.SideInfo{si}),
+		Current:                              si.Revision,
+		SnapType:                             "app",
+		LegacyLastActiveDisabledUserServices: map[int][]string{1000: {"mutated"}},
+	})
+	snapstate.MockSnapReadInfo(snap.ReadInfo)
+
+	chg := s.state.NewChange("services", "")
+	t := s.state.NewTask("stop-snap-services", "")
+	t.Set("snap-setup", &snapstate.SnapSetup{SideInfo: si})
+	t.Set("old-last-active-disabled-user-services", map[int][]string{1000: {"svc2"}})
+	t.Set("disabled-services", &wrappers.DisabledServices{
+		LegacyPerUserServices: map[int][]string{1000: {"svc2"}},
+	})
+	chg.AddTask(t)
+	t.SetStatus(state.DoneStatus)
+	terr := s.state.NewTask("error-trigger", "provoking total undo")
+	terr.WaitFor(t)
+	terr.JoinLane(t.Lanes()[0])
+	chg.AddTask(terr)
+
+	s.settle(c)
+	c.Check(t.Status(), Equals, state.UndoneStatus)
+	startOp := s.fakeBackend.ops.First("start-snap-services")
+	c.Assert(startOp, NotNil)
+	c.Check(startOp.legacyDisabledUserServices, DeepEquals, map[int][]string{1000: {"svc2"}})
+	c.Check(startOp.userServiceEnablement, IsNil)
+
+	var snapst snapstate.SnapState
+	c.Assert(snapstate.Get(s.state, "hello-snap", &snapst), IsNil)
+	c.Check(snapst.LegacyLastActiveDisabledUserServices, DeepEquals, map[int][]string{1000: {"svc2"}})
+}
+
+func (s *snapmgrTestSuite) TestStopSnapServicesUndoRestoresGlobalAndPerUserState(c *C) {
+	s.state.Lock()
+	defer s.state.Unlock()
+
+	si := &snap.SideInfo{RealName: "hello-snap", SnapID: "hello-snap-id", Revision: snap.R(1)}
+	info := snaptest.MockSnap(c, `name: hello-snap
+version: 1
+apps:
+  sys:
+    daemon: simple
+  user:
+    daemon: simple
+    daemon-scope: user
+`, si)
+	userUnit := info.Apps["user"].ServiceName()
+	queriedEnablement := &wrappers.UserServiceEnablement{
+		EnabledUnits: map[int][]string{1000: {userUnit}},
+		MaskedUnits:  map[int][]string{1001: {userUnit}},
+	}
+	oldEnablement := &wrappers.UserServiceEnablement{
+		EnabledUnits: map[int][]string{2000: {"old.service"}},
+	}
+	s.fakeBackend.servicesCurrentlyDisabled = []string{"sys"}
+	s.fakeBackend.globalUserServicesCurrentlyDisabled = []string{"user"}
+	s.fakeBackend.userServiceEnablement = queriedEnablement
+
+	snapstate.Set(s.state, "hello-snap", &snapstate.SnapState{
+		Active:                               true,
+		Sequence:                             snapstatetest.NewSequenceFromSnapSideInfos([]*snap.SideInfo{si}),
+		Current:                              si.Revision,
+		SnapType:                             "app",
+		LastActiveDisabledServices:           []string{"old-system"},
+		LastActiveDisabledGlobalUserServices: []string{"old-user"},
+		LastActiveUserServiceEnablement:      oldEnablement,
+	})
+	snapstate.MockSnapReadInfo(snap.ReadInfo)
+
+	chg := s.state.NewChange("services", "")
+	t := s.state.NewTask("stop-snap-services", "")
+	t.Set("snap-setup", &snapstate.SnapSetup{SideInfo: si})
+	chg.AddTask(t)
+	terr := s.state.NewTask("error-trigger", "provoking total undo")
+	terr.WaitFor(t)
+	terr.JoinLane(t.Lanes()[0])
+	chg.AddTask(terr)
+
+	s.settle(c)
+	c.Check(t.Status(), Equals, state.UndoneStatus)
+	startOp := s.fakeBackend.ops.First("start-snap-services")
+	c.Assert(startOp, NotNil)
+	c.Check(startOp.disabledServices, DeepEquals, []string{"sys"})
+	c.Check(startOp.disabledGlobalUserServices, DeepEquals, []string{"user"})
+	c.Check(startOp.userServiceEnablement, DeepEquals, queriedEnablement)
+
+	var snapst snapstate.SnapState
+	c.Assert(snapstate.Get(s.state, "hello-snap", &snapst), IsNil)
+	c.Check(snapst.LastActiveDisabledServices, DeepEquals, []string{"old-system"})
+	c.Check(snapst.LastActiveDisabledGlobalUserServices, DeepEquals, []string{"old-user"})
+	c.Check(snapst.LastActiveUserServiceEnablement, DeepEquals, oldEnablement)
 }
 
 func (s *snapmgrTestSuite) TestStopSnapServicesErrInUndo(c *C) {
@@ -8778,10 +8948,10 @@ func (s *snapmgrTestSuite) TestInstallModeDisableFreshInstallEnabledByHookMixedS
 	op := s.fakeBackend.ops.First("start-snap-services")
 	c.Assert(op, Not(IsNil))
 	c.Check(op.disabledServices, DeepEquals, []string{"svc-disable-foo"})
-	c.Check(op.disabledUserServices, testutil.DeepUnsortedMatches, map[int][]string{
-		// Because it was enabled specifically for user 0, and the available users
-		// are 0 and 1000, then it must now be disabled just for 1000
-		1000: {"svc-disable-bar-user"},
+	c.Check(op.disabledGlobalUserServices, DeepEquals, []string{"svc-disable-bar-user"})
+	c.Assert(op.userServiceEnablement, NotNil)
+	c.Check(op.userServiceEnablement.EnabledUnits, testutil.DeepUnsortedMatches, map[int][]string{
+		0: {"snap.services-snap.svc-disable-bar-user.service"},
 	})
 }
 
