@@ -25,7 +25,6 @@ package assertstate
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/snapcore/snapd/asserts"
@@ -1426,32 +1425,6 @@ func ConfdbSchema(s *state.State, account, schemaName string) (*asserts.ConfdbSc
 	return as.(*asserts.ConfdbSchema), nil
 }
 
-// snapRevisionFromSnapIdAndRevision is a helper that searches for a snap revision in the database given
-// a snap ID, and a revision number. This is to be used in cases when the sha3 hash which is the primary key
-// for revision assertions is not known or we don't want to incur the cost to compute it.
-func snapRevisionFromSnapIdAndRevision(db asserts.RODatabase, snapId string, rev snap.Revision) (*asserts.SnapRevision, error) {
-	// TODO: Given we don't GC snap-revisions atm, the following db lookup
-	// might need to be optimized by GCing unused snap-revisions.
-	found, err := db.FindMany(asserts.SnapRevisionType, map[string]string{
-		"snap-id":       snapId,
-		"snap-revision": strconv.Itoa(rev.N),
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	// Despite the set (snap-id, snap-revision) not comprising a primary key for
-	// snap-revision assertions, none of the assertion backends currently support
-	// adding a revision with the same revision number for the same snap-id,
-	// therefore the check here should be redundant but we keep it to as a safeguard
-	// in case that behavior changes.
-	if len(found) > 1 {
-		return nil, fmt.Errorf("internal error: multiple snap-revision assertions found that match (snap-id=%s, snap-revision=%s)", snapId, rev)
-	}
-
-	return found[0].(*asserts.SnapRevision), nil
-}
-
 // ValidatedIntegrityData returns the integrity parameters found in the assertion
 // database for a specific snap's revision.
 //
@@ -1460,7 +1433,7 @@ func snapRevisionFromSnapIdAndRevision(db asserts.RODatabase, snapId string, rev
 func ValidatedIntegrityData(st *state.State, snapID string, rev snap.Revision) (*integrity.IntegrityDataParams, error) {
 	db := DB(st)
 
-	revAssertion, err := snapRevisionFromSnapIdAndRevision(db, snapID, rev)
+	revAssertion, err := snapasserts.FindSnapRevisionByID(db, snapID, rev)
 	if errors.Is(err, &asserts.NotFoundError{}) {
 		return nil, fmt.Errorf("%w: no snap-revision assertion found that matches (snap-id=%s, snap-revision=%s)", integrity.ErrNoIntegrityDataFoundInRevision, snapID, rev)
 	}
