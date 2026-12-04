@@ -1212,7 +1212,7 @@ func (f *fakeSnappyBackend) SetupSnap(snapFilePath string, instanceName naming.I
 	return snapType, &backend.InstallRecord{}, nil
 }
 
-func (f *fakeSnappyBackend) SetupKernelSnap(instanceName string, rev snap.Revision, currentComps []*snap.ComponentSideInfo, reason backend.SetupKernelReason, meter progress.Meter) error {
+func (f *fakeSnappyBackend) SetupKernelSnap(instanceName naming.InstanceName, rev snap.Revision, currentComps []*snap.ComponentSideInfo, reason backend.SetupKernelReason, meter progress.Meter) error {
 	meter.Notify("prepare-kernel-snap")
 	op := &fakeOp{
 		op: "prepare-kernel-snap",
@@ -1224,7 +1224,7 @@ func (f *fakeSnappyBackend) SetupKernelSnap(instanceName string, rev snap.Revisi
 	return nil
 }
 
-func (f *fakeSnappyBackend) RemoveKernelSnapSetup(instanceName string, rev snap.Revision, meter progress.Meter) error {
+func (f *fakeSnappyBackend) RemoveKernelSnapSetup(instanceName naming.InstanceName, rev snap.Revision, meter progress.Meter) error {
 	meter.Notify("remove-kernel-snap-setup")
 	f.appendOp(&fakeOp{
 		op: "remove-kernel-snap-setup",
@@ -1591,8 +1591,8 @@ func (f *fakeSnappyBackend) StopServices(svcs []*snap.AppInfo, rmSvcs map[string
 	return f.maybeErr(op)
 }
 
-func (f *fakeSnappyBackend) KillSnapApps(snapName string, reason snap.AppKillReason, tm timings.Measurer) error {
-	testLock, err := snaplock.OpenLock(snapName)
+func (f *fakeSnappyBackend) KillSnapApps(instanceName naming.InstanceName, reason snap.AppKillReason, tm timings.Measurer) error {
+	testLock, err := snaplock.OpenLock(instanceName.String())
 	if err != nil {
 		return err
 	}
@@ -1600,7 +1600,7 @@ func (f *fakeSnappyBackend) KillSnapApps(snapName string, reason snap.AppKillRea
 
 	op := &fakeOp{
 		op:   fmt.Sprintf("kill-snap-apps:%s", reason),
-		name: snapName,
+		name: instanceName.String(),
 		// Check if snap lock is held when terminating pids
 		snapLocked: testLock.TryLock() == osutil.ErrAlreadyLocked,
 	}
@@ -1810,19 +1810,19 @@ func (f *fakeSnappyBackend) RemoveSnapDir(s snap.PlaceInfo, otherInstances bool)
 	return f.maybeErr(op)
 }
 
-func (f *fakeSnappyBackend) DiscardSnapNamespace(snapName string) error {
+func (f *fakeSnappyBackend) DiscardSnapNamespace(instanceName naming.InstanceName) error {
 	op := &fakeOp{
 		op:   "discard-namespace",
-		name: snapName,
+		name: instanceName.String(),
 	}
 	f.appendOp(op)
 	return f.maybeErr(op)
 }
 
-func (f *fakeSnappyBackend) DiscardLockedSnapNamespace(snapName string) error {
+func (f *fakeSnappyBackend) DiscardLockedSnapNamespace(instanceName naming.InstanceName) error {
 	op := &fakeOp{
 		op:   "discard-namespace-locked",
-		name: snapName,
+		name: instanceName.String(),
 	}
 	f.appendOp(op)
 	return f.maybeErr(op)
@@ -1836,10 +1836,10 @@ func (f *fakeSnappyBackend) RemoveAllSnapAppArmorProfiles() error {
 	return f.maybeErr(op)
 }
 
-func (f *fakeSnappyBackend) RemoveSnapInhibitLock(snapName string, stateUnlocker runinhibit.Unlocker) error {
+func (f *fakeSnappyBackend) RemoveSnapInhibitLock(instanceName naming.InstanceName, stateUnlocker runinhibit.Unlocker) error {
 	op := &fakeOp{
 		op:   "remove-inhibit-lock",
-		name: snapName,
+		name: instanceName.String(),
 	}
 	f.appendOp(op)
 	return f.maybeErr(op)
@@ -1912,10 +1912,10 @@ func (f *fakeSnappyBackend) UpdateAliases(add []*backend.Alias, remove []*backen
 	return f.maybeErr(op)
 }
 
-func (f *fakeSnappyBackend) RemoveSnapAliases(snapName string) error {
+func (f *fakeSnappyBackend) RemoveSnapAliases(instanceName naming.InstanceName) error {
 	op := &fakeOp{
 		op:   "remove-snap-aliases",
-		name: snapName,
+		name: instanceName.String(),
 	}
 	f.appendOp(op)
 	return f.maybeErr(op)
@@ -1957,20 +1957,20 @@ func (f *fakeSnappyBackend) RunInhibitSnapForUnlink(info *snap.Info, hint runinh
 	return lock, err
 }
 
-func (f *fakeSnappyBackend) HideSnapData(snapName string) error {
-	op := &fakeOp{op: "hide-snap-data", name: snapName}
+func (f *fakeSnappyBackend) HideSnapData(instanceName naming.InstanceName) error {
+	op := &fakeOp{op: "hide-snap-data", name: instanceName.String()}
 	f.appendOp(op)
 	return f.maybeErr(op)
 }
 
-func (f *fakeSnappyBackend) UndoHideSnapData(snapName string) error {
-	op := &fakeOp{op: "undo-hide-snap-data", name: snapName}
+func (f *fakeSnappyBackend) UndoHideSnapData(instanceName naming.InstanceName) error {
+	op := &fakeOp{op: "undo-hide-snap-data", name: instanceName.String()}
 	f.appendOp(op)
 	return f.maybeErr(op)
 }
 
-func (f *fakeSnappyBackend) InitExposedSnapHome(snapName string, rev snap.Revision, opts *dirs.SnapDirOptions) (*backend.UndoInfo, error) {
-	op := &fakeOp{op: "init-exposed-snap-home", name: snapName, revno: rev}
+func (f *fakeSnappyBackend) InitExposedSnapHome(instanceName naming.InstanceName, rev snap.Revision, opts *dirs.SnapDirOptions) (*backend.UndoInfo, error) {
+	op := &fakeOp{op: "init-exposed-snap-home", name: instanceName.String(), revno: rev}
 	f.appendOp(op)
 	if err := f.maybeErr(op); err != nil {
 		return nil, err
@@ -1979,8 +1979,8 @@ func (f *fakeSnappyBackend) InitExposedSnapHome(snapName string, rev snap.Revisi
 	return &backend.UndoInfo{Created: []string{randutil.RandomString(10)}}, nil
 }
 
-func (f *fakeSnappyBackend) UndoInitExposedSnapHome(snapName string, undoInfo *backend.UndoInfo) error {
-	op := &fakeOp{op: "undo-init-exposed-snap-home", name: snapName, undoInfo: undoInfo}
+func (f *fakeSnappyBackend) UndoInitExposedSnapHome(instanceName naming.InstanceName, undoInfo *backend.UndoInfo) error {
+	op := &fakeOp{op: "undo-init-exposed-snap-home", name: instanceName.String(), undoInfo: undoInfo}
 	f.appendOp(op)
 	return f.maybeErr(op)
 }
