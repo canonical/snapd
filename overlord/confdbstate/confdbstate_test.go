@@ -1297,6 +1297,59 @@ func (s *confdbTestSuite) TestWriteConfdbFromSnapCreatesNewChange(c *C) {
 	s.checkSetConfdbChange(c, chg, hooks)
 }
 
+func (s *confdbTestSuite) TestWriteConfdbFromSnapDoesNotSaveRejectedWrite(c *C) {
+	s.state.Lock()
+	custodians := map[string]confdbHooks{"custodian-snap": allHooks}
+	s.setupConfdbScenario(c, custodians, []string{"test-snap"})
+
+	originalTx, err := confdbstate.NewTransaction(s.state, s.devAccID, "network")
+	c.Assert(err, IsNil)
+
+	chg := s.state.NewChange("test", "")
+	commitTask := s.state.NewTask("commit-confdb-tx", "")
+	commitTask.Set("confdb-transaction", originalTx)
+	chg.AddTask(commitTask)
+
+	hookTask := s.state.NewTask("run-hook", "")
+	chg.AddTask(hookTask)
+	setup := &hookstate.HookSetup{
+		Snap:     "test-snap",
+		Revision: snap.R(1),
+		Hook:     "change-view-setup",
+	}
+	mockHandler := hooktest.NewMockHandler()
+	hookTask.Set("tx-task", commitTask.ID())
+	s.state.Unlock()
+
+	ctx, err := hookstate.NewContext(hookTask, s.state, setup, mockHandler, "")
+	c.Assert(err, IsNil)
+
+	ctx.Lock()
+	view := s.dbSchema.View("setup-wifi")
+
+	err = confdbstate.WriteConfdbFromSnap(ctx, view, map[string]any{
+		"ssid": strings.Repeat("a", 1*1024*1024),
+	}, nil)
+	c.Assert(err, testutil.ErrorIs, &confdb.DatabagSizeError{})
+
+	// The hook handles the error and exits successfully.
+	c.Assert(ctx.Done(), IsNil)
+	ctx.Unlock()
+
+	s.state.Lock()
+	defer s.state.Unlock()
+
+	// The failed operation must not have been saved into the task's transaction.
+	tx, _, _, err := confdbstate.GetStoredTransaction(hookTask)
+	c.Assert(err, IsNil)
+	c.Assert(tx.AlteredPaths(), HasLen, 0)
+
+	// The subsequent commit succeeds since oversized databag was not
+	// persisted by OnDone.
+	err = tx.Commit(s.state, s.dbSchema.DatabagSchema)
+	c.Assert(err, IsNil)
+}
+
 func (s *confdbTestSuite) TestGetTransactionFromNonConfdbHookAddsConfdbTx(c *C) {
 	view := s.dbSchema.View("setup-wifi")
 
