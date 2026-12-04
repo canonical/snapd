@@ -459,6 +459,9 @@ backends:
             - ubuntu-26.04-64:
                   username: ubuntu
                   password: ubuntu
+            - ubuntu-26.10-64:
+                  username: ubuntu
+                  password: ubuntu
 
     qemu:
         memory: 4G
@@ -504,6 +507,9 @@ backends:
                   username: ubuntu
                   password: ubuntu
             - ubuntu-26.04-64:
+                  username: ubuntu
+                  password: ubuntu
+            - ubuntu-26.10-64:
                   username: ubuntu
                   password: ubuntu
             - debian-12-64:
@@ -584,6 +590,9 @@ backends:
                   username: root
                   password: root
             - ubuntu-26.04-64:
+                  username: root
+                  password: root
+            - ubuntu-26.10-64:
                   username: root
                   password: root
             - debian-12-64:
@@ -720,6 +729,22 @@ backends:
                   username: ubuntu
                   password: ubuntu
             - ubuntu-26.04-arm64:
+                  username: ubuntu
+                  password: ubuntu
+            # stonking
+            - ubuntu-26.10-amd64:
+                  username: ubuntu
+                  password: ubuntu
+            - ubuntu-26.10-ppc64el:
+                  username: ubuntu
+                  password: ubuntu
+            - ubuntu-26.10-armhf:
+                  username: ubuntu
+                  password: ubuntu
+            - ubuntu-26.10-s390x:
+                  username: ubuntu
+                  password: ubuntu
+            - ubuntu-26.10-arm64:
                   username: ubuntu
                   password: ubuntu
             # Debian Forky
