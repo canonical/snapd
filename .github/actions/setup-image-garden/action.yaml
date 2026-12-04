@@ -23,6 +23,26 @@ branding:
 runs:
     using: composite
     steps:
+        - name: Free disk space on the host
+          shell: bash
+          run: |
+            echo "::group::Free disk space"
+            echo "Disk usage before cleanup"
+            df -h /
+            # Remove the largest pre-installed toolchains that are not needed
+            # for running spread with image-garden (about 22GB in total). The
+            # VM images grow on the host disk and smaller runners otherwise run
+            # out of space.
+            sudo rm -rf \
+                /usr/local/lib/android \
+                /usr/share/swift \
+                /usr/share/dotnet || true
+            if command -v docker >/dev/null; then
+                sudo docker image prune --all --force >/dev/null || true
+            fi
+            echo "Disk usage after cleanup"
+            df -h /
+            echo "::endgroup::"
         - name: Inspect the host system
           shell: bash
           run: |
@@ -31,6 +51,8 @@ runs:
             uname -a
             echo "Available memory"
             free -m
+            echo "Available disk space"
+            df -h
             echo "Number of CPU cores"
             nproc
             echo "Group membership"
