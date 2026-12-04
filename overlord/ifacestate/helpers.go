@@ -735,9 +735,13 @@ func (m *InterfaceManager) setupSecurityByBackend(task *state.Task, appSets []*i
 }
 
 func (m *InterfaceManager) setupSnapSecurity(task *state.Task, appSet *interfaces.SnapAppSet, opts interfaces.ConfinementOptions, tm timings.Measurer) error {
+	return m.setupSnapSecurityFor(task, appSet, opts, interfaces.SnapSetupReasonOther, tm)
+}
+
+func (m *InterfaceManager) setupSnapSecurityFor(task *state.Task, appSet *interfaces.SnapAppSet, opts interfaces.ConfinementOptions, reason interfaces.SnapSetupCallReason, tm timings.Measurer) error {
 	sctxs := map[string]interfaces.SetupContext{
 		appSet.InstanceName().String(): {
-			Reason: interfaces.SnapSetupReasonOther,
+			Reason: reason,
 			// this is called only in the contexts where all backend effects
 			// are expected to be immediate
 			CanDelayEffects: false,
