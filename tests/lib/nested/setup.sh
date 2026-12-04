@@ -29,10 +29,19 @@ nested_prepare_ssh() {
 
 nested_setup_vm(){
     echo "Setting up the nested VM"
-    local modified
+    local modified use_proxy use_pkgproxy
     modified=0
 
+    use_proxy=0
+    use_pkgproxy=0
     if [ "${SNAPD_USE_PROXY:-}" = true ]; then
+        use_proxy=1
+    fi
+    if [ "${USE_PKGPROXY:-}" = true ] && [ -n "${PKGPROXY_URL:-}" ]; then
+        use_pkgproxy=1
+    fi
+
+    if [ "$use_proxy" = 1 ]; then
         echo "Configuring proxy on the nested VM"
         nested_no_proxy="${NO_PROXY},10.0.2.2"
 
@@ -61,23 +70,30 @@ nested_setup_vm(){
         remote.exec "echo NO_PROXY=$nested_no_proxy | sudo tee -a /etc/environment"
         remote.exec "echo no_proxy=$nested_no_proxy | sudo tee -a /etc/environment"
         remote.exec "echo SNAPD_USE_PROXY=$SNAPD_USE_PROXY | sudo tee -a /etc/environment"
+    fi
 
-        # Configure snapd to use the proxy
+    if [ "$use_proxy" = 1 ] || [ "$use_pkgproxy" = 1 ]; then
         remote.retry -n 10 --wait 3 "systemctl is-enabled snapd"
         remote.exec "sudo systemctl stop snapd.service snapd.socket"
         remote.exec "sudo mkdir -p /etc/systemd/system/snapd.service.d"
-        remote.exec "echo [Service] | sudo tee /etc/systemd/system/snapd.service.d/proxy.conf"
-        remote.exec "echo Environment=HTTPS_PROXY=$HTTPS_PROXY HTTP_PROXY=$HTTP_PROXY https_proxy=$HTTPS_PROXY http_proxy=$HTTP_PROXY NO_PROXY=$nested_no_proxy no_proxy=$nested_no_proxy SNAPD_USE_PROXY=$SNAPD_USE_PROXY | sudo tee -a /etc/systemd/system/snapd.service.d/proxy.conf"
 
-        # Configure snapd to use the pkgproxy
-        if [ "${USE_PKGPROXY:-}" = true ] && [ -n "${PKGPROXY_URL:-}" ]; then
-            remote.exec "echo [Service] | sudo tee /etc/systemd/system/snapd.service.d/pkgproxy.conf"
-            remote.exec "echo Environment=SNAPPY_FORCE_API_URL=$PKGPROXY_URL | sudo tee -a /etc/systemd/system/snapd.service.d/pkgproxy.conf"
+        # Configure snapd to use the proxy
+        if [ "$use_proxy" = 1 ]; then
+            remote.exec "echo [Service] | sudo tee /etc/systemd/system/snapd.service.d/proxy.conf"
+            remote.exec "echo Environment=HTTPS_PROXY=$HTTPS_PROXY HTTP_PROXY=$HTTP_PROXY https_proxy=$HTTPS_PROXY http_proxy=$HTTP_PROXY NO_PROXY=$nested_no_proxy no_proxy=$nested_no_proxy SNAPD_USE_PROXY=$SNAPD_USE_PROXY | sudo tee -a /etc/systemd/system/snapd.service.d/proxy.conf"
+        fi
+
+        # Configure snapd to use the pkgproxy. The 00- prefix makes this
+        # drop-in sort first, so that any other drop-in setting
+        # SNAPPY_FORCE_API_URL, such as the one for the fake store, wins.
+        if [ "$use_pkgproxy" = 1 ]; then
+            remote.exec "echo [Service] | sudo tee /etc/systemd/system/snapd.service.d/00-pkgproxy.conf"
+            remote.exec "echo Environment=SNAPPY_FORCE_API_URL=$PKGPROXY_URL | sudo tee -a /etc/systemd/system/snapd.service.d/00-pkgproxy.conf"
         fi
         remote.exec "sudo systemctl daemon-reload"
         remote.exec "sudo systemctl start snapd.service snapd.socket"
         modified=1
-        echo "Proxy configuration added to the nested VM"
+        echo "snapd configuration added to the nested VM"
     fi
 
     if [ -n "${NTP_SERVER:-}" ]; then
