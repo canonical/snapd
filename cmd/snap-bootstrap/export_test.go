@@ -30,6 +30,7 @@ import (
 	gadgetInstall "github.com/snapcore/snapd/gadget/install"
 	"github.com/snapcore/snapd/secboot"
 	"github.com/snapcore/snapd/seed"
+	"github.com/snapcore/snapd/snap"
 	"github.com/snapcore/snapd/snap/integrity"
 	"github.com/snapcore/snapd/testutil"
 	"github.com/snapcore/snapd/timings"
@@ -54,6 +55,11 @@ var (
 type OverlayFsOptions = overlayFsOptions
 type DmVerityOptions = dmVerityOptions
 type SystemdMountOptions = systemdMountOptions
+
+func RunBootSnapIntegrity(model *asserts.Model, label, root string, mounts map[snap.Type]snap.PlaceInfo) (map[snap.Type]*integrity.IntegrityDataParams, error) {
+	mst := initramfsMountsState{mode: "run"}
+	return mst.runBootSnapIntegrity(model, label, root, mounts)
+}
 
 type DiskUnlockState = diskUnlockState
 

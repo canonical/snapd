@@ -537,6 +537,7 @@ func (s *baseInitramfsMountsSuite) setupSeedGeneric(c *C, modelAssertTime time.T
 
 	// now create a minimal uc20+ seed dir with snaps/assertions
 	testSeed := &seedtest.TestingSeed20{SeedDir: s.seedDir}
+	s.TestingSeed20 = testSeed
 	testSeed.SetupAssertSigning("canonical")
 	restore := seed.MockTrusted(testSeed.StoreSigning.Trusted)
 	s.AddCleanup(restore)
