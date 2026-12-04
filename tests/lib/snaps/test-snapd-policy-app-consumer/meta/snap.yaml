@@ -65,9 +65,9 @@ apps:
   docker-support:
     command: bin/run
     plugs: [ docker-support ]
-  easyanticheat-support:
+  easyanticheat:
     command: bin/run
-    plugs: [ easyanticheat-support ]
+    plugs: [ easyanticheat ]
   fpga:
     command: bin/run
     plugs: [ fpga ]
