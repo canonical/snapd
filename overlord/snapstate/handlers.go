@@ -1381,14 +1381,19 @@ func (m *SnapManager) undoUnlinkCurrentSnap(t *state.Task, _ *tomb.Tomb) error {
 	if err != nil {
 		return err
 	}
+
+	// Mark as active again before updating the boot env, so snapd state stays
+	// consistent with the re-linked snap even if setting next boot fails (e.g.
+	// on a corrupt boot env). Otherwise Active is left unpersisted, leaving the
+	// snap linked as current on disk but marked disabled. This being an undo
+	// path, we should try to leave the system in a usable state.
+	Set(st, snapsup.InstanceName(), snapst)
+
 	isUndo := true
 	reboot, err := m.backend.MaybeSetNextBoot(oldInfo, deviceCtx, isUndo)
 	if err != nil {
 		return err
 	}
-
-	// mark as active again
-	Set(st, snapsup.InstanceName(), snapst)
 
 	// Notify link snap participants about link changes.
 	notifyLinkParticipants(t, snapsup)
