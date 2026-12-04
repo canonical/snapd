@@ -85,8 +85,6 @@ func (s *easyAntiCheatInterfaceSuite) TestAppArmorSpec(c *C) {
 	snippet := spec.SnippetForTag("snap.consumer.app")
 	c.Check(snippet, testutil.Contains, "/var/lib/easyanticheat_eos/** r,")
 	c.Check(snippet, testutil.Contains, `unix (connect, send, receive) type=seqpacket peer=(label=unconfined, addr="@easyanticheat_eos"),`)
-	c.Check(snippet, testutil.Contains, "/sys/kernel/security/lockdown r,")
-	c.Check(snippet, testutil.Contains, "@{PROC}/sys/kernel/tainted r,")
 }
 
 func (s *easyAntiCheatInterfaceSuite) TestMountSpec(c *C) {

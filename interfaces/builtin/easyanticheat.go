@@ -44,19 +44,10 @@ const easyAntiCheatConnectedPlugAppArmor = `
 
 # State written by the service setup; read to check that the service is
 # installed and that the user is authorized to use it.
-/var/lib/easyanticheat_eos/ r,
 /var/lib/easyanticheat_eos/** r,
 
 # The service listens on an abstract socket created by systemd.
 unix (connect, send, receive) type=seqpacket peer=(label=unconfined, addr="@easyanticheat_eos"),
-
-# Easy Anti-Cheat requires some kernel hardening to be in place and protected
-# games check for it before launching. These only report system state.
-/sys/kernel/iommu_groups/{,**} r,
-/sys/kernel/security/lockdown r,
-/sys/kernel/security/lsm r,
-@{PROC}/sys/kernel/kexec_load_disabled r,
-@{PROC}/sys/kernel/tainted r,
 
 # Container detection by the service setup and the game.
 owner @{PROC}/@{pid}/uid_map r,
