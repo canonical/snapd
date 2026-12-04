@@ -35,6 +35,7 @@ runs:
             # out of space.
             sudo rm -rf \
                 /usr/local/lib/android \
+                /usr/share/swift \
                 /usr/share/dotnet || true
             if command -v docker >/dev/null; then
                 sudo docker image prune --all --force >/dev/null || true
