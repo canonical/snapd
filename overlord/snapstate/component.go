@@ -113,7 +113,13 @@ func InstallComponents(
 		return nil, err
 	}
 
-	snapUserID, err := userIDForSnap(st, &snapst, opts.UserID)
+	return installComponents(st, &snapst, info, compsups, opts)
+}
+
+// installComponents builds component task chains with shared security profile
+// and kernel-module preparation tasks. All components must belong to info.
+func installComponents(st *state.State, snapst *SnapState, info *snap.Info, compsups []ComponentSetup, opts Options) ([]*state.TaskSet, error) {
+	snapUserID, err := userIDForSnap(st, snapst, opts.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +127,7 @@ func InstallComponents(
 	// TODO: assess if there are other flags we need to copy from the current
 	// snap's set of flags. we know that just adding components should not
 	// impact confinement of the snap itself.
-	copyConfinementFlagsFromSnapState(&opts.Flags, &snapst)
+	copyConfinementFlagsFromSnapState(&opts.Flags, snapst)
 
 	snapsup := SnapSetup{
 		Base:                        info.Base,
@@ -141,7 +147,7 @@ func InstallComponents(
 	setupSecurity.Set("snap-setup", snapsup)
 
 	var kmodSetup *state.Task
-	if requiresKmodSetup(&snapst, compsups) {
+	if requiresKmodSetup(snapst, compsups) {
 		kmodSetup = st.NewTask("prepare-kernel-modules-components", fmt.Sprintf(
 			i18n.G("Prepare kernel-modules components for %q%s"), info.InstanceName(), info.Revision,
 		))
@@ -161,7 +167,7 @@ func InstallComponents(
 		// the component task chains. this results in multiple parallel tasks
 		// (one per component) that have synchronization points at the
 		// setupSecurity and kmodSetup tasks.
-		cts, err := doInstallComponent(st, &snapst, compsup, &snapsup, setupSecurity, setupSecurity, kmodSetup, opts.ConflictOptions)
+		cts, err := doInstallComponent(st, snapst, compsup, &snapsup, setupSecurity, setupSecurity, kmodSetup, opts.ConflictOptions)
 		if err != nil {
 			return nil, err
 		}
@@ -348,10 +354,6 @@ func InstallComponentPath(st *state.State, csi *snap.ComponentSideInfo, info *sn
 		return nil, err
 	}
 
-	// TODO:COMPS: instead of doing this, we should convert this function to
-	// operate on multiple components so that it works like InstallComponents.
-	// this would improve performance, especially in the case of kernel module
-	// components.
 	begin, err := cts.ts.Edge(BeginEdge)
 	if err != nil {
 		return nil, fmt.Errorf("internal error: cannot find begin edge on component install task set: %v", err)
@@ -363,6 +365,50 @@ func InstallComponentPath(st *state.State, csi *snap.ComponentSideInfo, info *sn
 	cts.ts.JoinLane(generateLane(st, opts))
 
 	return cts.ts, nil
+}
+
+// InstallComponentPaths installs local component files for an already installed
+// snap. All components must belong to info. Security profiles are generated for
+// the whole batch before any of the components are linked or their install or
+// post-refresh hooks run.
+// The state must be locked by the caller.
+func InstallComponentPaths(st *state.State, components []PathComponent, info *snap.Info, opts Options) ([]*state.TaskSet, error) {
+	if err := opts.setDefaultLane(st); err != nil {
+		return nil, err
+	}
+	if err := setDefaultSnapstateOptions(st, &opts); err != nil {
+		return nil, err
+	}
+
+	var snapst SnapState
+	if err := Get(st, info.InstanceName(), &snapst); err != nil {
+		if errors.Is(err, state.ErrNoState) {
+			return nil, &snap.NotInstalledError{Snap: info.InstanceName().String()}
+		}
+		return nil, err
+	}
+
+	compsups := make([]ComponentSetup, 0, len(components))
+	for _, comp := range components {
+		compInfo, _, err := backend.OpenComponentFile(comp.Path, info, comp.SideInfo)
+		if err != nil {
+			return nil, err
+		}
+		compsups = append(compsups, ComponentSetup{
+			CompSideInfo: comp.SideInfo,
+			CompType:     compInfo.Type,
+			CompPath:     comp.Path,
+			ComponentInstallFlags: ComponentInstallFlags{
+				RemoveComponentPath: true,
+			},
+		})
+	}
+
+	if err := checkComponentsDiskSpace(st, "install", &snapst, compsups); err != nil {
+		return nil, err
+	}
+
+	return installComponents(st, &snapst, info, compsups, opts)
 }
 
 type ComponentInstallFlags struct {

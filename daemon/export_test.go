@@ -325,12 +325,8 @@ func MockSnapstateInstallPathMany(f func(context.Context, *state.State, []*snap.
 	}
 }
 
-func MockSnapstateInstallComponentPath(f func(st *state.State, csi *snap.ComponentSideInfo, info *snap.Info, path string, opts snapstate.Options) (*state.TaskSet, error)) func() {
-	old := snapstateInstallComponentPath
-	snapstateInstallComponentPath = f
-	return func() {
-		snapstateInstallComponentPath = old
-	}
+func MockSnapstateInstallComponentPaths(f func(st *state.State, components []snapstate.PathComponent, info *snap.Info, opts snapstate.Options) ([]*state.TaskSet, error)) func() {
+	return testutil.Mock(&snapstateInstallComponentPaths, f)
 }
 
 func MockSnapstateResolveValSetEnforcementError(f func(context.Context, *state.State, *snapasserts.ValidationSetsValidationError, map[string]int, int) ([]*state.TaskSet, []string, error)) func() {

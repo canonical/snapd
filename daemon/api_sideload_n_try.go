@@ -366,24 +366,40 @@ func sideloadTaskSets(ctx context.Context, st *state.State, sideload *sideloaded
 
 	var tss []*state.TaskSet
 
-	// handle all of the components whose snaps are not present in the set of
-	// files that are being sideloaded
+	// These components belong to already-installed snaps whose snap files
+	// were not uploaded. Components accompanying an uploaded snap are handled
+	// below as part of that snap's install/update task graph.
+	// Group by snap instance so security profiles cover the whole batch.
 	//
-	// TODO: check disk space for all of these components together. each
-	// InstallComponentPath call checks one component independently. all checks
-	// can pass even when the combined size does not fit.
+	// TODO: check disk space for the whole sideload request. Component batches
+	// for different snaps and the uploaded snaps are checked independently;
+	// all checks can pass even when the combined size does not fit.
+	componentsBySnap := make(map[naming.InstanceName][]snapstate.PathComponent)
+	var componentSnapInfos []*snap.Info
 	for _, comp := range sideload.components {
-		snapName := comp.sideInfo.Component.SnapName
-		ts, err := snapstateInstallComponentPath(st, comp.sideInfo, comp.snapInfo, comp.tmpPath, snapstate.Options{
-			Flags: flags,
+		name := comp.snapInfo.InstanceName()
+		if _, ok := componentsBySnap[name]; !ok {
+			componentSnapInfos = append(componentSnapInfos, comp.snapInfo)
+		}
+		componentsBySnap[name] = append(componentsBySnap[name], snapstate.PathComponent{
+			SideInfo: comp.sideInfo,
+			Path:     comp.tmpPath,
+		})
+	}
+	// Use first-occurrence upload order for deterministic task creation.
+	for _, info := range componentSnapInfos {
+		name := info.InstanceName()
+		cts, err := snapstateInstallComponentPaths(st, componentsBySnap[name], info, snapstate.Options{
+			Flags:  flags,
+			UserID: userID,
 		})
 		if err != nil {
-			return nil, errToResponse(err, nil, InternalError, "cannot install component %q for snap %q: %v", comp.sideInfo.Component, snapName, err)
+			return nil, errToResponse(err, nil, InternalError, "cannot install components for snap %q: %v", name, err)
 		}
-		tss = append(tss, ts)
+		tss = append(tss, cts...)
 	}
 
-	// handle everything else
+	// Install/update uploaded snaps together with their associated components.
 	var pathSnaps []snapstate.PathSnap
 	for _, sn := range sideload.snaps {
 		comps := make([]snapstate.PathComponent, 0, len(sn.components))
@@ -578,20 +594,25 @@ func sideloadSnap(_ context.Context, st *state.State, upload *uploadedContainer,
 		instanceName = info.RealName
 	}
 
-	var tset *state.TaskSet
+	var tsets []*state.TaskSet
 	contType := "snap"
 	var changeType string
 	message := fmt.Sprintf("%q snap", instanceName)
 	if compInfo == nil {
 		// TODO pass per request context
+		var tset *state.TaskSet
 		tset, err = snapstateInstallPath(st, &info.SideInfo, upload.tmpPath, instanceName, "", flags.Flags, nil)
+		tsets = []*state.TaskSet{tset}
 		changeType = installSnapChangeKind
 	} else {
 		// It is a component
 		contType = "component"
 		message = fmt.Sprintf("%q component for %q snap",
 			compInfo.Component.ComponentName, instanceName)
-		tset, err = snapstateInstallComponentPath(st, &compInfo.ComponentSideInfo, snapInfo, upload.tmpPath, snapstate.Options{
+		tsets, err = snapstateInstallComponentPaths(st, []snapstate.PathComponent{{
+			SideInfo: &compInfo.ComponentSideInfo,
+			Path:     upload.tmpPath,
+		}}, snapInfo, snapstate.Options{
 			Flags: flags.Flags,
 		})
 		changeType = installComponentChangeKind
@@ -601,7 +622,7 @@ func sideloadSnap(_ context.Context, st *state.State, upload *uploadedContainer,
 	}
 
 	msg := fmt.Sprintf(i18n.G("Install %s from file %q"), message, upload.filename)
-	chg := newChange(st, changeType, msg, []*state.TaskSet{tset}, []string{instanceName})
+	chg := newChange(st, changeType, msg, tsets, []string{instanceName})
 	apiData := map[string]any{}
 	if compInfo == nil {
 		apiData = map[string]any{
