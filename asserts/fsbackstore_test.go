@@ -66,6 +66,26 @@ func (fsbss *fsBackstoreSuite) TestOpenCreateFail(c *C) {
 	c.Check(bs, IsNil)
 }
 
+func (fsbss *fsBackstoreSuite) TestOpenReadOnly(c *C) {
+	dir := filepath.Join(c.MkDir(), "assertions")
+	_, err := asserts.OpenReadOnlyFSBackstore(dir)
+	c.Assert(os.IsNotExist(err), Equals, true)
+	_, err = os.Stat(dir)
+	c.Assert(os.IsNotExist(err), Equals, true)
+
+	rw, err := asserts.OpenFSBackstore(dir)
+	c.Assert(err, IsNil)
+	a, err := asserts.Decode([]byte("type: test-only\nauthority-id: auth-id1\nprimary-key: foo\nsign-key-sha3-384: Jv8_JiHiIzJVcO9M55pPdqSDWUvuhfDIBJUS-3VW7F_idjix7Ffn5qMxB21ZQuij\n\nAXNpZw=="))
+	c.Assert(err, IsNil)
+	c.Assert(rw.Put(a.Type(), a), IsNil)
+	ro, err := asserts.OpenReadOnlyFSBackstore(dir)
+	c.Assert(err, IsNil)
+	got, err := ro.Get(a.Type(), a.Ref().PrimaryKey, 0)
+	c.Assert(err, IsNil)
+	c.Check(asserts.Encode(got), DeepEquals, asserts.Encode(a))
+	c.Check(ro.Put(a.Type(), a), ErrorMatches, "cannot write to read-only assertion store")
+}
+
 func (fsbss *fsBackstoreSuite) TestOpenWorldWritableFail(c *C) {
 	topDir := filepath.Join(c.MkDir(), "asserts-db")
 	// make it world-writable
