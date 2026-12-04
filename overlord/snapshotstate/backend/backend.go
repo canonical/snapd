@@ -570,46 +570,6 @@ func pathsForSnapshot(snapDir string, snapshot *client.Snapshot) ([]string, erro
 
 var ErrCannotCancel = errors.New("cannot cancel: import already finished")
 
-// multiError collects multiple errors that affected an operation.
-type multiError struct {
-	header string
-	errs   []error
-}
-
-// newMultiError returns a new multiError struct initialized with
-// the given format string that explains what operation potentially
-// went wrong. multiError can be nested and will render correctly
-// in these cases.
-func newMultiError(header string, errs []error) error {
-	return &multiError{header: header, errs: errs}
-}
-
-// Error formats the error string.
-func (me *multiError) Error() string {
-	return me.nestedError(0)
-}
-
-// helper to ensure formatting of nested multiErrors works.
-func (me *multiError) nestedError(level int) string {
-	indent := strings.Repeat(" ", level)
-	buf := bytes.NewBufferString(fmt.Sprintf("%s:\n", me.header))
-	if level > 8 {
-		return "circular or too deep error nesting (max 8)?!"
-	}
-	for i, err := range me.errs {
-		switch v := err.(type) {
-		case *multiError:
-			fmt.Fprintf(buf, "%s- %v", indent, v.nestedError(level+1))
-		default:
-			fmt.Fprintf(buf, "%s- %v", indent, err)
-		}
-		if i < len(me.errs)-1 {
-			fmt.Fprintf(buf, "\n")
-		}
-	}
-	return buf.String()
-}
-
 var (
 	importingFnRegexp = regexp.MustCompile("^([0-9]+)_importing$")
 	importingFnGlob   = "[0-9]*_importing"
@@ -693,7 +653,7 @@ func (t *importTransaction) Cancel() error {
 		errs = append(errs, err)
 	}
 	if len(errs) > 0 {
-		return newMultiError(fmt.Sprintf("cannot cancel import for set id %d", t.id), errs)
+		return strutil.NewMultiError(fmt.Sprintf("cannot cancel import for set id %d", t.id), errs)
 	}
 	return nil
 }
@@ -744,7 +704,7 @@ func CleanupAbandonedImports() (cleaned int, err error) {
 		}
 	}
 	if len(errs) > 0 {
-		return cleaned, newMultiError("cannot cleanup imports", errs)
+		return cleaned, strutil.NewMultiError("cannot cleanup imports", errs)
 	}
 	return cleaned, nil
 }

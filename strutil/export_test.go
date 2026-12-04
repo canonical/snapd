@@ -20,5 +20,6 @@
 package strutil
 
 var (
-	VersionIsValid = versionIsValid
+	VersionIsValid      = versionIsValid
+	MaxMultiErrorLevels = maxMultiErrorLevels
 )

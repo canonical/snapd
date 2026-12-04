@@ -30,6 +30,7 @@ import (
 	"github.com/snapcore/snapd/osutil/sys"
 	"github.com/snapcore/snapd/osutil/user"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/strutil"
 	"github.com/snapcore/snapd/testutil"
 )
 
@@ -39,7 +40,7 @@ var (
 
 	IsSnapshotFilename = isSnapshotFilename
 
-	NewMultiError = newMultiError
+	NewMultiError = strutil.NewMultiError
 
 	AddSnapDirToZip = addSnapDirToZip
 
