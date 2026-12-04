@@ -43,6 +43,21 @@ type Finder interface {
 	FindMany(assertionType *asserts.AssertionType, headers map[string]string) ([]asserts.Assertion, error)
 }
 
+// FindSnapRevisionByID locates a candidate when only its snap ID and revision
+// number are known. These are not the assertion primary key (digest and provenance).
+func FindSnapRevisionByID(db Finder, snapID string, rev snap.Revision) (*asserts.SnapRevision, error) {
+	found, err := db.FindMany(asserts.SnapRevisionType, map[string]string{
+		"snap-id": snapID, "snap-revision": strconv.Itoa(rev.N),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(found) != 1 {
+		return nil, fmt.Errorf("internal error: multiple snap-revision assertions found that match (snap-id=%s, snap-revision=%s)", snapID, rev)
+	}
+	return found[0].(*asserts.SnapRevision), nil
+}
+
 func findSnapDeclaration(snapID, name string, db Finder) (*asserts.SnapDeclaration, error) {
 	a, err := db.Find(asserts.SnapDeclarationType, map[string]string{
 		"series":  release.Series,
@@ -112,26 +127,33 @@ func CrossCheck(instanceName, snapSHA3_384, provenance string, snapSize uint64, 
 		return nil, fmt.Errorf("snap %q file does not have expected size according to signatures (download is broken or tampered): %d != %d", instanceName, snapSize, snapRev.SnapSize())
 	}
 
+	if err := CheckRevisionIdentity(instanceName, si, snapRev, model, db); err != nil {
+		return nil, err
+	}
+	return snapRev, nil
+}
+
+// CheckRevisionIdentity checks that a verified revision matches the expected
+// snap identity and that its signer is authorized for the model. It uses only
+// assertions, not the contents of the snap.
+func CheckRevisionIdentity(instanceName string, si *snap.SideInfo, snapRev *asserts.SnapRevision, model *asserts.Model, db Finder) error {
 	snapID := si.SnapID
 
 	if snapRev.SnapID() != snapID || snapRev.SnapRevision() != si.Revision.N {
-		return nil, fmt.Errorf("snap %q does not have expected ID or revision according to assertions (metadata is broken or tampered): %s / %s != %d / %s", instanceName, si.Revision, snapID, snapRev.SnapRevision(), snapRev.SnapID())
+		return fmt.Errorf("snap %q does not have expected ID or revision according to assertions (metadata is broken or tampered): %s / %s != %d / %s", instanceName, si.Revision, snapID, snapRev.SnapRevision(), snapRev.SnapID())
 	}
 
 	snapDecl, err := findSnapDeclaration(snapID, instanceName, db)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	if snapDecl.SnapName().String() != snap.InstanceSnap(instanceName) {
-		return nil, fmt.Errorf("cannot install %q, snap %q is undergoing a rename to %q", instanceName, snap.InstanceSnap(instanceName), snapDecl.SnapName())
+		return fmt.Errorf("cannot install %q, snap %q is undergoing a rename to %q", instanceName, snap.InstanceSnap(instanceName), snapDecl.SnapName())
 	}
 
-	if _, err := CrossCheckProvenance(instanceName, snapRev, snapDecl, model, db); err != nil {
-		return nil, err
-	}
-
-	return snapRev, nil
+	_, err = CrossCheckProvenance(instanceName, snapRev, snapDecl, model, db)
+	return err
 }
 
 // CrossCheckResource tries to cross check the name, hash digest, size,
