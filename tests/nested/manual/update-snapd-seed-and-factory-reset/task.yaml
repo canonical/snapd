@@ -206,6 +206,16 @@ prepare: |
     [Manager]
     DefaultEnvironment=SNAPPY_FORCE_API_URL=${REMOTE_SAS_URL} SNAPPY_FORCE_SAS_URL=${REMOTE_SAS_URL}
     EOF
+    # The default environment loses to any Environment= set on a unit, such
+    # as the one from the pkgproxy drop-in that the nested VM setup may add
+    # for snapd.service. Repeat the setting in a drop-in that is a part of the
+    # base, so that it survives the factory reset, and that sorts after the
+    # pkgproxy one.
+    mkdir -p core/usr/lib/systemd/system/snapd.service.d
+    cat <<EOF >core/usr/lib/systemd/system/snapd.service.d/store.conf
+    [Service]
+    Environment=SNAPPY_FORCE_API_URL=${REMOTE_SAS_URL} SNAPPY_FORCE_SAS_URL=${REMOTE_SAS_URL}
+    EOF
     snap pack core --filename="${extra}/${core_name}.snap"
     rm -rf core
 

@@ -114,8 +114,10 @@ setup_snapd_pkgproxy() {
     fi
 
     # Make snapd download through pkgproxy, with a drop-in for its service.
+    # The 00- prefix makes this drop-in sort first, so that any other drop-in
+    # setting SNAPPY_FORCE_API_URL, such as the one for the fake store, wins.
     mkdir -p /etc/systemd/system/snapd.service.d
-    cat <<EOF > /etc/systemd/system/snapd.service.d/pkgproxy.conf
+    cat <<EOF > /etc/systemd/system/snapd.service.d/00-pkgproxy.conf
 [Service]
 Environment=SNAPPY_FORCE_API_URL=$PKGPROXY_URL
 EOF
