@@ -135,9 +135,11 @@ func InstancePathsOfSnap(snapInstanceName string, options InstancePathsOptions) 
 	// with the security tag.
 	walkFunc := func(path string, fileInfo os.FileInfo, err error) error {
 		if err != nil {
-			// See the documentation of path/filepath.Walk. The error we get is
-			// the error that was encountered while walking. We just surface
-			// that error quickly.
+			// cgroups can go away at any instant while we're scanning,
+			// keep going when that happens
+			if os.IsNotExist(err) && path != cgroupPathToScan {
+				return nil
+			}
 			return err
 		}
 
@@ -182,7 +184,7 @@ func InstancePathsOfSnap(snapInstanceName string, options InstancePathsOptions) 
 
 	// NOTE: Walk is internally performed in lexical order so the output is
 	// deterministic and we don't need to sort the returned aggregated PIDs.
-	if err := filepath.Walk(cgroupPathToScan, walkFunc); err != nil {
+	if err := filepathWalk(cgroupPathToScan, walkFunc); err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
@@ -190,6 +192,11 @@ func InstancePathsOfSnap(snapInstanceName string, options InstancePathsOptions) 
 	}
 	return pathList, nil
 }
+
+// filepathWalk is a variable so that tests can inject synthetic walk errors
+// (e.g. an entry disappearing mid-walk) that cannot be reproduced
+// deterministically against a real filesystem.
+var filepathWalk = filepath.Walk
 
 // PidsOfSnap returns the association of security tags to PIDs.
 //
