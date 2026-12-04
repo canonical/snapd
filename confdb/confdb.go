@@ -196,6 +196,10 @@ func badRequestErrorFrom(v *View, operation, request, msg string) *BadRequestErr
 	}
 }
 
+// errNoMatchingEntry is returned when a constrained write selects no existing
+// object to replace.
+var errNoMatchingEntry = errors.New("no matching entry to replace")
+
 type UnauthorizedAccessError struct {
 	viewID    string
 	operation string
@@ -559,6 +563,12 @@ func newView(schema *Schema, name string, viewRules []any, paramPresence map[str
 		for i, acc := range rule.storage[1:] {
 			if rule.storage[i].FieldFilters() != nil && acc.Type() != MapKeyType && acc.Type() != KeyPlaceholderType {
 				return nil, fmt.Errorf("can only apply field filters to maps but %q expects list after filters", rule.originalStorage)
+			}
+
+			// if a field can be constrained then it can't be a non-scalar
+			_, hasFilter := rule.storage[i].FieldFilters()[acc.Name()]
+			if hasFilter && acc.Type() == MapKeyType && i+2 < len(rule.storage) {
+				return nil, fmt.Errorf("storage path %q cannot access below filtered field %q: constraint values must be scalars", rule.originalStorage, acc.Name())
 			}
 		}
 
@@ -1195,15 +1205,6 @@ func (v *View) Schema() *Schema {
 	return v.schema
 }
 
-type expandedMatch struct {
-	// storagePath is a parsed storage path with all placeholders filled in.
-	storagePath []Accessor
-
-	// value is the nested value obtained after removing the original values' outer
-	// layers that correspond to the unmatched suffix.
-	value any
-}
-
 // maxValueDepth is the limit on a value's nestedness. Creating a highly nested
 // JSON value only requires a couple of bytes per level (e.g., {{...}}) but each
 // of those would cause us allocate a frame on the stack.
@@ -1258,7 +1259,9 @@ func validateSetValue(initial any) error {
 
 // Set sets the named view to a specified non-nil value. Matches that cannot
 // extract their data from the provided value will be considered as being unset.
-func (v *View) Set(databag Databag, request string, value any) error {
+// Optional constraints select the existing data to replace. List entries fill
+// the selected positions in order, with extra entries appended.
+func (v *View) Set(databag Databag, request string, value any, constraints map[string]any) error {
 	if request == "" {
 		return badRequestErrorFrom(v, "set", request, "")
 	}
@@ -1290,33 +1293,60 @@ func (v *View) Set(databag Databag, request string, value any) error {
 	getAccs := func(i int) []Accessor { return matches[i].storagePath }
 	sort.Slice(matches, byAccessor(getAccs))
 
-	var expandedMatches []expandedMatch
+	var removals [][]Accessor
+	var entryRemovals [][]Accessor
+	var writes []pathValuePair
 	suffixes := make([]string, 0, len(matches))
 	for _, match := range matches {
-		pathValuePairs, err := getValuesThroughPaths(match.storagePath, match.unmatchedSuffix, value)
-		if err != nil {
-			if errors.Is(err, &NoDataError{}) {
-				// match has no corresponding data in value, so treat it as removing value.
-				expandedMatches = append(expandedMatches, expandedMatch{
-					storagePath: match.storagePath,
-					value:       nil,
-				})
-				continue
-			}
+		// expand the storage paths using the supplied value, so a write of
+		// 	foo.{x} =  {"a": "b", "c": "d"} becomes two expanded matches:
+		//		foo.a = b and foo.c = d
+		suffixes = append(suffixes, JoinAccessors(match.unmatchedSuffix))
+		pairs, err := getValuesThroughPaths(match.storagePath, match.unmatchedSuffix, value)
+		if err != nil && !errors.Is(err, &NoDataError{}) {
 			return badRequestErrorFrom(v, "set", request, err.Error())
 		}
 
-		for _, pathValuePair := range pathValuePairs {
-			expandedMatches = append(expandedMatches, expandedMatch{
-				storagePath: pathValuePair.path,
-				value:       pathValuePair.value,
-			})
+		// unconstrained case: just write values to paths or, if there's no value,
+		// treat it as removing the value at the stored path.
+		if len(constraints) == 0 {
+			if len(pairs) == 0 {
+				writes = append(writes, pathValuePair{path: match.storagePath})
+			} else {
+				writes = append(writes, pairs...)
+			}
+			continue
 		}
 
-		// store the suffix in a map so we deduplicate them before checking if the
-		// value is used in its entirety
-		suffixPath := JoinAccessors(match.unmatchedSuffix)
-		suffixes = append(suffixes, suffixPath)
+		if len(pairs) == 0 {
+			// there's no data for this match, but before unsetting the path we need
+			// to consider constraints which might narrow the removal's scope
+			pairs = []pathValuePair{{path: match.storagePath}}
+		}
+
+		// group path/value pairs that write to the same list (i.e., by selection path)
+		groups := groupWritePairs(match.storagePath, pairs)
+		for _, group := range groups {
+			path := group.selectionPath
+			adjusted, err := adjustListWrites(group.pairs, databag, path, constraints)
+			if err != nil {
+				if errors.Is(err, errNoMatchingEntry) {
+					return fmt.Errorf("cannot write %q: %w", request, err)
+				}
+				return err
+			}
+			if path[len(path)-1].Type() == IndexPlaceholderType {
+				entryRemovals = append(entryRemovals, adjusted.removals...)
+			} else {
+				removals = append(removals, adjusted.removals...)
+			}
+
+			adjusted.writes, err = injectWriteConstraints(path, adjusted.writes, constraints)
+			if err != nil {
+				return err
+			}
+			writes = append(writes, adjusted.writes...)
+		}
 	}
 
 	sort.Strings(suffixes)
@@ -1326,19 +1356,18 @@ func (v *View) Set(databag Databag, request string, value any) error {
 		return badRequestErrorFrom(v, "set", request, err.Error())
 	}
 
-	// sort again since we may have unpacked a list into many expanded matches.
-	// Since list Set()s depend on the length of the existing list, the order matters
-	getAccs = func(i int) []Accessor { return expandedMatches[i].storagePath }
-	sort.Slice(expandedMatches, byAccessor(getAccs))
-
-	for _, match := range expandedMatches {
-		if err := databag.Set(match.storagePath, match.value); err != nil {
+	operations := canonicalizeWrites(writes, removals, entryRemovals)
+	for _, operation := range operations {
+		if operation.value == nil {
+			err = databag.Unset(operation.path)
+		} else {
+			err = databag.Set(operation.path, operation.value)
+		}
+		if err != nil {
 			return err
 		}
 	}
 
-	// remove the containers left empty by the databag Sets. This cannot be done
-	// in the databag methods because list item removals can impact subsequent writes.
 	if err := databag.PruneEmpty(); err != nil {
 		return err
 	}
@@ -1347,15 +1376,333 @@ func (v *View) Set(databag Databag, request string, value any) error {
 	if err != nil {
 		return err
 	}
-
-	// TODO: when using a transaction, the data only changes on commit so
-	// this is a bit of a waste. Maybe cache the result so we only do the first
-	// validation and then in viewstate on Commit
 	if err := v.schema.DatabagSchema.Validate(data); err != nil {
-		return fmt.Errorf(`cannot write data: %w`, err)
+		return fmt.Errorf("cannot write data: %w", err)
+	}
+	return nil
+}
+
+// canonicalizeWrites orders field removals, writes, and entry removals such
+// that removals don't impact subsequent writes by shifting list indexes. Field
+// removals can go first because even if they leave an empty container, we only
+// remove them at the end.
+func canonicalizeWrites(writes []pathValuePair, fieldRemovals, entryRemovals [][]Accessor) []pathValuePair {
+	// Remove duplicate and descendant paths, and order list removals from highest index down.
+	pendingRemovals := canonicalizeRemovals(entryRemovals)
+
+	newRemovals := make([][]Accessor, 0, len(pendingRemovals))
+	for _, rmPath := range pendingRemovals {
+		hasWrite := false
+		var replacement any
+
+		// check if something will write to this removed path, and if so, write an
+		// empty container instead so we clear the fields but still leave the entry
+		for _, write := range writes {
+			if !pathsOverlap(rmPath, write.path) {
+				continue
+			}
+
+			hasWrite = true
+			if len(write.path) <= len(rmPath) {
+				// An ancestor or exact write already replaces the entry, so discard its removal.
+				replacement = nil
+				break
+			}
+
+			// clear the fields but leave the entry
+			replacement = emptyContainerForType(write.path[len(rmPath)])
+		}
+
+		if !hasWrite {
+			// Keep entries without overlapping writes scheduled for removal after all writes.
+			newRemovals = append(newRemovals, rmPath)
+		} else if replacement != nil {
+			// Clear old fields without shifting the list position needed by descendant writes.
+			writes = append(writes, pathValuePair{path: rmPath, value: replacement})
+		}
 	}
 
+	// Sort container replacements before descendant writes, preserving their original order for equal paths.
+	sort.SliceStable(writes, byAccessor(func(i int) []Accessor { return writes[i].path }))
+
+	// Remove fields first so replacement writes can restore explicitly supplied fields.
+	fieldRemovals = canonicalizeRemovals(fieldRemovals)
+	operations := make([]pathValuePair, 0, len(fieldRemovals)+len(writes)+len(newRemovals))
+	for _, path := range fieldRemovals {
+		operations = append(operations, pathValuePair{path: path})
+	}
+	operations = append(operations, writes...)
+
+	// Remove unused entries last so earlier operations retain their original list indexes.
+	for _, path := range newRemovals {
+		operations = append(operations, pathValuePair{path: path})
+	}
+	return operations
+}
+
+// injectWriteConstraints injects missing constraint values in the path-value
+// pairs. This is to avoid the user having to provide them once in the constraints
+// and again in the write data. If the data already sets the constrained field,
+// then it checks the two values are the same.
+func injectWriteConstraints(path []Accessor, writes []pathValuePair, constraints map[string]any) ([]pathValuePair, error) {
+	for _, write := range writes {
+		for i, acc := range path {
+			for field, parameter := range acc.FieldFilters() {
+				constraint, ok := constraints[parameter]
+				if !ok {
+					continue
+				}
+
+				// If the value includes the constrained field, it must match the
+				// constraint's value. If it's not present, we inject it
+				if len(write.path) == i+1 {
+					object, ok := write.value.(map[string]any)
+					if !ok {
+						continue
+					}
+
+					if existing, ok := object[field]; ok && !reflect.DeepEqual(existing, constraint) {
+						return nil, fmt.Errorf("cannot write field %q: existing value conflicts with constraint %q", field, parameter)
+					}
+
+					object[field] = constraint
+				} else {
+					// if the write path implicitly assigns a value to the constrained
+					// parameter, check that value matches the constraint
+					if len(write.path) > i+1 &&
+						write.path[i+1].Type() == MapKeyType &&
+						write.path[i+1].Name() == field {
+
+						// if the path goes beyond the constrained variable, then they
+						// can't match since constraint values must be scalars
+						if len(write.path) > i+2 || !reflect.DeepEqual(write.value, constraint) {
+							return nil, fmt.Errorf("cannot write field %q: existing value conflicts with constraint %q", field, parameter)
+						}
+
+						// the supplied write already sets the constraint value
+						continue
+					}
+
+					fieldPath := appendAccessor(write.path[:i+1], newKey(field, nil))
+					writes = append(writes, pathValuePair{path: fieldPath, value: constraint})
+				}
+			}
+		}
+	}
+	return writes, nil
+}
+
+type writeGroup struct {
+	selectionPath []Accessor
+	pairs         []pathValuePair
+}
+
+// groupWritePairs groups path-value pairs by the path prefix leading up to the
+// first list. This is so the list index adjustments operate on all the writes
+// to a particular list.
+func groupWritePairs(storagePath []Accessor, pairs []pathValuePair) []writeGroup {
+	var groups []writeGroup
+	groupIndexes := make(map[string]int)
+
+	for _, pair := range pairs {
+		selectionPath := append([]Accessor(nil), storagePath...)
+		for i, acc := range storagePath {
+			if acc.Type() == IndexPlaceholderType {
+				// a group contains all the writes to a particular list, once
+				// adjustListWrites rewrites the indexes to this list it'll call this
+				// again and group the paths according to the next list
+				break
+			}
+
+			// create a selection path specific to this pair
+			if acc.Type() == KeyPlaceholderType && pair.path[i].Type() == MapKeyType {
+				selectionPath[i] = newKey(pair.path[i].Name(), acc.FieldFilters())
+			}
+		}
+
+		key := JoinAccessors(selectionPath)
+		index, ok := groupIndexes[key]
+		if !ok {
+			index = len(groups)
+			groupIndexes[key] = index
+			groups = append(groups, writeGroup{selectionPath: selectionPath})
+		}
+
+		groups[index].pairs = append(groups[index].pairs, pair)
+	}
+
+	return groups
+}
+
+type adjustedWrites struct {
+	writes   []pathValuePair
+	removals [][]Accessor
+}
+
+// requireMatchingEntry returns errNoMatchingEntry when a constrained write that
+// has no index placeholder selects no existing object to replace. It resolves
+// up to the last filter-bearing accessor, so a selected entry that still lacks
+// the written field is a valid destination.
+func requireMatchingEntry(bag Databag, path []Accessor, constraints map[string]any) error {
+	last := -1
+	for i, acc := range path {
+		if len(acc.FieldFilters()) != 0 {
+			last = i
+		}
+	}
+	if last == -1 {
+		return nil
+	}
+
+	matched, err := bag.Resolve(path[:last+1], constraints)
+	if err != nil {
+		return err
+	}
+	if len(matched) == 0 {
+		return errNoMatchingEntry
+	}
 	return nil
+}
+
+// adjustListWrites takes path-value pairs and adjusts their indexes to write
+// the correct place according to the selected stored data. For example,
+// groups[0].items[0] can become groups[3].items[2]. Excess input entries are
+// appended and, conversely, unused selections are considered as removals.
+func adjustListWrites(pairs []pathValuePair, bag Databag, path []Accessor, constraints map[string]any) (adjustedWrites, error) {
+	var result adjustedWrites
+	hasValue := false
+	for _, pair := range pairs {
+		if pair.value != nil {
+			hasValue = true
+			break
+		}
+	}
+
+	if !hasValue {
+		// With no replacement value, collect the rule's matching destinations.
+		selected, err := bag.Resolve(path, constraints)
+		return adjustedWrites{removals: selected}, err
+	}
+
+	// we need to find the next index placeholder to adjust the indexes taken
+	// by the write paths
+	position := -1
+	for i, acc := range path {
+		if acc.Type() == IndexPlaceholderType {
+			position = i
+			break
+		}
+	}
+
+	if position == -1 {
+		// a constrained write with no list indexes replaces an existing object,
+		// so it must have a destination selected by the constraints
+		if err := requireMatchingEntry(bag, path, constraints); err != nil {
+			return adjustedWrites{}, err
+		}
+
+		result.writes = append(result.writes, pairs...)
+		return result, nil
+	}
+
+	// resolve the path up to the next list
+	parentPath := path[:position]
+	selected, err := bag.Resolve(path[:position+1], constraints)
+	if err != nil {
+		return adjustedWrites{}, err
+	}
+	sort.Slice(selected, byAccessor(func(i int) []Accessor { return selected[i] }))
+
+	// group descendant paths of the same list index
+	groups := make(map[int][]pathValuePair)
+	var indexes []int
+	for _, pair := range pairs {
+		index, _ := strconv.Atoi(pair.path[position].Name())
+		if _, ok := groups[index]; !ok {
+			indexes = append(indexes, index)
+		}
+		groups[index] = append(groups[index], pair)
+	}
+	sort.Ints(indexes)
+
+	// find out the list length, where we'll put items to be appended
+	nextAppend := 0
+	stored, err := bag.Get(parentPath, nil)
+	if err != nil && !errors.Is(err, &NoDataError{}) {
+		return adjustedWrites{}, err
+	}
+	if err == nil {
+		list, ok := stored.([]any)
+		if !ok {
+			return adjustedWrites{}, fmt.Errorf("cannot write list entries at non-list path %q", JoinAccessors(parentPath))
+		}
+		nextAppend = len(list)
+	}
+
+	for i, inputIndex := range indexes {
+		// these pairs have been adjusted up to the current position, we'll recurse
+		// into this function to repeat the process for the next list
+		var partialAdjusts []pathValuePair
+
+		group := groups[inputIndex]
+
+		var destination []Accessor
+		if i < len(selected) {
+			destination = selected[i]
+		} else {
+			// already filled all the selected indexes, need to start appending
+			destination = appendAccessor(parentPath, newIndex(strconv.Itoa(nextAppend), nil))
+			nextAppend++
+		}
+
+		for _, pair := range group {
+			// use the resolved path up to the list (this will include the right index
+			// to be replaced) plus the remaining of the pair's write path
+			writePath := append(append([]Accessor(nil), destination...), pair.path[position+1:]...)
+			if pair.value == nil {
+				// the element has no data for the rest of the rule, so unset the
+				// scoped path at its destination
+				unset, err := bag.Resolve(writePath, constraints)
+				if err != nil {
+					return adjustedWrites{}, err
+				}
+				result.removals = append(result.removals, unset...)
+				continue
+			}
+
+			partialAdjusts = append(partialAdjusts, pathValuePair{path: writePath, value: pair.value})
+		}
+
+		if len(partialAdjusts) == 0 {
+			continue
+		}
+
+		// we've rewritten the indexes for the current list but there may be other
+		// nested lists. We need to group paths according to the next list and
+		// repeat the process recursively until we have fully concrete paths
+		nestedPath := append(append([]Accessor(nil), destination...), path[position+1:]...)
+		nestedGroups := groupWritePairs(nestedPath, partialAdjusts)
+		for _, grp := range nestedGroups {
+			child, err := adjustListWrites(grp.pairs, bag, grp.selectionPath, constraints)
+			if err != nil {
+				return adjustedWrites{}, err
+			}
+
+			result.writes = append(result.writes, child.writes...)
+			result.removals = append(result.removals, child.removals...)
+		}
+	}
+
+	// there are less input entries than the selected list, so remove the rest
+	for i := len(indexes); i < len(selected); i++ {
+		childPath := append(append([]Accessor(nil), selected[i]...), path[position+1:]...)
+		unused, err := bag.Resolve(childPath, constraints)
+		if err != nil {
+			return adjustedWrites{}, err
+		}
+		result.removals = append(result.removals, unused...)
+	}
+	return result, nil
 }
 
 type accGetter func(i int) []Accessor
@@ -1440,7 +1787,7 @@ func (v *View) Unset(databag Databag, request string, constraints map[string]any
 
 		// drop paths included in others and sort list items in reverse (to prevent
 		// early removals from impacting others)
-		removalPaths = canonicalizeRemovalPaths(removalPaths)
+		removalPaths = canonicalizeRemovals(removalPaths)
 	}
 
 	for _, path := range removalPaths {
@@ -1587,7 +1934,13 @@ func schemaTypesStr(types []SchemaType) string {
 // will be used to complete the storage path.
 var getValuesThroughPaths = getValuesThroughPathsImpl
 
+// pathValuePair contains a storage path expanded using input keys and indexes,
+// and the value to write there. List indexes may be adjusted before writing.
 type pathValuePair struct {
+	// path is a storage path with placeholders filled in both from the initial
+	// matched request path and the value itself. For example, if we have a rule:
+	// 'storage: foo.{bar}' and we set 'foo = {"a":"b"}', then the path here will
+	// be "foo.a" the value will be "b").
 	path  []Accessor
 	value any
 }
@@ -1670,10 +2023,7 @@ func getValuesThroughPathsImpl(storagePath []Accessor, unmatchedSuffix []Accesso
 				pathValuePairs = append(pathValuePairs, nestedPathValuePairs...)
 			}
 
-			if len(pathValuePairs) == 0 {
-				// the value has no elements to fill the placeholder with
-				return nil, &NoDataError{}
-			}
+			// we ensure lists aren't empty, so this is guaranteed to have something
 			return pathValuePairs, nil
 
 		case ListIndexType:
@@ -2019,6 +2369,8 @@ func (v *View) checkUnconstrainedParams(op string, matches []requestMatch, const
 // constraints are unused across all the matching rules' storage paths (after
 // replacing matched placeholders from request paths), otherwise returns nil.
 func (v *View) CheckAllConstraintsAreUsed(op string, requests []string, constraints map[string]any) error {
+	// TODO: when we start using this for constrained writes, we need to take in
+	// the value as well and use it "fill in" the paths, as we do in Set().
 	if len(constraints) == 0 {
 		return nil
 	}
@@ -2079,6 +2431,8 @@ func (v *View) CheckAllConstraintsAreUsed(op string, requests []string, constrai
 
 // ValidateConstraints checks that every constraint value is a non-null scalar.
 func ValidateConstraints(constraints map[string]any) error {
+	// TODO: reject anything other than a string (for now) and move the call site
+	// to confdbstate (so it covers API, snapctl & devicemgmt)
 	for k, v := range constraints {
 		var typeStr string
 		switch v.(type) {
@@ -3691,11 +4045,11 @@ func appendAccessor(path []Accessor, acc Accessor) []Accessor {
 	return newPath
 }
 
-// canonicalizeRemovalPaths deduplicates removal paths, drops paths that are
+// canonicalizeRemovals deduplicates removal paths, drops paths that are
 // descendants of another path and orders the result so that list elements are
 // removed from the highest index down. This keeps later removals from being
 // affected by index shifts caused by earlier ones.
-func canonicalizeRemovalPaths(paths [][]Accessor) [][]Accessor {
+func canonicalizeRemovals(paths [][]Accessor) [][]Accessor {
 	seen := make(map[string]bool, len(paths))
 	unique := make([][]Accessor, 0, len(paths))
 	for _, path := range paths {
