@@ -87,7 +87,7 @@ type StoreService interface {
 type managerBackend interface {
 	// install related
 	SetupSnap(snapFilePath string, instanceName naming.InstanceName, si *snap.SideInfo, dev snap.Device, opts *backend.SetupSnapOptions, meter progress.Meter) (snap.Type, *backend.InstallRecord, error)
-	SetupKernelSnap(instanceName string, rev snap.Revision, currentComps []*snap.ComponentSideInfo, reason backend.SetupKernelReason, meter progress.Meter) error
+	SetupKernelSnap(instanceName naming.InstanceName, rev snap.Revision, currentComps []*snap.ComponentSideInfo, reason backend.SetupKernelReason, meter progress.Meter) error
 	SetupComponent(compFilePath string, compPi snap.ContainerPlaceInfo, dev snap.Device, meter progress.Meter) (installRecord *backend.InstallRecord, err error)
 	SetupKernelModulesComponents(currentComps, finalComps []*snap.ComponentSideInfo, ksnapName string, ksnapRev snap.Revision, meter progress.Meter) (err error)
 	CopySnapData(newSnap, oldSnap *snap.Info, opts *dirs.SnapDirOptions, meter progress.Meter) error
@@ -111,7 +111,7 @@ type managerBackend interface {
 	// remove related
 	UnlinkSnap(info *snap.Info, linkCtx backend.LinkContext, meter progress.Meter) error
 	UnlinkComponent(cpi snap.ContainerPlaceInfo, snapRev snap.Revision) error
-	KillSnapApps(snapName string, reason snap.AppKillReason, tm timings.Measurer) error
+	KillSnapApps(instanceName naming.InstanceName, reason snap.AppKillReason, tm timings.Measurer) error
 	RemoveSnapFiles(s snap.PlaceInfo, typ snap.Type, installRecord *backend.InstallRecord, dev snap.Device, meter progress.Meter) error
 	RemoveSnapDir(s snap.PlaceInfo, hasOtherInstances bool) error
 	RemoveSnapData(info *snap.Info, opts *dirs.SnapDirOptions) error
@@ -122,15 +122,15 @@ type managerBackend interface {
 	RemoveContainerMountUnits(cpi snap.ContainerPlaceInfo, meter progress.Meter, origin string, baseDirs []string) error
 	ListNonSnapctlMountsInSnapRevDataDirs(info *snap.Info, opts *dirs.SnapDirOptions) ([]string, error)
 	ListNonSnapctlMountsInSnapAllDataDirs(info *snap.Info, opts *dirs.SnapDirOptions) ([]string, error)
-	DiscardSnapNamespace(snapName string) error
-	DiscardLockedSnapNamespace(snapName string) error
-	RemoveSnapInhibitLock(snapName string, stateUnlocker runinhibit.Unlocker) error
+	DiscardSnapNamespace(instanceName naming.InstanceName) error
+	DiscardLockedSnapNamespace(instanceName naming.InstanceName) error
+	RemoveSnapInhibitLock(instanceName naming.InstanceName, stateUnlocker runinhibit.Unlocker) error
 	RemoveAllSnapAppArmorProfiles() error
-	RemoveKernelSnapSetup(instanceName string, rev snap.Revision, meter progress.Meter) error
+	RemoveKernelSnapSetup(instanceName naming.InstanceName, rev snap.Revision, meter progress.Meter) error
 
 	// alias related
 	UpdateAliases(add []*backend.Alias, remove []*backend.Alias) error
-	RemoveSnapAliases(snapName string) error
+	RemoveSnapAliases(instanceName naming.InstanceName) error
 
 	// testing helpers
 	CurrentInfo(cur *snap.Info)
@@ -142,9 +142,9 @@ type managerBackend interface {
 	// WithSnapLock(info *snap.Info, action func() error) error
 
 	// ~/.snap/data migration related
-	HideSnapData(snapName string) error
-	UndoHideSnapData(snapName string) error
-	InitExposedSnapHome(snapName string, rev snap.Revision, opts *dirs.SnapDirOptions) (*backend.UndoInfo, error)
-	UndoInitExposedSnapHome(snapName string, undoInfo *backend.UndoInfo) error
+	HideSnapData(instanceName naming.InstanceName) error
+	UndoHideSnapData(instanceName naming.InstanceName) error
+	InitExposedSnapHome(instanceName naming.InstanceName, rev snap.Revision, opts *dirs.SnapDirOptions) (*backend.UndoInfo, error)
+	UndoInitExposedSnapHome(instanceName naming.InstanceName, undoInfo *backend.UndoInfo) error
 	InitXDGDirs(info *snap.Info) error
 }

@@ -24,6 +24,10 @@ systems:
     - -arch-linux-64
     - -opensuse-*
 
+skip:
+    - reason: AppArmor does not support POSIX message queues
+      if: not snap debug sandbox-features --required apparmor:parser:mqueue-posix
+
 prepare: |
     # Clear any pre-existing warnings.
     snap warnings >/dev/null

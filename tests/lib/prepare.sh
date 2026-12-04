@@ -125,6 +125,23 @@ EOF
     systemctl restart snapd.service
 }
 
+setup_apt_pkgproxy() {
+    if [ "${USE_PKGPROXY:-}" != true ] || [ -z "${PKGPROXY_URL:-}" ]; then
+        return
+    elif ! command -v apt-get >/dev/null 2>&1; then
+        echo 'pkgproxyctl setup apt: there is no apt on this machine, nothing to do' >&2
+        return
+    else
+        # Only where there is apt: elsewhere there is nothing to set up.
+        [ "$(id -u)" = 0 ] || echo 'pkgproxyctl setup apt: run this as root, e.g. by piping it to sudo sh' >&2
+        # Make apt download packages through pkgproxy.
+        mkdir -p /etc/apt/apt.conf.d &&
+        echo "Acquire::http::Proxy \"$PKGPROXY_URL\";" > /etc/apt/apt.conf.d/99pkgproxy &&
+        # An apt older than 3.1.3 can hang while pkgproxy is offline: make it retry at once.
+        if dpkg --compare-versions "$(dpkg-query -W -f='${Version}' apt)" lt 3.1.3; then echo 'Acquire::Retries::Delay "false";' >> /etc/apt/apt.conf.d/99pkgproxy; fi
+    fi
+}
+
 setup_system_proxy() {
     mkdir -p "$SNAPD_WORK_DIR"
     if [ "${SNAPD_USE_PROXY:-}" = true ]; then    
@@ -595,6 +612,7 @@ prepare_classic() {
     # it here too. Otherwise we end up hitting systemd restart limit.
     setup_snapd_proxy false
     setup_snapd_pkgproxy
+    setup_apt_pkgproxy
 
     build_dir="$SNAPD_WORK_DIR/snapd_snap_for_classic"
     rm -rf "$build_dir"
