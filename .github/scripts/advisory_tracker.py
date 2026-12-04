@@ -6,8 +6,9 @@ Commands:
   summary       Overview of tickets. Writes the Actions summary. Replaces the
                 tracking table on the parent issue when ADVISORY_TRACKER_CREATE
                 is true. A workflow run with that variable also creates tickets
-                and applies petnames. --dry-run reports those writes and does
-                not perform them. Markdown by default, or JSON with --format json.
+                and applies petnames and advisory team access. --dry-run reports
+                those writes and does not perform them. Markdown by default,
+                or JSON with --format json.
   sync          Create missing triage and draft tickets and announce them.
                 --dry-run does not write. Replaces the tracking table when
                 ADVISORY_TRACKER_CREATE is true.
@@ -30,16 +31,20 @@ Environment, all read from the process environment:
                                full incoming webhook; POST {"text": ...}
   ADVISORY_TRACKER_CREATE      the string true allows Jira ticket creation,
                                the parent tracking table, and the advisory
-                               petname
+                               petname and Snapd PSIRT collaborator access
   ADVISORY_TRACKER_NOTIFY      the string true allows Mattermost posts.
                                A not-created notice is still posted when CREATE
                                is off
   GITHUB_SERVER_URL            server in the not-created run link
   GITHUB_RUN_ID                Actions run id in that link
 
+The petname command and Python package are required for generating and
+validating codenames.
+
 sync --dry-run reads GitHub and Jira and does not create, rename, or post.
 A new bug is titled "<pet name>: <GHSA>" with priority from the advisory
-severity, or Medium when the severity is missing. Its description is only
+severity, or Medium when the severity is missing. A later run sets that
+same priority when the ticket's priority differs. Its description is only
 "GitHub-Advisory: <GHSA>"; the writeup stays on the advisory. HTTP 401 and
 403 from GitHub or Jira abort the run. Other API failures are recorded
 without the response body. A failed creation post does not undo the ticket.
@@ -66,6 +71,8 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+import petname
+
 JIRA_TIMEOUT_SECONDS = 60
 GITHUB_TIMEOUT_SECONDS = 60
 ADVISORY_LIMIT = 2000
@@ -91,6 +98,7 @@ ISSUE_FIELDS = (
     "created",
     "issuetype",
     "parent",
+    "priority",
 )
 GHSA_RE = re.compile(r"^GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}$")
 ISSUE_KEY_RE = re.compile(r"^[A-Z][A-Z0-9]+-\d+$")
@@ -99,9 +107,9 @@ CODENAME_RE = re.compile(
     r"\((?:aka\s+)?(?P<name>[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)+(?:\s+\d+)?)\)\s*$"
 )
 SUMMARY_SHAPE_RE = re.compile(r"^[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)+(?:\s+\d+)?$")
-petname_word_dir = "/usr/share/petname/small"
 GENERATED_NAME_RE = re.compile(r"^[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)+$")
 NAME_DRAW_LIMIT = 20
+ADVISORY_TEAM_SLUG = "snapd-psirt"
 KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 MAP_KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_']*(?: [A-Za-z_][A-Za-z0-9_']*)*")
 
@@ -182,6 +190,7 @@ class Issue:
     reporter_id: str | None = None
     reporter_name: str | None = None
     bug_link: str | None = None
+    priority: str | None = None
 
 
 @dataclass
@@ -541,32 +550,15 @@ def codename_key(name: str) -> str:
     return base.casefold()
 
 
-def _word_file(path: str) -> set[str] | None:
-    try:
-        with open(path, encoding="utf-8") as handle:
-            return {line.strip().casefold() for line in handle if line.strip()}
-    except OSError:
-        return None
-
-
-def petname_vocabulary() -> tuple[set[str], set[str]] | None:
-    adjectives = _word_file(os.path.join(petname_word_dir, "adjectives.txt"))
-    names = _word_file(os.path.join(petname_word_dir, "names.txt"))
-    if adjectives is None or names is None:
-        return None
-    return adjectives, names
-
-
 def is_public_codename(name: str) -> bool:
-    vocabulary = petname_vocabulary()
-    if vocabulary is None:
-        return False
-    adjectives, names = vocabulary
     base = re.sub(r"\s+\d+$", "", " ".join(name.split()))
     parts = base.split(" ")
     if len(parts) != 2:
         return False
-    return parts[0].casefold() in adjectives and parts[1].casefold() in names
+    return (
+        parts[0].casefold() in petname.adjectives
+        and parts[1].casefold() in petname.names
+    )
 
 
 def accepted_codename(summary: str) -> str | None:
@@ -742,9 +734,23 @@ def workflow_event(env: Mapping[str, str]) -> bool:
 
 
 def summary_writes_allowed(tracker: Tracker) -> bool:
-    if not workflow_event(tracker.env):
+    return (
+        workflow_event(tracker.env)
+        and tracker.permissions.advisory_tracker_create
+    )
+
+
+def preview_writes_allowed(
+    tracker: Tracker, report: Report, mode: str
+) -> bool:
+    if (
+        not tracker.permissions.advisory_tracker_create
+        or report.confirmation_error is not None
+    ):
         return False
-    return tracker.permissions.advisory_tracker_create
+    return mode == "dry-run" or (
+        mode == "summary" and summary_writes_allowed(tracker)
+    )
 
 
 def _adf_inline(content: list[Any]) -> str:
@@ -1131,6 +1137,15 @@ def bug_link_field_id(jira: Any, env: Mapping[str, str]) -> str:
     return found[0]
 
 
+def _priority_name(value: Any) -> str | None:
+    if not isinstance(value, dict):
+        return None
+    name = value.get("name")
+    if isinstance(name, str) and name != "":
+        return name
+    return None
+
+
 def _bug_link_value(fields: Mapping[str, Any], field_id: str) -> str | None:
     if field_id == "":
         return None
@@ -1199,6 +1214,7 @@ def issue_from_json(
         reporter_id=reporter_id,
         reporter_name=reporter_name,
         bug_link=_bug_link_value(fields, bug_link_field),
+        priority=_priority_name(fields.get("priority")),
     )
 
 
@@ -1403,28 +1419,30 @@ def _is_github_error(exc: BaseException) -> bool:
 def _github_failure(exc: BaseException, action: str) -> TrackerError:
     # GitHub error data can echo the request. Keep it out of the summary.
     status = _github_status(exc)
+    if action == "list":
+        summary = "cannot list advisories"
+    elif action == "team":
+        summary = f"cannot add advisory team {ADVISORY_TEAM_SLUG}"
+    else:
+        summary = "cannot update advisory summary"
     if status in {401, 403}:
         if action == "list":
             return TrackerError(
-                "cannot list advisories: "
+                f"{summary}: "
                 f"GitHub returned HTTP {status}. "
                 "Set SNAPD_ADVISORY_GITHUB_TOKEN with access "
                 "to repository security advisories",
                 status,
             )
         return TrackerError(
-            "cannot update advisory summary: "
+            f"{summary}: "
             f"GitHub returned HTTP {status}. "
             "Set SNAPD_ADVISORY_GITHUB_TOKEN with write access "
             "to repository security advisories",
             status,
         )
     if status is not None:
-        if action == "list":
-            return TrackerError(f"cannot list advisories: HTTP {status}", status)
-        return TrackerError(
-            f"cannot update advisory summary: HTTP {status}", status
-        )
+        return TrackerError(f"{summary}: HTTP {status}", status)
     return TrackerError(f"cannot reach GitHub: {exc.__class__.__name__}")
 
 
@@ -1494,6 +1512,36 @@ class Tracker:
             repo.get_repository_advisory, ghsa_id, action="update"
         )
         _call_github(advisory.edit, summary=summary, action="update")
+
+    def ensure_advisory_team(self, ghsa_id: str) -> None:
+        repo = _call_github(self.github.get_repo, self.repo, action="team")
+        advisory = _call_github(
+            repo.get_repository_advisory, ghsa_id, action="team"
+        )
+        current = _advisory_dict(advisory)
+        if current.get("state") not in {"triage", "draft"}:
+            return
+        teams = [team["slug"] for team in current.get("collaborating_teams") or []]
+        if ADVISORY_TEAM_SLUG in teams:
+            return
+        # PyGithub 2.10.0 does not expose collaborating_teams in edit().
+        result = self.client.request(
+            "PATCH",
+            f"https://api.github.com/repos/{self.repo}/security-advisories/{ghsa_id}",
+            {
+                "Authorization": f"Bearer {github_token(self.env)}",
+                "Accept": "application/vnd.github+json",
+                "Content-Type": "application/json",
+                "User-Agent": "snapd-advisory-tracker",
+                "X-GitHub-Api-Version": "2026-03-10",
+            },
+            _json_bytes({"collaborating_teams": [*teams, ADVISORY_TEAM_SLUG]}),
+        )
+        if result.status != 200:
+            raise TrackerError(
+                f"cannot add advisory team {ADVISORY_TEAM_SLUG}: HTTP {result.status}",
+                result.status,
+            )
 
     def fetch_advisories(self) -> list[dict[str, Any]]:
         repo = _call_github(self.github.get_repo, self.repo, action="list")
@@ -1567,6 +1615,13 @@ class Tracker:
             self.jira.edit_issue,
             key,
             data={"fields": {self.bug_link_field: url}},
+        )
+
+    def set_priority(self, key: str, name: str) -> None:
+        _call_jira(
+            self.jira.edit_issue,
+            key,
+            data={"fields": {"priority": {"name": name}}},
         )
 
     def description_of(self, key: str) -> Any:
@@ -1769,6 +1824,7 @@ def _announce_created(
 
 def _publish_codename(
     tracker: Tracker,
+    report: Report,
     row: AdvisoryRow,
     issues: list[Issue],
     writes: Permissions,
@@ -1785,9 +1841,9 @@ def _publish_codename(
         # is allowed to write continues to the same decision sync uses.
         if mode == "summary" and not summary_writes_allowed(tracker):
             return
-        if tracker.permissions.advisory_tracker_create:
+        if preview_writes_allowed(tracker, report, mode):
             row.notifications.append(f"would rename advisory {name}")
-        else:
+        elif not tracker.permissions.advisory_tracker_create:
             row.notifications.append("not renamed")
         return
     updated = summary_with_codename(row.summary, name)
@@ -1914,11 +1970,36 @@ def _ensure_bug_link(
     if issue.bug_link or row.url == "":
         return
     if not writes.advisory_tracker_create:
-        if mode == "dry-run" and tracker.permissions.advisory_tracker_create:
+        if preview_writes_allowed(tracker, report, mode):
             row.notifications.append("would set bug link")
         return
     try:
         tracker.set_bug_link(issue.key, row.url)
+    except TrackerError as exc:
+        if exc.status in {401, 403}:
+            raise
+        _remember_error(report, row, f"{row.ghsa_id}: {exc}")
+
+
+def _ensure_priority(
+    tracker: Tracker,
+    report: Report,
+    row: AdvisoryRow,
+    issue: Issue,
+    writes: Permissions,
+    mode: str,
+) -> None:
+    if issue.parent_key != tracker.config.parent_key:
+        return
+    desired = jira_priority(tracker.config, row.severity)
+    if issue.priority == desired:
+        return
+    if not writes.advisory_tracker_create:
+        if preview_writes_allowed(tracker, report, mode):
+            row.notifications.append(f"would set priority {desired}")
+        return
+    try:
+        tracker.set_priority(issue.key, desired)
     except TrackerError as exc:
         if exc.status in {401, 403}:
             raise
@@ -1940,6 +2021,19 @@ def _process(
         row.action = "error"
         _remember_error(report, row, "advisory is missing a GHSA id")
         return
+    if row.state in {"triage", "draft"}:
+        teams = advisory.get("collaborating_teams") or []
+        has_team = any(team["slug"] == ADVISORY_TEAM_SLUG for team in teams)
+        if writes.advisory_tracker_create:
+            if not has_team:
+                try:
+                    tracker.ensure_advisory_team(row.ghsa_id)
+                except TrackerError as exc:
+                    if exc.status in {401, 403}:
+                        raise
+                    _remember_error(report, row, f"{row.ghsa_id}: {exc}")
+        elif preview_writes_allowed(tracker, report, mode) and not has_team:
+            row.notifications.append(f"would add advisory team {ADVISORY_TEAM_SLUG}")
     named_on_advisory = row.codename is not None
     _primary, related = select_issues(
         _find_matches(tracker, children, row.ghsa_id),
@@ -1974,10 +2068,11 @@ def _process(
             row.action = "tracked"
     if not created_now:
         _ensure_bug_link(tracker, report, row, issue, writes, mode)
+        _ensure_priority(tracker, report, row, issue, writes, mode)
     if named_on_advisory:
         return
     try:
-        _publish_codename(tracker, row, related, writes, mode, used)
+        _publish_codename(tracker, report, row, related, writes, mode, used)
     except TrackerError as exc:
         if exc.status in {401, 403}:
             raise
