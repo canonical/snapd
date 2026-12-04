@@ -52,6 +52,8 @@ const (
 
 	defaultExchangeLimit    = 10
 	defaultExchangeInterval = 6 * time.Hour
+
+	uploadConfdbControlTaskKind = "upload-confdb-control"
 )
 
 var (
@@ -64,12 +66,14 @@ var (
 	taskMaxRetryDelay    = 60 * time.Second
 	taskMaxRetryAttempts = 15
 
-	deviceMgmtExchangeChangeKind = swfeats.RegisterChangeKind("device-management-exchange")
+	deviceMgmtExchangeChangeKind  = swfeats.RegisterChangeKind("device-management-exchange")
+	uploadConfdbControlChangeKind = swfeats.RegisterChangeKind("upload-confdb-control")
 )
 
 // deviceBackend provides device identity and response message signing.
 type deviceBackend interface {
 	Serial() (*asserts.Serial, error)
+	ConfdbControl() (*asserts.ConfdbControl, error)
 	SignResponseMessage(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error)
 }
 
@@ -340,6 +344,9 @@ func Manager(state *state.State, runner *state.TaskRunner, backend deviceBackend
 	runner.AddHandler("validate-mgmt-message", m.doValidateMessage, nil)
 	runner.AddHandler("apply-mgmt-message", m.doApplyMessage, nil)
 	runner.AddHandler("queue-mgmt-response", m.doQueueResponse, nil)
+
+	runner.AddHandler(uploadConfdbControlTaskKind, m.doUploadConfdbControl, nil)
+	runner.AddBlocked(uploadConfdbControlBlocked)
 
 	return m
 }
@@ -1119,4 +1126,69 @@ func findChangeByMgmtMessageKey(st *state.State, msgKey string) *state.Change {
 	}
 
 	return nil
+}
+
+// RequestConfdbControlUpload requests an upload of the latest confdb-control
+// assertion.
+func RequestConfdbControlUpload(st *state.State) {
+	for _, chg := range st.Changes() {
+		if chg.Kind() != uploadConfdbControlChangeKind || chg.Status().Ready() {
+			continue
+		}
+
+		for _, t := range chg.Tasks() {
+			if t.Status() == state.DoStatus {
+				return
+			}
+		}
+	}
+
+	chg := st.NewChange(uploadConfdbControlChangeKind, "Upload confdb-control assertion to the Store")
+	chg.AddTask(st.NewTask(uploadConfdbControlTaskKind, "Upload confdb-control assertion"))
+}
+
+// doUploadConfdbControl uploads the latest confdb-control assertion.
+func (m *DeviceMgmtManager) doUploadConfdbControl(t *state.Task, tomb *tomb.Tomb) error {
+	m.state.Lock()
+	defer m.state.Unlock()
+
+	cc, err := m.device.ConfdbControl()
+	if err != nil {
+		if errors.Is(err, state.ErrNoState) {
+			return nil
+		}
+
+		return err
+	}
+
+	deviceCtx, err := snapstate.DevicePastSeeding(m.state, nil)
+	if err != nil {
+		return err
+	}
+	sto := snapstate.Store(m.state, deviceCtx)
+
+	ctx := tomb.Context(nil)
+	m.state.Unlock()
+	err = sto.UploadConfdbControl(ctx, cc)
+	m.state.Lock()
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return &state.Retry{}
+	}
+
+	return err
+}
+
+// uploadConfdbControlBlocked keeps upload tasks from running concurrently.
+func uploadConfdbControlBlocked(t *state.Task, running []*state.Task) bool {
+	if t.Kind() != uploadConfdbControlTaskKind {
+		return false
+	}
+
+	for _, other := range running {
+		if other.Kind() == uploadConfdbControlTaskKind {
+			return true
+		}
+	}
+
+	return false
 }

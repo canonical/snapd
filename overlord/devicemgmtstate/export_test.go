@@ -107,6 +107,14 @@ func FindChangeByMgmtMessageKey(st *state.State, msgKey string) *state.Change {
 	return findChangeByMgmtMessageKey(st, msgKey)
 }
 
+func (m *DeviceMgmtManager) DoUploadConfdbControl(t *state.Task, tomb *tomb.Tomb) error {
+	return m.doUploadConfdbControl(t, tomb)
+}
+
+func UploadConfdbControlBlocked(t *state.Task, running []*state.Task) bool {
+	return uploadConfdbControlBlocked(t, running)
+}
+
 func MockTimeNow(t time.Time) func() {
 	f := func() time.Time {
 		return t
