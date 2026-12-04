@@ -397,7 +397,7 @@ func (s *assertMgrSuite) prereqSnapAssertions(c *C, db *asserts.Database, proven
 		}
 
 		if integrity {
-			headers["integrity"] = []any{
+			headers["snap-integrity"] = []any{
 				map[string]any{
 					"type":            "dm-verity",
 					"version":         "1",

@@ -179,7 +179,7 @@ func (ss *SeedSnaps) makeAssertedSnap(
 	}
 
 	if len(intData) > 0 {
-		revHeaders["integrity"] = intData
+		revHeaders["snap-integrity"] = intData
 	}
 
 	revA, err := revSigning.Sign(asserts.SnapRevisionType, revHeaders, nil, "")
