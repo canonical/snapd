@@ -905,7 +905,7 @@ func (s *setupSuite) TestSetupAndRemoveKernelSnapSetup(c *C) {
 }
 
 func (s *setupSuite) TestSetupKernelSnapPlumbsComponentsAndRegenerate(c *C) {
-	ksnap := "kernel"
+	const ksnap = "kernel"
 	kernRev := snap.R(33)
 	currentComps := createKModsComps(c, 1, 2, ksnap, kernRev)
 
@@ -938,7 +938,7 @@ func (s *setupSuite) TestSetupKernelSnapPlumbsDynamicModulesWithNoComponents(c *
 	// currentComps is non-empty - otherwise a kernel using dynamic-modules
 	// with zero installed components would have that content silently
 	// dropped from a Regenerate-mode candidate tree.
-	ksnap := "kernel"
+	const ksnap = "kernel"
 	kernRev := snap.R(33)
 
 	metadir := filepath.Join(dirs.SnapMountDir, "kernel/33/meta")
@@ -971,7 +971,7 @@ func (s *setupSuite) TestSetupKernelSnapRejectsComponentsWithoutRegenerate(c *C)
 	// install it must be rejected rather than silently wired into the
 	// candidate tree (see the TODO in SetupKernelSnap about jointly
 	// installing components, which is not supported yet).
-	ksnap := "kernel"
+	const ksnap = "kernel"
 	kernRev := snap.R(33)
 	currentComps := createKModsComps(c, 1, 2, ksnap, kernRev)
 
@@ -986,7 +986,7 @@ func (s *setupSuite) TestSetupKernelSnapRejectsComponentsWithoutRegenerate(c *C)
 }
 
 func (s *setupSuite) TestSetupKernelSnapRejectsUnsupportedReason(c *C) {
-	ksnap := "kernel"
+	const ksnap = "kernel"
 	kernRev := snap.R(33)
 
 	r := backend.MockKernelEnsureKernelDriversTree(func(kMntPts kernel.MountPoints, compsMntPts []kernel.ModulesCompMountPoints, destDir string, mode kernel.KernelDriversTreeMode) error {
@@ -1073,7 +1073,7 @@ func (s *setupSuite) TestSetupAndRemoveKernelModulesComponents(c *C) {
 }
 
 func (s *setupSuite) TestSetupKernelModulesComponentsNoComps(c *C) {
-	ksnap := "kernel"
+	const ksnap = "kernel"
 	kernRev := snap.R(33)
 	toInstall := createKModsComps(c, 1, 1, ksnap, kernRev)
 
@@ -1225,7 +1225,7 @@ func (s *setupSuite) testSetupKernelModulesComponents(c *C, toInstall, installed
 	c.Assert(os.MkdirAll(modsdir, 0755), IsNil)
 
 	// Run kernel set-up
-	err := s.be.SetupKernelSnap(ksnap, kernRev, nil, backend.SetupKernelForInstall, progress.Null)
+	err := s.be.SetupKernelSnap(naming.InstanceName(ksnap), kernRev, nil, backend.SetupKernelForInstall, progress.Null)
 	c.Assert(err, IsNil)
 
 	// Run modules set-up
@@ -1244,7 +1244,7 @@ func (s *setupSuite) testSetupKernelModulesComponents(c *C, toInstall, installed
 }
 
 func (s *setupSuite) TestSetupKernelModulesComponentsRevert(c *C) {
-	ksnap := "mykernel"
+	const ksnap = "mykernel"
 	kernRev := snap.R(33)
 
 	bloader := bootloadertest.Mock("mock", c.MkDir())

@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,6 +41,7 @@ import (
 	"github.com/snapcore/snapd/overlord/snapstate"
 	"github.com/snapcore/snapd/overlord/state"
 	"github.com/snapcore/snapd/overlord/swfeats"
+	"github.com/snapcore/snapd/snapdenv"
 	"github.com/snapcore/snapd/store"
 	"gopkg.in/tomb.v2"
 )
@@ -59,7 +61,8 @@ var (
 	maxSequences                  = 256
 	maxBlockedMessagesPerSequence = 8
 
-	awaitSubsystemRetryInterval = 30 * time.Second
+	taskMaxRetryDelay    = 60 * time.Second
+	taskMaxRetryAttempts = 15
 
 	deviceMgmtExchangeChangeKind = swfeats.RegisterChangeKind("device-management-exchange")
 )
@@ -282,8 +285,9 @@ func (ms *deviceMgmtState) evictSequence(seqKey string) {
      V                                     |
    Valid and authorized?                   |    <- validate-mgmt-message
      |  \                                  |
-     |   \ No --> [rejected] or            |
-     |            [unauthorized] --------->|
+     |   \ No --> [rejected],              |
+     |            [unauthorized], or       |
+     |            [error] ---------------->|
      | Yes                                 |
      V                                     |
    Subsystem change created?               |    <- apply-mgmt-message
@@ -439,15 +443,57 @@ func (m *DeviceMgmtManager) isRemoteDeviceManagementEnabled() bool {
 	return enabled
 }
 
+// exchangeInterval returns the minimum time between message exchanges. When
+// testing, SNAPD_DEVICE_MGMT_EXCHANGE_INTERVAL overrides the default.
+func exchangeInterval() time.Duration {
+	if snapdenv.Testing() {
+		s := os.Getenv("SNAPD_DEVICE_MGMT_EXCHANGE_INTERVAL")
+		if s != "" {
+			d, err := time.ParseDuration(s)
+			if err == nil && d > 0 {
+				return d
+			}
+		}
+	}
+
+	return defaultExchangeInterval
+}
+
 // shouldExchangeMessages checks whether a message exchange should happen now.
 func (m *DeviceMgmtManager) shouldExchangeMessages(ms *deviceMgmtState) bool {
-	nextExchange := ms.LastExchangeTime.Add(defaultExchangeInterval)
+	nextExchange := ms.LastExchangeTime.Add(exchangeInterval())
 	if timeNow().Before(nextExchange) {
 		return false
 	}
 
 	// If disabled, still exchange to deliver responses for already-processed messages.
 	return m.isRemoteDeviceManagementEnabled() || len(ms.ReadyResponses) > 0
+}
+
+// maybeRetryTask increments and persists an attempt counter on task t,
+// returning Retry until taskMaxRetryAttempts is exceeded, then nil.
+func maybeRetryTask(t *state.Task, key string) error {
+	var attempts int
+	err := t.Get(key, &attempts)
+	if err != nil && !errors.Is(err, state.ErrNoState) {
+		return err
+	}
+
+	attempts++
+	if attempts > taskMaxRetryAttempts {
+		return nil
+	}
+	t.Set(key, attempts)
+
+	delay := 10 * time.Second
+	for i := 1; i < attempts && delay < taskMaxRetryDelay; i++ {
+		delay *= 2
+	}
+	if delay > taskMaxRetryDelay {
+		delay = taskMaxRetryDelay
+	}
+
+	return &state.Retry{After: delay}
 }
 
 // doExchangeMessages exchanges messages with the store: sends queued response messages,
@@ -702,13 +748,13 @@ func (m *DeviceMgmtManager) doValidateMessage(t *state.Task, tomb *tomb.Tomb) er
 		return nil
 	}
 
-	setMsgResponse := func(status asserts.MessageStatus, message string) {
+	setMsgResponse := func(status asserts.MessageStatus, body map[string]any) {
 		msg.ResponseStatus = status
-		msg.ResponseBody = map[string]any{"message": message}
+		msg.ResponseBody = body
 		m.setState(ms)
 	}
 	rejectMsg := func(reason string) {
-		setMsgResponse(asserts.MessageStatusRejected, reason)
+		setMsgResponse(asserts.MessageStatusRejected, map[string]any{"message": reason})
 	}
 
 	a, err := asserts.Decode(msg.RawAssertion)
@@ -717,13 +763,7 @@ func (m *DeviceMgmtManager) doValidateMessage(t *state.Task, tomb *tomb.Tomb) er
 		return nil
 	}
 
-	fetched, err := m.ensureAccountKey(a.SignKeyID())
-	if err != nil {
-		// TODO: need to distinguish between:
-		//  - transient errors (like store unreachable) - retry
-		//  - permanent errors - determine whether to fail the task or reject the message.
-		return err
-	}
+	fetched, fetchErr := m.ensureAccountKey(a.SignKeyID())
 	if fetched {
 		// The state lock was dropped during the store fetch. Concurrent tasks in
 		// other lanes may have mutated state in that window, so re-read before mutating.
@@ -731,6 +771,17 @@ func (m *DeviceMgmtManager) doValidateMessage(t *state.Task, tomb *tomb.Tomb) er
 		if err != nil {
 			return err
 		}
+	}
+	if fetchErr != nil {
+		if errors.Is(fetchErr, store.ErrTooManyRequests) {
+			retryErr := maybeRetryTask(t, "account-key-fetch-attempts")
+			if retryErr != nil {
+				return retryErr
+			}
+		}
+
+		setMsgResponse(asserts.MessageStatusError, map[string]any{"message": fmt.Sprintf("cannot fetch signing key: %v", fetchErr)})
+		return nil
 	}
 
 	err = assertstate.DB(m.state).Check(a)
@@ -767,14 +818,18 @@ func (m *DeviceMgmtManager) doValidateMessage(t *state.Task, tomb *tomb.Tomb) er
 		return nil
 	}
 
-	err = handler.Validate(tomb.Context(nil), m.state, *msg)
+	ctx := tomb.Context(nil)
+	err = handler.Validate(ctx, m.state, *msg)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return &state.Retry{}
+	}
 	if err != nil {
 		var unauthorizedErr *handlers.UnauthorizedError
 		status := asserts.MessageStatusRejected
 		if errors.As(err, &unauthorizedErr) {
 			status = asserts.MessageStatusUnauthorized
 		}
-		reason := err.Error()
+		body := handlerErrorBody(err)
 
 		// MessageHandler.Validate may drop the state lock internally. Concurrent tasks
 		// in other lanes may have mutated the state in that window, so re-read before mutating.
@@ -783,7 +838,7 @@ func (m *DeviceMgmtManager) doValidateMessage(t *state.Task, tomb *tomb.Tomb) er
 			return err
 		}
 
-		setMsgResponse(status, reason)
+		setMsgResponse(status, body)
 		return nil
 	}
 
@@ -846,10 +901,11 @@ func (m *DeviceMgmtManager) doApplyMessage(t *state.Task, tomb *tomb.Tomb) error
 		return nil
 	}
 
-	// TODO: If a shutdown terminates this context while we're waiting for
-	// another op to complete, we'll error out of this call and mark the
-	// message as failed. It would make sense to retry this task instead.
-	chgID, applyErr := handler.Apply(tomb.Context(nil), m.state, *msg)
+	ctx := tomb.Context(nil)
+	chgID, applyErr := handler.Apply(ctx, m.state, *msg)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return &state.Retry{}
+	}
 
 	// MessageHandler.Apply may drop the state lock internally. Concurrent tasks in
 	// other lanes may have mutated the state in that window, so re-read before mutating.
@@ -860,7 +916,7 @@ func (m *DeviceMgmtManager) doApplyMessage(t *state.Task, tomb *tomb.Tomb) error
 
 	if applyErr != nil {
 		msg.ResponseStatus = asserts.MessageStatusError
-		msg.ResponseBody = map[string]any{"message": applyErr.Error()}
+		msg.ResponseBody = handlerErrorBody(applyErr)
 	} else {
 		msg.ApplyChangeID = chgID
 	}
@@ -892,23 +948,20 @@ func (m *DeviceMgmtManager) doQueueResponse(t *state.Task, tomb *tomb.Tomb) erro
 		return nil
 	}
 
-	err = m.setMessageResponseFromChange(tomb.Context(nil), msg)
+	status, body, err := m.responseFromChange(tomb.Context(nil), t, msg)
 	if err != nil {
 		return err
 	}
 
 	// MessageHandler.ResultFromChange may drop the state lock internally. Concurrent tasks
 	// in other lanes may have mutated the state in that window, so re-read before mutating.
-	responseStatus := msg.ResponseStatus
-	responseBody := msg.ResponseBody
-
 	ms, msg, err = m.getMessageAndState(msgKey)
 	if err != nil {
 		return err
 	}
 
-	msg.ResponseStatus = responseStatus
-	msg.ResponseBody = responseBody
+	msg.ResponseStatus = status
+	msg.ResponseBody = body
 
 	bodyBytes, err := json.Marshal(msg.ResponseBody)
 	if err != nil {
@@ -952,46 +1005,65 @@ func (m *DeviceMgmtManager) doQueueResponse(t *state.Task, tomb *tomb.Tomb) erro
 	return nil
 }
 
-// setMessageResponseFromChange populates msg's response fields from the completed apply change.
-func (m *DeviceMgmtManager) setMessageResponseFromChange(ctx context.Context, msg *handlers.RequestMessage) error {
+// responseFromChange determines the response status and body for msg from its
+// subsystem apply change, retrying while the change is not yet ready.
+func (m *DeviceMgmtManager) responseFromChange(ctx context.Context, t *state.Task, msg *handlers.RequestMessage) (asserts.MessageStatus, map[string]any, error) {
 	if msg.ResponseStatus != "" {
-		return nil
+		return msg.ResponseStatus, msg.ResponseBody, nil
 	}
 
 	handler := handlers.Get(msg.Kind)
 	if handler == nil {
-		msg.ResponseStatus = asserts.MessageStatusError
-		msg.ResponseBody = map[string]any{"message": fmt.Sprintf("cannot find handler for message kind %q", msg.Kind)}
-		return nil
+		return asserts.MessageStatusError,
+			map[string]any{"message": fmt.Sprintf("cannot find handler for message kind %q", msg.Kind)},
+			nil
 	}
 
 	chg := m.state.Change(msg.ApplyChangeID)
 	if chg == nil {
-		return fmt.Errorf("internal error: cannot find subsystem change %q", msg.ApplyChangeID)
+		return "", nil, fmt.Errorf("internal error: cannot find subsystem change %q", msg.ApplyChangeID)
 	}
 	if !chg.Status().Ready() {
-		return &state.Retry{After: awaitSubsystemRetryInterval}
+		err := maybeRetryTask(t, "subsystem-await-attempts")
+		if err != nil {
+			return "", nil, err
+		}
+
+		chg.Abort()
+		return asserts.MessageStatusError,
+			map[string]any{"message": fmt.Sprintf("cannot process message: subsystem change %q did not complete after %d attempts", msg.ApplyChangeID, taskMaxRetryAttempts)},
+			nil
 	}
 	if chg.Status() != state.DoneStatus {
-		msg.ResponseStatus = asserts.MessageStatusError
 		err := chg.Err()
 		if err == nil {
 			err = fmt.Errorf("cannot process message: change is in unexpected status %q", chg.Status())
 		}
-		msg.ResponseBody = map[string]any{"message": err.Error()}
-		return nil
+		return asserts.MessageStatusError, map[string]any{"message": err.Error()}, nil
 	}
 
 	body, err := handler.ResultFromChange(ctx, chg)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return "", nil, &state.Retry{}
+	}
 	if err != nil {
-		msg.ResponseStatus = asserts.MessageStatusError
-		msg.ResponseBody = map[string]any{"message": err.Error()}
-	} else {
-		msg.ResponseStatus = asserts.MessageStatusSuccess
-		msg.ResponseBody = body
+		return asserts.MessageStatusError, handlerErrorBody(err), nil
 	}
 
-	return nil
+	return asserts.MessageStatusSuccess, body, nil
+}
+
+// handlerErrorBody builds a response body for an error returned by a
+// MessageHandler, including its kind if it has one.
+func handlerErrorBody(err error) map[string]any {
+	body := map[string]any{"message": err.Error()}
+
+	var handlerErr *handlers.Error
+	if errors.As(err, &handlerErr) && handlerErr.Kind != "" {
+		body["kind"] = string(handlerErr.Kind)
+	}
+
+	return body
 }
 
 // parseRequestMessage decodes a store message body into a RequestMessage.

@@ -35,7 +35,9 @@ debug: |
 execute: |
     "$TESTSTOOLS"/lxd-state prepare-snap
     ausearch -i --checkpoint stamp --start checkpoint -m AVC > avc-before 2>&1 || true
+    # pkgproxy's port is not labeled for snapd's SELinux policy.
     grep -v -E 'avc:  denied  \{ .* \} .* scontext=.*:syslogd_t:s0 .* tclass=netlink_tcpdiag_socket' < avc-before | \
+    grep -v -E 'avc:  denied  \{ name_connect \} .* comm="?snapd"? dest=3142 scontext=.*:snappy_t:s0 tcontext=.*:unreserved_port_t:s0 tclass=tcp_socket' | \
         NOMATCH 'type=AVC'
 
     "$TESTSTOOLS"/lxd-state launch --remote ubuntu --image 22.04 --name my-ubuntu
@@ -66,4 +68,5 @@ execute: |
     grep -v -E 'avc:  denied  { map_create } for  pid=[0-9]+ comm="systemd"' < avc-after | \
     grep -v -E 'avc:  denied  { getattr } for  pid=[0-9]+ comm="which" path="/usr/bin/hostname" .*NetworkManager_dispatcher_dhclient_t' | \
     grep -v -E 'avc:  denied  \{ .* \} .* scontext=.*:syslogd_t:s0 .* tclass=netlink_tcpdiag_socket' | \
+    grep -v -E 'avc:  denied  \{ name_connect \} .* comm="?snapd"? dest=3142 scontext=.*:snappy_t:s0 tcontext=.*:unreserved_port_t:s0 tclass=tcp_socket' | \
         NOMATCH 'type=AVC'

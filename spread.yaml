@@ -529,7 +529,11 @@ backends:
             fi
             # Spread does not expose any settings to ad-hoc backends.
             export QEMU_MEM_OPTION="-m 6144"
-            export QEMU_SMP_OPTION="-smp 4"
+            smp=$(nproc)
+            if [ "$smp" -gt 4 ]; then
+                smp=4
+            fi
+            export QEMU_SMP_OPTION="-smp $smp"
             exec image-garden allocate "$(.image-garden/remap-name snapd-to-garden "$SPREAD_SYSTEM")"
         discard: |
             # Spread automatically injects /snap/bin to PATH. When we are
@@ -1531,6 +1535,8 @@ suites:
             #shellcheck source=tests/lib/prepare.sh
             . "$TESTSLIB"/prepare.sh
             setup_system_proxy
+            setup_snapd_pkgproxy
+            setup_apt_pkgproxy
 
             #shellcheck source=tests/lib/pkgdb.sh
             . "$TESTSLIB"/pkgdb.sh
@@ -1600,6 +1606,8 @@ suites:
             #shellcheck source=tests/lib/prepare.sh
             . "$TESTSLIB"/prepare.sh
             setup_system_proxy
+            setup_snapd_pkgproxy
+            setup_apt_pkgproxy
 
             #shellcheck source=tests/lib/pkgdb.sh
             . "$TESTSLIB"/pkgdb.sh
@@ -1670,6 +1678,8 @@ suites:
             #shellcheck source=tests/lib/prepare.sh
             . "$TESTSLIB"/prepare.sh
             setup_system_proxy
+            setup_snapd_pkgproxy
+            setup_apt_pkgproxy
 
             #shellcheck source=tests/lib/pkgdb.sh
             . "$TESTSLIB"/pkgdb.sh
@@ -1749,6 +1759,8 @@ suites:
             #shellcheck source=tests/lib/prepare.sh
             . "$TESTSLIB"/prepare.sh
             setup_system_proxy
+            setup_snapd_pkgproxy
+            setup_apt_pkgproxy
 
             #shellcheck source=tests/lib/pkgdb.sh
             . "$TESTSLIB"/pkgdb.sh
