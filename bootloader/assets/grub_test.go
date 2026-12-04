@@ -50,9 +50,14 @@ func (s *grubAssetsTestSuite) SetUpTest(c *C) {
 	snippets := []assets.ForEditions{
 		{FirstEdition: 1, Snippet: []byte("console=ttyS0 console=tty1 panic=-1")},
 		{FirstEdition: 3, Snippet: []byte("console=ttyS0,115200n8 console=tty1 panic=-1")},
+		{FirstEdition: 4, Snippet: []byte("panic=-1")},
+	}
+	recoverySnippets := []assets.ForEditions{
+		{FirstEdition: 1, Snippet: []byte("console=ttyS0 console=tty1 panic=-1")},
+		{FirstEdition: 3, Snippet: []byte("panic=-1")},
 	}
 	s.AddCleanup(assets.MockSnippetsForEdition("grub.cfg:static-cmdline", snippets))
-	s.AddCleanup(assets.MockSnippetsForEdition("grub-recovery.cfg:static-cmdline", snippets))
+	s.AddCleanup(assets.MockSnippetsForEdition("grub-recovery.cfg:static-cmdline", recoverySnippets))
 }
 
 func (s *grubAssetsTestSuite) testGrubConfigContains(c *C, name string, edition int, keys ...string) {
@@ -69,22 +74,22 @@ func (s *grubAssetsTestSuite) testGrubConfigContains(c *C, name string, edition 
 }
 
 func (s *grubAssetsTestSuite) TestGrubConf(c *C) {
-	s.testGrubConfigContains(c, "grub.cfg", 3,
+	s.testGrubConfigContains(c, "grub.cfg", 4,
 		"snapd_recovery_mode",
-		"set snapd_static_cmdline_args='console=ttyS0,115200n8 console=tty1 panic=-1'",
+		"set snapd_static_cmdline_args='panic=-1'",
 	)
 }
 
 func (s *grubAssetsTestSuite) TestGrubRecoveryConf(c *C) {
-	s.testGrubConfigContains(c, "grub-recovery.cfg", 2,
+	s.testGrubConfigContains(c, "grub-recovery.cfg", 3,
 		"snapd_recovery_mode",
 		"snapd_recovery_system",
-		"set snapd_static_cmdline_args='console=ttyS0 console=tty1 panic=-1'",
+		"set snapd_static_cmdline_args='panic=-1'",
 	)
 }
 
 func (s *grubAssetsTestSuite) TestGrubRecoveryHybridConf(c *C) {
-	s.testGrubConfigContains(c, "grub-recovery-hybrid.cfg", 2,
+	s.testGrubConfigContains(c, "grub-recovery-hybrid.cfg", 3,
 		`menuentry "Continue to run mode"`,
 		`menuentry 'UEFI Firmware Settings'`,
 		`if [ "$snapd_recovery_mode" != "run" ]; then`,
@@ -143,13 +148,13 @@ func (s *grubAssetsTestSuite) TestGrubCmdlineSnippetCrossCheck(c *C) {
 		pattern string
 	}{
 		{
-			asset: "grub.cfg", snippet: "grub.cfg:static-cmdline", edition: 3,
-			content: []byte("console=ttyS0,115200n8 console=tty1 panic=-1"),
+			asset: "grub.cfg", snippet: "grub.cfg:static-cmdline", edition: 4,
+			content: []byte("panic=-1"),
 			pattern: "set snapd_static_cmdline_args='%s'\n",
 		},
 		{
-			asset: "grub-recovery.cfg", snippet: "grub-recovery.cfg:static-cmdline", edition: 2,
-			content: []byte("console=ttyS0 console=tty1 panic=-1"),
+			asset: "grub-recovery.cfg", snippet: "grub-recovery.cfg:static-cmdline", edition: 3,
+			content: []byte("panic=-1"),
 			pattern: "set snapd_static_cmdline_args='%s'\n",
 		},
 	} {
