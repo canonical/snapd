@@ -171,8 +171,19 @@ func (aw *AtomicFile) commit() error {
 		dir = d
 		defer dir.Close()
 
+		journaled, err := isFSJournaled(dir)
+		if err != nil {
+			return err
+		}
+
 		if err := aw.Sync(); err != nil {
 			return err
+		}
+
+		if !journaled {
+			if err := syncFs(dir); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -186,8 +197,22 @@ func (aw *AtomicFile) commit() error {
 		}
 	}
 
-	if err := os.Rename(aw.tmpname, aw.target); err != nil {
-		return err
+	if !snapdUnsafeIO {
+		if err := renameExchange(dir, filepath.Base(aw.tmpname), filepath.Base(aw.target)); err != nil {
+			if err := os.Rename(aw.tmpname, aw.target); err != nil {
+				return err
+			}
+		} else {
+			aw.renamed = true // it is now too late to Cancel()
+			if err := os.Remove(aw.tmpname); err != nil {
+				/* XXX: should we maybe ignore this? */
+				return err
+			}
+		}
+	} else {
+		if err := os.Rename(aw.tmpname, aw.target); err != nil {
+			return err
+		}
 	}
 	aw.renamed = true // it is now too late to Cancel()
 
