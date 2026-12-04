@@ -3024,3 +3024,71 @@ version: 1.0
 	}
 	c.Check(Validate(info), ErrorMatches, `invalid ubuntu-core-tracks: boot base "018" is not a plain Ubuntu Core version number`)
 }
+
+func (s *ValidateSuite) TestValidateUbuntuCoreTracksMapRules(c *C) {
+	info, err := InfoFromSnapYaml([]byte(`
+name: snapd
+version: 1.0
+`))
+	c.Assert(err, IsNil)
+
+	info.UbuntuCoreTracks = UbuntuCoreTracks{
+		"18": {"latest": "18", "fips-updates": "18-fips"},
+	}
+	c.Check(Validate(info), IsNil)
+
+	info.UbuntuCoreTracks = UbuntuCoreTracks{
+		"18": {"fips-updates": "18-fips"},
+	}
+	c.Check(Validate(info), IsNil)
+
+	info.UbuntuCoreTracks = UbuntuCoreTracks{
+		"18": {"180": "18"},
+	}
+	c.Check(Validate(info), IsNil)
+
+	info.UbuntuCoreTracks = UbuntuCoreTracks{
+		"18": {"118": "18"},
+	}
+	c.Check(Validate(info), IsNil)
+
+	info.UbuntuCoreTracks = UbuntuCoreTracks{
+		"18": {"latest": "18", "fips-updates": "18"},
+	}
+	c.Check(Validate(info), ErrorMatches, `invalid ubuntu-core-tracks: target track "18" for boot base 18 is used more than once`)
+
+	info.UbuntuCoreTracks = UbuntuCoreTracks{
+		"18": {"latest": "18", "18": "18-updates"},
+	}
+	c.Check(Validate(info), ErrorMatches, `invalid ubuntu-core-tracks: track "18" for boot base 18 is both an input and a target`)
+
+	info.UbuntuCoreTracks = UbuntuCoreTracks{
+		"18": {"18": "18-fips"},
+	}
+	c.Check(Validate(info), ErrorMatches, `invalid ubuntu-core-tracks: input track "18" for boot base 18 must not be 18 or start with 18-`)
+
+	info.UbuntuCoreTracks = UbuntuCoreTracks{
+		"18": {"18-fips": "18"},
+	}
+	c.Check(Validate(info), ErrorMatches, `invalid ubuntu-core-tracks: input track "18-fips" for boot base 18 must not be 18 or start with 18-`)
+
+	for _, target := range []string{"24", "18-", "18fips", "18_fips", "118"} {
+		info.UbuntuCoreTracks = UbuntuCoreTracks{
+			"18": {"latest": target},
+		}
+		c.Check(Validate(info), ErrorMatches, fmt.Sprintf(`invalid ubuntu-core-tracks: target track "%s" for boot base 18 must be 18 or 18- followed by a non-empty suffix`, target))
+	}
+
+	info.UbuntuCoreTracks = UbuntuCoreTracks{
+		"20": {"latest": "20"},
+		"18": {"latest": "24"},
+	}
+	c.Check(Validate(info), ErrorMatches, `invalid ubuntu-core-tracks: target track "24" for boot base 18 must be 18 or 18- followed by a non-empty suffix`)
+
+	info.UbuntuCoreTracks = UbuntuCoreTracks{
+		"18": {"latest": "24"},
+		"20": {"latest": "18"},
+	}
+	c.Check(Validate(info), ErrorMatches, `invalid ubuntu-core-tracks: target track "24" for boot base 18 must be 18 or 18- followed by a non-empty suffix
+invalid ubuntu-core-tracks: target track "18" for boot base 20 must be 20 or 20- followed by a non-empty suffix`)
+}

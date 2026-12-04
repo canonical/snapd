@@ -56,6 +56,18 @@ var tracks18Latest = snap.UbuntuCoreTracks{
 	"18": {"latest": "18"},
 }
 
+func (s *ucSuite) TestTrackFixturesAreValid(c *C) {
+	for _, tracks := range []snap.UbuntuCoreTracks{tracks18, tracks18Latest} {
+		info := &snap.Info{
+			SuggestedName:    "snapd",
+			Version:          "1.0",
+			SnapType:         snap.TypeSnapd,
+			UbuntuCoreTracks: tracks,
+		}
+		c.Check(snap.Validate(info), IsNil)
+	}
+}
+
 func (s *ucSuite) coreModel(base, gadget, kernel string) *asserts.Model {
 	headers := map[string]any{
 		"architecture": "amd64",
@@ -143,26 +155,6 @@ func (s *ucSuite) TestResolveUC18Identity(c *C) {
 	}
 }
 
-func (s *ucSuite) TestResolveExplicitKeyWinsOverIdentity(c *C) {
-	// A later onboard can remap a track onward with an explicit key.
-	tracks := snap.UbuntuCoreTracks{
-		"18": {"latest": "24", "18": "24"},
-	}
-	model := s.coreModel("core18", "pc=18", "pc-kernel=18")
-
-	resolved, err := uctrack.Resolve(model, "latest/stable", tracks)
-	c.Assert(err, IsNil)
-	c.Check(resolved, Equals, "24/stable")
-
-	resolved, err = uctrack.Resolve(model, "18/stable", tracks)
-	c.Assert(err, IsNil)
-	c.Check(resolved, Equals, "24/stable")
-
-	resolved, err = uctrack.Resolve(model, "24/edge", tracks)
-	c.Assert(err, IsNil)
-	c.Check(resolved, Equals, "24/edge")
-}
-
 func (s *ucSuite) TestResolveUncoveredBootBaseErrors(c *C) {
 	// Boot base 22 is not covered (not in the map; 18 is onboarded).
 	model := s.coreModel("core22", "pc=22", "pc-kernel=22")
@@ -179,17 +171,6 @@ func (s *ucSuite) TestResolveBranchDropped(c *C) {
 	resolved, err := uctrack.Resolve(model, "latest/stable/mybranch", tracks18Latest)
 	c.Assert(err, IsNil)
 	c.Check(resolved, Equals, "18/stable")
-}
-
-func (s *ucSuite) TestResolveLatestTargetCollapses(c *C) {
-	// "latest" is a valid target, but it is the default track and so is
-	// rendered implicitly. The store reads the result as latest/stable.
-	model := s.coreModel("core18", "pc=18", "pc-kernel=18")
-	resolved, err := uctrack.Resolve(model, "18/stable", snap.UbuntuCoreTracks{
-		"18": {"18": "latest"},
-	})
-	c.Assert(err, IsNil)
-	c.Check(resolved, Equals, "stable")
 }
 
 func (s *ucSuite) TestResolveErrors(c *C) {

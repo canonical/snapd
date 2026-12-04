@@ -2598,6 +2598,102 @@ snapd-info:
 	c.Check(err, ErrorMatches, `invalid ubuntu-core-tracks: empty track map for boot base 18`)
 }
 
+func (s *YamlSuite) TestUnmarshalUbuntuCoreTracksMapRules(c *C) {
+	info, err := snap.InfoFromSnapYaml([]byte(`
+name: snapd
+version: 1.0
+snapd-info:
+  ubuntu-core-tracks:
+    "18":
+      latest: "18"
+      fips-updates: "18-fips"
+`))
+	c.Assert(err, IsNil)
+	c.Check(info.UbuntuCoreTracks, DeepEquals, snap.UbuntuCoreTracks{
+		"18": {"latest": "18", "fips-updates": "18-fips"},
+	})
+
+	info, err = snap.InfoFromSnapYaml([]byte(`
+name: snapd
+version: 1.0
+snapd-info:
+  ubuntu-core-tracks:
+    "18":
+      fips-updates: "18-fips"
+`))
+	c.Assert(err, IsNil)
+	c.Check(info.UbuntuCoreTracks, DeepEquals, snap.UbuntuCoreTracks{
+		"18": {"fips-updates": "18-fips"},
+	})
+
+	for _, input := range []string{"180", "118"} {
+		info, err = snap.InfoFromSnapYaml([]byte(fmt.Sprintf(`
+name: snapd
+version: 1.0
+snapd-info:
+  ubuntu-core-tracks:
+    "18":
+      "%s": "18"
+`, input)))
+		c.Assert(err, IsNil, Commentf("input %s", input))
+		c.Check(info.UbuntuCoreTracks, DeepEquals, snap.UbuntuCoreTracks{
+			"18": {input: "18"},
+		}, Commentf("input %s", input))
+	}
+
+	for _, t := range []struct {
+		rule string
+		err  string
+	}{
+		{"latest: \"18\"\n      fips-updates: \"18\"", `target track "18" for boot base 18 is used more than once`},
+		{"latest: \"18\"\n      \"18\": \"18-updates\"", `track "18" for boot base 18 is both an input and a target`},
+		{"\"18\": \"18-fips\"", `input track "18" for boot base 18 must not be 18 or start with 18-`},
+		{"\"18-fips\": \"18\"", `input track "18-fips" for boot base 18 must not be 18 or start with 18-`},
+		{"latest: \"24\"", `target track "24" for boot base 18 must be 18 or 18- followed by a non-empty suffix`},
+		{"latest: \"18-\"", `target track "18-" for boot base 18 must be 18 or 18- followed by a non-empty suffix`},
+		{"latest: \"18fips\"", `target track "18fips" for boot base 18 must be 18 or 18- followed by a non-empty suffix`},
+		{"latest: \"18_fips\"", `target track "18_fips" for boot base 18 must be 18 or 18- followed by a non-empty suffix`},
+		{"latest: \"118\"", `target track "118" for boot base 18 must be 18 or 18- followed by a non-empty suffix`},
+	} {
+		_, err := snap.InfoFromSnapYaml([]byte(fmt.Sprintf(`
+name: snapd
+version: 1.0
+snapd-info:
+  ubuntu-core-tracks:
+    "18":
+      %s
+`, t.rule)))
+		c.Check(err, ErrorMatches, `invalid ubuntu-core-tracks: `+t.err, Commentf("rule %s", t.rule))
+	}
+
+	info, err = snap.InfoFromSnapYaml([]byte(`
+name: snapd
+version: 1.0
+snapd-info:
+  ubuntu-core-tracks:
+    "20":
+      latest: "20"
+    "18":
+      latest: "24"
+`))
+	c.Check(info, IsNil)
+	c.Check(err, ErrorMatches, `invalid ubuntu-core-tracks: target track "24" for boot base 18 must be 18 or 18- followed by a non-empty suffix`)
+
+	info, err = snap.InfoFromSnapYaml([]byte(`
+name: snapd
+version: 1.0
+snapd-info:
+  ubuntu-core-tracks:
+    "18":
+      latest: "24"
+    "20":
+      latest: "18"
+`))
+	c.Check(info, IsNil)
+	c.Check(err, ErrorMatches, `invalid ubuntu-core-tracks: target track "24" for boot base 18 must be 18 or 18- followed by a non-empty suffix
+invalid ubuntu-core-tracks: target track "18" for boot base 20 must be 20 or 20- followed by a non-empty suffix`)
+}
+
 func (s *YamlSuite) TestUnmarshalSnapdInfoRejectedOnApp(c *C) {
 	for _, yaml := range []string{
 		`
