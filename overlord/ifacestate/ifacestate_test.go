@@ -1960,6 +1960,8 @@ components:
 
 	c.Assert(s.secBackend.SetupCalls, HasLen, 4)
 
+	c.Check(s.secBackend.SetupCalls[2].SetupContext.Reason, Equals, interfaces.SnapSetupReasonSlotConnectionChange)
+	c.Check(s.secBackend.SetupCalls[3].SetupContext.Reason, Equals, interfaces.SnapSetupReasonPlugConnectionChange)
 	producerAppSet := s.secBackend.SetupCalls[2].AppSet
 	c.Check(producerAppSet.InstanceName().String(), Equals, "producer")
 	c.Check(producerAppSet.Runnables(), testutil.DeepUnsortedMatches, []snap.Runnable{
@@ -6015,13 +6017,16 @@ func (s *interfaceManagerSuite) TestSelfConnectDisconnectSetsUpSecurity(c *C) {
 		c.Assert(err, IsNil)
 		change = s.state.NewChange("disconnect", "")
 		change.AddAll(ts)
+		terr := s.state.NewTask("error-trigger", "provoking undo")
+		terr.WaitAll(ts)
+		change.AddTask(terr)
 	}()
 	s.settle(c)
 
 	s.state.Lock()
 	defer s.state.Unlock()
-	c.Assert(change.Err(), IsNil)
-	c.Assert(s.secBackend.SetupCalls, HasLen, 2)
+	c.Assert(change.Err(), NotNil)
+	c.Assert(s.secBackend.SetupCalls, HasLen, 4)
 	for _, call := range s.secBackend.SetupCalls {
 		c.Check(call.SetupContext.Reason, Equals, interfaces.SnapSetupReasonPlugConnectionChange)
 	}
@@ -7655,6 +7660,8 @@ func (s *interfaceManagerSuite) TestUndoConnect(c *C) {
 	// by undo
 	c.Check(s.secBackend.SetupCalls[2].AppSet.InstanceName().String(), Equals, "producer")
 	c.Check(s.secBackend.SetupCalls[3].AppSet.InstanceName().String(), Equals, "consumer")
+	c.Check(s.secBackend.SetupCalls[2].SetupContext.Reason, Equals, interfaces.SnapSetupReasonSlotConnectionChange)
+	c.Check(s.secBackend.SetupCalls[3].SetupContext.Reason, Equals, interfaces.SnapSetupReasonPlugConnectionChange)
 	c.Check(s.secBackend.SetupCalls[2].Options, DeepEquals, interfaces.ConfinementOptions{KernelSnap: "krnl"})
 	c.Check(s.secBackend.SetupCalls[3].Options, DeepEquals, interfaces.ConfinementOptions{KernelSnap: "krnl"})
 	c.Check(s.secBackend.SetupCalls[2].AppSet.Runnables(), testutil.DeepUnsortedMatches, producerRunnablesFullSet)
