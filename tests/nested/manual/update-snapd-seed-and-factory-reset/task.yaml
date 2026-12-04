@@ -253,6 +253,11 @@ execute: |
 
     remote.push model-new.model
 
+    # The device cannot be remodeled without a serial. The registration may
+    # still be in progress here, as the first attempt can fail and be retried
+    # only once the nested VM setup restarts snapd. Wait up to two minutes.
+    retry -n 60 --wait 2 remote.exec snap model --serial
+
     boot_id="$(tests.nested boot-id)"
     change_id="$(remote.exec sudo snap remodel --no-wait model-new.model)"
     remote.wait-for reboot "${boot_id}"
