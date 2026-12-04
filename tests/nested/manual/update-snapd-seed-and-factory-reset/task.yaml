@@ -201,16 +201,10 @@ prepare: |
 
     unsquashfs -d core "${extra}/${core_name}.snap"
     rm "${extra}/${core_name}.snap"
-    mkdir -p core/usr/lib/systemd/system.conf.d
-    cat <<EOF >core/usr/lib/systemd/system.conf.d/50-fakestore.conf
-    [Manager]
-    DefaultEnvironment=SNAPPY_FORCE_API_URL=${REMOTE_SAS_URL} SNAPPY_FORCE_SAS_URL=${REMOTE_SAS_URL}
-    EOF
-    # The default environment loses to any Environment= set on a unit, such
-    # as the one from the pkgproxy drop-in that the nested VM setup may add
-    # for snapd.service. Repeat the setting in a drop-in that is a part of the
-    # base, so that it survives the factory reset, and that sorts after the
-    # pkgproxy one.
+    # Point snapd at the fake store with a drop-in for snapd.service. The
+    # drop-in is a part of the base, so that it survives the factory reset,
+    # and it sorts after the pkgproxy one, which the nested VM setup may add,
+    # so that it takes priority.
     mkdir -p core/usr/lib/systemd/system/snapd.service.d
     cat <<EOF >core/usr/lib/systemd/system/snapd.service.d/store.conf
     [Service]
