@@ -1167,16 +1167,15 @@ func (m *DeviceMgmtManager) doUploadConfdbControl(t *state.Task, tomb *tomb.Tomb
 	}
 	sto := snapstate.Store(m.state, deviceCtx)
 
+	ctx := tomb.Context(nil)
 	m.state.Unlock()
-	err = sto.UploadConfdbControl(tomb.Context(nil), cc)
+	err = sto.UploadConfdbControl(ctx, cc)
 	m.state.Lock()
-	if err != nil {
-		// TODO: retry via maybeRetryTask once
-		// https://github.com/canonical/snapd/pull/17811 lands.
-		return err
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return &state.Retry{}
 	}
 
-	return nil
+	return err
 }
 
 // uploadConfdbControlBlocked keeps upload tasks from running concurrently.

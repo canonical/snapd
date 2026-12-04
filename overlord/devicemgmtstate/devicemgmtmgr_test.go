@@ -3303,6 +3303,34 @@ func (s *deviceMgmtMgrSuite) TestDoUploadConfdbControlStoreError(c *C) {
 	c.Check(strings.Join(tasks[0].Log(), "\n"), testutil.Contains, "store unavailable")
 }
 
+func (s *deviceMgmtMgrSuite) TestDoUploadConfdbControlRetriesOnContextCancellation(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	s.mgr.MockBackend(&mockDeviceBackend{
+		serial:        s.makeSerial(c, "serial-1"),
+		confdbControl: func() (*asserts.ConfdbControl, error) { return s.makeConfdbControl(), nil },
+		sign:          s.makeResponseMessage,
+	})
+
+	tb := &tomb.Tomb{}
+	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl) error {
+		// Kill the tomb mid-call to simulate a shutdown racing with the upload.
+		tb.Kill(fmt.Errorf("shutting down"))
+		return context.Canceled
+	}
+
+	chg := s.st.NewChange("test", "test change")
+	t := s.st.NewTask("upload-confdb-control", "upload confdb-control")
+	chg.AddTask(t)
+
+	s.st.Unlock()
+	err := s.mgr.DoUploadConfdbControl(t, tb)
+	s.st.Lock()
+
+	c.Assert(err, FitsTypeOf, &state.Retry{})
+}
+
 func changesOfKind(changes []*state.Change, kind string) []*state.Change {
 	var result []*state.Change
 	for _, chg := range changes {
