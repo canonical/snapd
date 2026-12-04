@@ -87,6 +87,7 @@ func init() {
 		implicitOnCore:       false,
 		implicitOnClassic:    true,
 		baseDeclarationSlots: easyAntiCheatBaseDeclarationSlots,
+		affectsPlugOnRefresh: true,
 		connectedPlugMount: []osutil.MountEntry{{
 			Name:    "/var/lib/snapd/hostfs" + easyAntiCheatStateDir,
 			Dir:     easyAntiCheatStateDir,
