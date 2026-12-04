@@ -47,7 +47,7 @@ func (upCtx *CommonProfileUpdateContext) InstanceName() string {
 	return upCtx.instanceName
 }
 
-// Lock acquires locks / freezes needed to synchronize mount namespace changes.
+// Lock acquires the mount namespace lock without freezing snap processes.
 func (upCtx *CommonProfileUpdateContext) Lock() (func(), error) {
 	instanceName := upCtx.instanceName
 
@@ -70,30 +70,38 @@ func (upCtx *CommonProfileUpdateContext) Lock() (func(), error) {
 		}
 	} else {
 		if err := lock.Lock(); err != nil {
+			lock.Close()
 			return nil, fmt.Errorf("cannot lock mount namespace of snap %q: %s", instanceName, err)
 		}
 	}
 
-	// Freeze the mount namespace and unfreeze it later. This lets us perform
-	// modifications without snap processes attempting to construct
+	unlock := func() {
+		logger.Debugf("unlocking mount namespace of snap %q", instanceName)
+		lock.Close()
+	}
+	return unlock, nil
+}
+
+// Freeze suspends snap processes until the returned thaw function is called.
+// The mount namespace lock must be held until after thawing.
+func (upCtx *CommonProfileUpdateContext) Freeze() (thaw func(), err error) {
+	instanceName := upCtx.instanceName
+	// Freeze snap processes while modifying the mount namespace. This lets us
+	// perform modifications without snap processes attempting to construct
 	// symlinks or perform other malicious activity (such as attempting to
 	// introduce a symlink that would cause us to mount something other
 	// than what we expected).
 	logger.Debugf("freezing processes of snap %q", instanceName)
 	// TODO: Ideally we should use signal.NotifyContext
 	if err := cgroup.FreezeSnapProcesses(context.TODO(), instanceName); err != nil {
-		// If we cannot freeze the processes we should drop the lock.
-		lock.Close()
 		return nil, err
 	}
 
-	unlock := func() {
-		logger.Debugf("unlocking mount namespace of snap %q", instanceName)
-		lock.Close()
+	thaw = func() {
 		logger.Debugf("thawing processes of snap %q", instanceName)
 		cgroup.ThawSnapProcesses(instanceName)
 	}
-	return unlock, nil
+	return thaw, nil
 }
 
 func (upCtx *CommonProfileUpdateContext) Assumptions() *Assumptions {
