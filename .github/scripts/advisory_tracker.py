@@ -1406,28 +1406,30 @@ def _is_github_error(exc: BaseException) -> bool:
 def _github_failure(exc: BaseException, action: str) -> TrackerError:
     # GitHub error data can echo the request. Keep it out of the summary.
     status = _github_status(exc)
+    if action == "list":
+        summary = "cannot list advisories"
+    elif action == "team":
+        summary = f"cannot add advisory team {ADVISORY_TEAM_SLUG}"
+    else:
+        summary = "cannot update advisory summary"
     if status in {401, 403}:
         if action == "list":
             return TrackerError(
-                "cannot list advisories: "
+                f"{summary}: "
                 f"GitHub returned HTTP {status}. "
                 "Set SNAPD_ADVISORY_GITHUB_TOKEN with access "
                 "to repository security advisories",
                 status,
             )
         return TrackerError(
-            "cannot update advisory summary: "
+            f"{summary}: "
             f"GitHub returned HTTP {status}. "
             "Set SNAPD_ADVISORY_GITHUB_TOKEN with write access "
             "to repository security advisories",
             status,
         )
     if status is not None:
-        if action == "list":
-            return TrackerError(f"cannot list advisories: HTTP {status}", status)
-        return TrackerError(
-            f"cannot update advisory summary: HTTP {status}", status
-        )
+        return TrackerError(f"{summary}: HTTP {status}", status)
     return TrackerError(f"cannot reach GitHub: {exc.__class__.__name__}")
 
 
@@ -1499,9 +1501,9 @@ class Tracker:
         _call_github(advisory.edit, summary=summary, action="update")
 
     def ensure_advisory_team(self, ghsa_id: str) -> None:
-        repo = _call_github(self.github.get_repo, self.repo, action="update")
+        repo = _call_github(self.github.get_repo, self.repo, action="team")
         advisory = _call_github(
-            repo.get_repository_advisory, ghsa_id, action="update"
+            repo.get_repository_advisory, ghsa_id, action="team"
         )
         current = _advisory_dict(advisory)
         if current.get("state") not in {"triage", "draft"}:
@@ -1975,12 +1977,18 @@ def _process(
         _remember_error(report, row, "advisory is missing a GHSA id")
         return
     if row.state in {"triage", "draft"}:
+        teams = advisory.get("collaborating_teams") or []
+        has_team = any(team["slug"] == ADVISORY_TEAM_SLUG for team in teams)
         if writes.advisory_tracker_create:
-            tracker.ensure_advisory_team(row.ghsa_id)
-        elif preview_writes_allowed(tracker, report, mode):
-            teams = advisory.get("collaborating_teams") or []
-            if not any(team["slug"] == ADVISORY_TEAM_SLUG for team in teams):
-                row.notifications.append(f"would add advisory team {ADVISORY_TEAM_SLUG}")
+            if not has_team:
+                try:
+                    tracker.ensure_advisory_team(row.ghsa_id)
+                except TrackerError as exc:
+                    if exc.status in {401, 403}:
+                        raise
+                    _remember_error(report, row, f"{row.ghsa_id}: {exc}")
+        elif preview_writes_allowed(tracker, report, mode) and not has_team:
+            row.notifications.append(f"would add advisory team {ADVISORY_TEAM_SLUG}")
     named_on_advisory = row.codename is not None
     _primary, related = select_issues(
         _find_matches(tracker, children, row.ghsa_id),

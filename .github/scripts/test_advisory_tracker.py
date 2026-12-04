@@ -557,11 +557,43 @@ class AdvisoryTrackerTests(unittest.TestCase):
         report = run(client)
         self.assertIn("cannot add advisory team snapd-psirt: HTTP 500", report.errors[0])
         self.assertNotIn("secret-body", tracker.render_json(report))
-        self.assertEqual(client.created, [])
+        self.assertEqual(len(client.created), 1)
         client.team_patch_status = 200
         report = run(client)
         self.assertEqual(report.errors, [])
         self.assertEqual(len(client.team_updates), 1)
+        self.assertEqual(len(client.created), 1)
+
+    def test_advisory_team_failure_keeps_existing_ticket(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient(
+            [advisory],
+            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Triage", EMBER)],
+        )
+        client.parent_issue = jira_issue(
+            PARENT, "advisories", "To Do", issue_type="Epic", parent=None
+        )
+        client.team_patch_status = 500
+        report = run(client)
+        row = report.advisories[0]
+        self.assertEqual(row.issue_key, "SNAPDENG-20")
+        self.assertEqual(row.action, "tracked")
+        self.assertIn(
+            "cannot add advisory team snapd-psirt: HTTP 500", row.error or ""
+        )
+        self.assertEqual(client.created, [])
+        self.assertEqual(mattermost_texts(client), [])
+        description = json.dumps(client.parent_issue["fields"]["description"])
+        self.assertIn(
+            "https://warthogs.atlassian.net/browse/SNAPDENG-20", description
+        )
+
+    def test_team_lookup_failure_names_the_team_update(self):
+        failure = tracker._github_failure(GitHubHTTPError(500), "team")
+        self.assertEqual(
+            str(failure), "cannot add advisory team snapd-psirt: HTTP 500"
+        )
+        self.assertNotIn("summary", str(failure))
 
     def test_advisory_team_auth_failure_aborts(self):
         for status in (401, 403):
