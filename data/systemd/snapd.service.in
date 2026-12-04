@@ -18,6 +18,7 @@ OOMScoreAdjust=-900
 ExecStart=@libexecdir@/snapd/snapd
 EnvironmentFile=-@SNAPD_ENVIRONMENT_FILE@
 EnvironmentFile=-/var/lib/snapd/environment/snapd.conf
+EnvironmentFile=-/run/snapd/environment.conf
 Restart=always
 # with systemd v254+, skip going through failed state during restart
 RestartMode=direct
@@ -29,6 +30,7 @@ RestartPreventExitStatus=42
 KillMode=process
 KeyringMode=shared
 FileDescriptorStoreMax=1024
+ImportCredential=snapd.*
 
 [Install]
 WantedBy=multi-user.target
