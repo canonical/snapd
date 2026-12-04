@@ -164,6 +164,7 @@ func (s *DockerSupportInterfaceSuite) TestSanitizePlugWithPrivilegedTrue(c *C) {
 	c.Assert(apparmorSpec.AddConnectedPlug(s.iface, s.privContainersPlug, s.slot), IsNil)
 	c.Assert(apparmorSpec.SecurityTags(), DeepEquals, []string{"snap.docker.app"})
 	c.Assert(apparmorSpec.SnippetForTag("snap.docker.app"), testutil.Contains, `change_profile unsafe /**,`)
+	c.Check(apparmorSpec.SnippetForTag("snap.docker.app"), testutil.Contains, "/** k,\n")
 
 	appSet, err = interfaces.NewSnapAppSet(s.privContainersPlug.Snap(), nil)
 	c.Assert(err, IsNil)
@@ -257,6 +258,9 @@ func (s *DockerSupportInterfaceSuite) TestAppArmorSpec(c *C) {
 	c.Check(spec.SnippetForTag("snap.docker.app"), testutil.Contains, `signal (send, receive) peer="@{profile_name}//&cri-containerd.apparmor.d",`)
 	c.Check(spec.SnippetForTag("snap.docker.app"), testutil.Contains, `ptrace (read, readby, trace, tracedby) peer="cri-containerd.apparmor.d//&@{profile_name}",`)
 	c.Check(spec.SnippetForTag("snap.docker.app"), testutil.Contains, `ptrace (read, readby, trace, tracedby) peer="@{profile_name}//&cri-containerd.apparmor.d",`)
+	c.Check(spec.SnippetForTag("snap.docker.app"), testutil.Contains, `unix (send, receive, connect, accept) peer=(label=docker-default),`)
+	c.Check(spec.SnippetForTag("snap.docker.app"), testutil.Contains, `unix (send, receive, connect, accept) peer=(label=cri-containerd.apparmor.d),`)
+	c.Check(spec.SnippetForTag("snap.docker.app"), testutil.Contains, `unix (bind, listen) addr="@**",`)
 
 	// test with apparmor userns support too
 	restore = apparmor_sandbox.MockFeatures(nil, nil, []string{"userns"}, nil)
@@ -655,6 +659,15 @@ ptrace (read, trace) peer=cri-containerd.apparmor.d,
 ptrace (read, readby, trace, tracedby) peer="cri-containerd.apparmor.d//&@{profile_name}",
 ptrace (read, readby, trace, tracedby) peer="@{profile_name}//&cri-containerd.apparmor.d",
 
+# AppArmor matches unix peers per profile, not by the stacked label, so allow the
+# container part here (the base template already allows @{profile_name}).
+unix (send, receive, connect, accept) peer=(label=docker-default),
+unix (send, receive, connect, accept) peer=(label=cri-containerd.apparmor.d),
+
+# Stacked containers bind abstract sockets, which live in the container's
+# network namespace.
+unix (bind, listen) addr="@**",
+
 # Graph (storage) driver bits
 /{dev,run}/shm/aufs.xino mrw,
 /proc/fs/aufs/plink_maint w,
@@ -895,6 +908,9 @@ ptrace (read, trace) peer=unconfined,
 /snap/snapd/*/usr/lib/snapd/snap-conf[^i]** rwlix,
 /snap/snapd/*/usr/lib/snapd/snap-confi[^n]** rwlix,
 /snap/snapd/*/usr/lib/snapd/snap-confin[^e]** rwlix,
+
+# Stacked containers lock files anywhere in their own filesystem.
+/** k,
 `
 
 	// Generate profile to compare with
