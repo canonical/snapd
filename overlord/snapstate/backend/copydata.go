@@ -31,6 +31,7 @@ import (
 	"github.com/snapcore/snapd/osutil/user"
 	"github.com/snapcore/snapd/progress"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/strutil"
 )
 
@@ -167,7 +168,7 @@ func (b Backend) ClearTrashedData(oldSnap *snap.Info) {
 
 // HideSnapData moves the snap's data directory in ~/snap into the corresponding
 // ~/.snap/data directory, for each user using the snap.
-func (b Backend) HideSnapData(snapName string) error {
+func (b Backend) HideSnapData(instanceName naming.InstanceName) error {
 	hiddenDirOpts := &dirs.SnapDirOptions{HiddenSnapDataDir: true}
 
 	users, err := allUsers(nil)
@@ -182,7 +183,7 @@ func (b Backend) HideSnapData(snapName string) error {
 		}
 
 		// nothing to migrate
-		oldSnapDir := snap.UserSnapDir(usr.HomeDir, snapName, nil)
+		oldSnapDir := snap.UserSnapDir(usr.HomeDir, instanceName.String(), nil)
 		if _, err := os.Stat(oldSnapDir); errors.Is(err, os.ErrNotExist) {
 			continue
 		} else if err != nil {
@@ -195,7 +196,7 @@ func (b Backend) HideSnapData(snapName string) error {
 			return fmt.Errorf("cannot create snap dir %q: %w", hiddenSnapDir, err)
 		}
 
-		newSnapDir := snap.UserSnapDir(usr.HomeDir, snapName, hiddenDirOpts)
+		newSnapDir := snap.UserSnapDir(usr.HomeDir, instanceName.String(), hiddenDirOpts)
 		if exists, _, err := osutil.DirExists(newSnapDir); err != nil {
 			return err
 		} else if exists {
@@ -220,7 +221,7 @@ func (b Backend) HideSnapData(snapName string) error {
 
 // UndoHideSnapData moves the snap's data directory in ~/.snap/data into ~/snap,
 // for each user using the snap.
-func (b Backend) UndoHideSnapData(snapName string) error {
+func (b Backend) UndoHideSnapData(instanceName naming.InstanceName) error {
 	hiddenDirOpts := &dirs.SnapDirOptions{HiddenSnapDataDir: true}
 
 	users, err := allUsers(hiddenDirOpts)
@@ -246,7 +247,7 @@ func (b Backend) UndoHideSnapData(snapName string) error {
 		}
 
 		// skip it if wasn't migrated
-		hiddenSnapDir := snap.UserSnapDir(usr.HomeDir, snapName, hiddenDirOpts)
+		hiddenSnapDir := snap.UserSnapDir(usr.HomeDir, instanceName.String(), hiddenDirOpts)
 		if _, err := os.Stat(hiddenSnapDir); err != nil {
 			if !errors.Is(err, os.ErrNotExist) {
 				handle(fmt.Errorf("cannot read files in %q: %w", hiddenSnapDir, err))
@@ -261,7 +262,7 @@ func (b Backend) UndoHideSnapData(snapName string) error {
 			continue
 		}
 
-		exposedSnapDir := snap.UserSnapDir(usr.HomeDir, snapName, nil)
+		exposedSnapDir := snap.UserSnapDir(usr.HomeDir, instanceName.String(), nil)
 		if err := osutil.AtomicRename(hiddenSnapDir, exposedSnapDir); err != nil {
 			handle(fmt.Errorf("cannot move %q to %q: %w", hiddenSnapDir, exposedSnapDir, err))
 			continue
@@ -304,11 +305,11 @@ type UndoInfo struct {
 	Created []string `json:"created,omitempty"`
 }
 
-// InitExposedSnapHome creates and initializes ~/Snap/<snapName> based on the
+// InitExposedSnapHome creates and initializes ~/Snap/<instanceName> based on the
 // specified revision. If no error occurred, returns a non-nil undoInfo so that
 // the operation can be undone. If an error occurred, an attempt is made to undo
 // so no undoInfo is returned.
-func (b Backend) InitExposedSnapHome(snapName string, rev snap.Revision, opts *dirs.SnapDirOptions) (undoInfo *UndoInfo, retErr error) {
+func (b Backend) InitExposedSnapHome(instanceName naming.InstanceName, rev snap.Revision, opts *dirs.SnapDirOptions) (undoInfo *UndoInfo, retErr error) {
 	users, err := allUsers(opts)
 	if err != nil {
 		return nil, err
@@ -317,8 +318,8 @@ func (b Backend) InitExposedSnapHome(snapName string, rev snap.Revision, opts *d
 	undoInfo = &UndoInfo{}
 	defer func() {
 		if retErr != nil {
-			if err := b.UndoInitExposedSnapHome(snapName, undoInfo); err != nil {
-				logger.Noticef("cannot undo ~/Snap init for %q after it failed: %v", snapName, err)
+			if err := b.UndoInitExposedSnapHome(instanceName, undoInfo); err != nil {
+				logger.Noticef("cannot undo ~/Snap init for %q after it failed: %v", instanceName, err)
 			}
 
 			undoInfo = nil
@@ -331,7 +332,7 @@ func (b Backend) InitExposedSnapHome(snapName string, rev snap.Revision, opts *d
 			return undoInfo, err
 		}
 
-		newUserHome := snap.UserExposedHomeDir(usr.HomeDir, snapName)
+		newUserHome := snap.UserExposedHomeDir(usr.HomeDir, instanceName.String())
 		if exists, isDir, err := osutil.DirExists(newUserHome); err != nil {
 			return undoInfo, err
 		} else if exists {
@@ -349,7 +350,7 @@ func (b Backend) InitExposedSnapHome(snapName string, rev snap.Revision, opts *d
 
 		undoInfo.Created = append(undoInfo.Created, newUserHome)
 
-		userData := snap.UserDataDir(usr.HomeDir, snapName, rev, opts)
+		userData := snap.UserDataDir(usr.HomeDir, instanceName.String(), rev, opts)
 		files, err := os.ReadDir(userData)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -388,7 +389,7 @@ func (b Backend) InitExposedSnapHome(snapName string, rev snap.Revision, opts *d
 }
 
 // UndoInitExposedSnapHome undoes the ~/Snap initialization according to the undoInfo.
-func (b Backend) UndoInitExposedSnapHome(snapName string, undoInfo *UndoInfo) error {
+func (b Backend) UndoInitExposedSnapHome(instanceName naming.InstanceName, undoInfo *UndoInfo) error {
 	opts := &dirs.SnapDirOptions{HiddenSnapDataDir: true}
 	if undoInfo == nil {
 		undoInfo = &UndoInfo{}
@@ -409,7 +410,7 @@ func (b Backend) UndoInitExposedSnapHome(snapName string, undoInfo *UndoInfo) er
 	}
 
 	for _, usr := range users {
-		newUserHome := snap.UserExposedHomeDir(usr.HomeDir, snapName)
+		newUserHome := snap.UserExposedHomeDir(usr.HomeDir, instanceName.String())
 		if !strutil.ListContains(undoInfo.Created, newUserHome) {
 			continue
 		}
