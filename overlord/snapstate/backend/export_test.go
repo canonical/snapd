@@ -86,7 +86,7 @@ func MockCgroupKillSnapProcesses(f func(ctx context.Context, snapName string) er
 	return testutil.Mock(&cgroupKillSnapProcesses, f)
 }
 
-func MockWrappersStartServices(f func(apps []*snap.AppInfo, disabledSvcs *wrappers.DisabledServices, opts *wrappers.StartServicesOptions, inter wrappers.Interacter, tm timings.Measurer) error) func() {
+func MockWrappersStartServices(f func(apps []*snap.AppInfo, disabledSvcs *wrappers.DisabledServices, userServiceEnablement *wrappers.UserServiceEnablement, opts *wrappers.StartServicesOptions, inter wrappers.Interacter, tm timings.Measurer) error) func() {
 	return testutil.Mock(&wrappersStartServices, f)
 }
 

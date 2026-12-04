@@ -172,7 +172,7 @@ func handleVitalityConfiguration(tr RunTransaction, opts *fsOnlyContext) error {
 		}
 		opts := &wrappers.StartServicesOptions{Enable: true}
 		tm := timings.New(nil)
-		if err = wrappers.StartServices(startupOrdered, disabledSvcs, opts, progress.Null, tm); err != nil {
+		if err = wrappers.StartServices(startupOrdered, disabledSvcs, nil, opts, progress.Null, tm); err != nil {
 			return err
 		}
 	}

@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/snapcore/snapd/dirs"
@@ -150,6 +151,63 @@ func (c *userServiceClient) startServices(enable bool, disabledServices map[int]
 	return err
 }
 
+func maskedUserUnits(enablement *UserServiceEnablement, apps []*snap.AppInfo) map[int][]string {
+	masked := make(map[int][]string, len(enablement.MaskedUnits))
+	for uid, units := range enablement.MaskedUnits {
+		masked[uid] = append(masked[uid], units...)
+		for _, app := range apps {
+			service, activators := internal.SnapServiceUnits(app)
+			if strutil.ListContains(units, service) {
+				masked[uid] = append(masked[uid], activators...)
+			}
+		}
+	}
+	return masked
+}
+
+func filterUnits(units, excluded []string) []string {
+	var filtered []string
+	for _, unit := range units {
+		excludedUnit := false
+		for _, excludedName := range excluded {
+			if unit == excludedName || strings.Contains(unit, excludedName) {
+				excludedUnit = true
+				break
+			}
+		}
+		if !excludedUnit {
+			filtered = append(filtered, unit)
+		}
+	}
+	return filtered
+}
+
+func (c *userServiceClient) startServicesWithEnablement(enable bool, enablement *UserServiceEnablement, apps []*snap.AppInfo, globallyEnabledServices []string) error {
+	masked := maskedUserUnits(enablement, apps)
+	if len(globallyEnabledServices) > 0 {
+		// Global enablement is managed by snapd. Session agents only start the
+		// units, excluding units masked for a particular user.
+		if err := c.startServices(false, masked, globallyEnabledServices...); err != nil {
+			return err
+		}
+	}
+
+	for uid, units := range enablement.EnabledUnits {
+		units = filterUnits(units, masked[uid])
+		if len(units) == 0 {
+			continue
+		}
+		uidClient, err := newUserServiceClientUids([]int{uid}, c.inter)
+		if err != nil {
+			return err
+		}
+		if err := uidClient.startServices(enable, nil, units...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (c *userServiceClient) restartServices(reload bool, services ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout.DefaultTimeout))
 	defer cancel()
@@ -191,6 +249,11 @@ func serviceIsSlotActivated(app *snap.AppInfo) bool {
 	return len(app.ActivatesOn) > 0
 }
 
+// SnapServiceUnits returns the primary and activation units for app.
+func SnapServiceUnits(app *snap.AppInfo) (service string, activators []string) {
+	return internal.SnapServiceUnits(app)
+}
+
 func filterServicesForStart(apps []*snap.AppInfo, disabledSvcs *DisabledServices, scope ServiceScope) (sys []*snap.AppInfo, usr []*snap.AppInfo) {
 	isSystemSvcDisabled := func(name string) bool {
 		return disabledSvcs != nil && strutil.ListContains(disabledSvcs.SystemServices, name)
@@ -220,24 +283,14 @@ func filterServicesForStart(apps []*snap.AppInfo, disabledSvcs *DisabledServices
 	return sys, usr
 }
 
-// filterUserServicesNotInDisabledMap filters the given list of user services
-// against the map of disabled services. The goal is to get a list of all services
-// that do not have a current state of disabled.
-func filterUserServicesNotInDisabledMap(disabledSvcs *DisabledServices, originalSvcs []*snap.AppInfo) []*snap.AppInfo {
+func filterGloballyEnabledUserServices(disabledSvcs *DisabledServices, originalSvcs []*snap.AppInfo) []*snap.AppInfo {
 	if disabledSvcs == nil {
 		return originalSvcs
 	}
 
-	combined := make(map[string]bool)
-	for _, svcs := range disabledSvcs.UserServices {
-		for _, svc := range svcs {
-			combined[svc] = true
-		}
-	}
-
 	var filtered []*snap.AppInfo
 	for _, svc := range originalSvcs {
-		if ok := combined[svc.Name]; ok {
+		if strutil.ListContains(disabledSvcs.GlobalUserServices, svc.Name) {
 			continue
 		}
 		filtered = append(filtered, svc)
@@ -254,7 +307,7 @@ type StartServicesOptions struct {
 // StartServices starts service units for the applications from the snap which
 // are services. Service units will be started in the order provided by the
 // caller.
-func StartServices(apps []*snap.AppInfo, disabledSvcs *DisabledServices, opts *StartServicesOptions, inter Interacter, tm timings.Measurer) (err error) {
+func StartServices(apps []*snap.AppInfo, disabledSvcs *DisabledServices, userServiceEnablement *UserServiceEnablement, opts *StartServicesOptions, inter Interacter, tm timings.Measurer) (err error) {
 	if opts == nil {
 		opts = &StartServicesOptions{}
 	}
@@ -273,7 +326,7 @@ func StartServices(apps []*snap.AppInfo, disabledSvcs *DisabledServices, opts *S
 
 	sysApps, userApps := filterServicesForStart(apps, disabledSvcs, opts.Scope)
 	systemServices := serviceUnitsFromApps(sysApps, includeActivatedServices)
-	userAppsForGlobalEnable := filterUserServicesNotInDisabledMap(disabledSvcs, userApps)
+	userAppsForGlobalEnable := filterGloballyEnabledUserServices(disabledSvcs, userApps)
 	userServicesForGlobalEnable := serviceUnitsFromApps(userAppsForGlobalEnable, includeActivatedServices)
 	var undoStart bool
 	defer func() {
@@ -377,14 +430,20 @@ func StartServices(apps []*snap.AppInfo, disabledSvcs *DisabledServices, opts *S
 
 	userServices := serviceUnitsFromApps(userApps, includeActivatedServices)
 	if len(userServices) != 0 {
-		var disabledUserSvcs map[int][]string
-		if disabledSvcs != nil {
-			disabledUserSvcs = disabledSvcs.UserServices
-		}
 		// Undo logic is handled by user session agent, we only handle undo logic for system services
 		// in this function
 		timings.Run(tm, "start-user-services", "start user services", func(nested timings.Measurer) {
-			err = cli.startServices(opts.Enable, disabledUserSvcs, userServices...)
+			if userServiceEnablement == nil {
+				// Preserve the legacy behavior for explicit service-control callers.
+				var disabledUserServices map[int][]string
+				if disabledSvcs != nil {
+					disabledUserServices = disabledSvcs.LegacyPerUserServices
+				}
+				err = cli.startServices(opts.Enable, disabledUserServices, userServices...)
+				return
+			}
+			globallyEnabledServices := serviceUnitsFromApps(userAppsForGlobalEnable, includeActivatedServices)
+			err = cli.startServicesWithEnablement(opts.Enable, userServiceEnablement, userApps, globallyEnabledServices)
 		})
 		if err != nil {
 			return err
@@ -1307,7 +1366,11 @@ func RestartServices(apps []*snap.AppInfo, explicitServices []string,
 	sysd := systemd.New(systemd.SystemMode, inter)
 
 	// Get service statuses for each of the apps
-	sysSvcs, usrSvcsMap, err := internal.QueryServiceStatusMany(apps, sysd)
+	sysSvcs, _, err := internal.QueryServiceStatusMany(apps, sysd, nil)
+	if err != nil {
+		return err
+	}
+	usrSvcsMap, err := internal.QueryUserServiceStatusMany(apps)
 	if err != nil {
 		return err
 	}
@@ -1354,9 +1417,19 @@ func RestartServices(apps []*snap.AppInfo, explicitServices []string,
 // in one instance per user.
 type DisabledServices struct {
 	SystemServices []string
-	// UserServices is a map of services that should stay disabled on a per-user basis
-	// and is indexed by a users uid.
-	UserServices map[int][]string
+	// GlobalUserServices contains user services which are globally disabled.
+	GlobalUserServices []string `json:"GlobalUserServices,omitempty"`
+	// Deprecated: LegacyPerUserServices is retained only for decoding task data written
+	// by older snapd versions. New code must use UserServiceEnablement instead.
+	LegacyPerUserServices map[int][]string `json:"UserServices"`
+}
+
+// UserServiceEnablement records explicit per-user unit enablement and masks.
+// Unit names are used because service activation units can be configured
+// independently.
+type UserServiceEnablement struct {
+	EnabledUnits map[int][]string
+	MaskedUnits  map[int][]string
 }
 
 func disabledServiceNames(sts []*internal.ServiceStatus) []string {
@@ -1377,23 +1450,81 @@ func disabledServiceNames(sts []*internal.ServiceStatus) []string {
 // in the snap.
 func QueryDisabledServices(info *snap.Info, pb progress.Meter) (*DisabledServices, error) {
 	sysd := systemd.New(systemd.SystemMode, pb)
-	ssts, usts, err := internal.QueryServiceStatusMany(info.Services(), sysd)
+	globalUserSysd := systemd.New(systemd.GlobalUserMode, pb)
+	ssts, usts, err := internal.QueryServiceStatusMany(info.Services(), sysd, globalUserSysd)
 	if err != nil {
 		return nil, err
 	}
 
-	// Build a new map of the disabled service strings instead
-	// of the internal service status objects
-	var userSvcs map[int][]string
-	if len(usts) > 0 {
-		userSvcs = make(map[int][]string, len(usts))
-		for uid, sts := range usts {
-			userSvcs[uid] = disabledServiceNames(sts)
+	return &DisabledServices{
+		SystemServices:     disabledServiceNames(ssts),
+		GlobalUserServices: disabledServiceNames(usts),
+	}, nil
+}
+
+// QueryUserServiceEnablement queries per-user enablement and masks. Enabled
+// state is only authoritative for globally disabled services: preserving
+// redundant per-user enablement of globally enabled services would require
+// globally disabling them, reloading each user manager, and querying again.
+func QueryUserServiceEnablement(info *snap.Info, globallyDisabled []string) (*UserServiceEnablement, error) {
+	var units []string
+	unitToApp := make(map[string]string)
+	for _, app := range info.Services() {
+		if app.DaemonScope != snap.UserDaemon {
+			continue
+		}
+		service, activators := internal.SnapServiceUnits(app)
+		for _, unit := range append(activators, service) {
+			units = append(units, unit)
+			unitToApp[unit] = app.Name
 		}
 	}
+	if len(units) == 0 {
+		return &UserServiceEnablement{}, nil
+	}
 
-	return &DisabledServices{
-		SystemServices: disabledServiceNames(ssts),
-		UserServices:   userSvcs,
-	}, nil
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout.DefaultTimeout))
+	defer cancel()
+	cli := client.New()
+	if err := cli.ServicesDaemonReload(ctx); err != nil {
+		return nil, err
+	}
+	statuses, err := internal.QueryUserServiceStatusMany(info.Services())
+	if err != nil {
+		return nil, err
+	}
+
+	result := &UserServiceEnablement{}
+	for uid, serviceStatuses := range statuses {
+		for _, serviceStatus := range serviceStatuses {
+			unitStatuses := append(serviceStatus.ActivatorUnitStatuses(), serviceStatus.ServiceUnitStatus())
+			for _, status := range unitStatuses {
+				// Older running session agents do not report UnitFileState. Their
+				// Enabled boolean still preserves explicit enablement for globally
+				// disabled services, but cannot distinguish masks from disabled units.
+				if status.UnitFileState == "" && status.Enabled && strutil.ListContains(globallyDisabled, unitToApp[status.Name]) {
+					if result.EnabledUnits == nil {
+						result.EnabledUnits = make(map[int][]string)
+					}
+					result.EnabledUnits[uid] = append(result.EnabledUnits[uid], status.Name)
+					continue
+				}
+				switch status.UnitFileState {
+				case "enabled", "enabled-runtime":
+					if strutil.ListContains(globallyDisabled, unitToApp[status.Name]) {
+						if result.EnabledUnits == nil {
+							result.EnabledUnits = make(map[int][]string)
+						}
+						result.EnabledUnits[uid] = append(result.EnabledUnits[uid], status.Name)
+					}
+				case "masked", "masked-runtime":
+					if result.MaskedUnits == nil {
+						result.MaskedUnits = make(map[int][]string)
+					}
+					result.MaskedUnits[uid] = append(result.MaskedUnits[uid], status.Name)
+				}
+			}
+		}
+	}
+	return result, nil
 }

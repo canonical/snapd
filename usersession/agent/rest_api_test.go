@@ -718,7 +718,8 @@ NeedDaemonReload=no
 			"names": []any{
 				"snap.foo.service",
 			},
-			"needs-reload": false,
+			"needs-reload":    false,
+			"unit-file-state": "enabled",
 		},
 		map[string]any{
 			"active":    false,
@@ -730,7 +731,8 @@ NeedDaemonReload=no
 			"names": []any{
 				"snap.bar.service",
 			},
-			"needs-reload": false,
+			"needs-reload":    false,
+			"unit-file-state": "enabled",
 		},
 	})
 

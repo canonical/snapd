@@ -603,7 +603,8 @@ func (s *clientSuite) TestServiceStatus(c *C) {
 	"installed": true,
 	"name": "snap.foo.service",
 	"names": ["snap.foo.service"],
-	"needs-reload": false
+	"needs-reload": false,
+	"unit-file-state": "enabled"
   }]
 }`))
 	})
@@ -618,6 +619,7 @@ func (s *clientSuite) TestServiceStatus(c *C) {
 				Name:             "snap.foo.service",
 				Names:            []string{"snap.foo.service"},
 				Enabled:          true,
+				UnitFileState:    "enabled",
 				Active:           false,
 				Installed:        true,
 				NeedDaemonReload: false,
@@ -630,6 +632,7 @@ func (s *clientSuite) TestServiceStatus(c *C) {
 				Name:             "snap.foo.service",
 				Names:            []string{"snap.foo.service"},
 				Enabled:          true,
+				UnitFileState:    "enabled",
 				Active:           false,
 				Installed:        true,
 				NeedDaemonReload: false,

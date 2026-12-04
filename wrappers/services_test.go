@@ -20,6 +20,7 @@
 package wrappers_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -127,7 +128,7 @@ func (s *servicesTestSuite) TestAddSnapServicesAndRemove(c *C) {
 	s.sysdLog = nil
 
 	opts := &wrappers.StartServicesOptions{Enable: true}
-	err = wrappers.StartServices(info.Services(), nil, opts, progress.Null, s.perfTimings)
+	err = wrappers.StartServices(info.Services(), nil, nil, opts, progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 	c.Check(s.sysdLog, DeepEquals, [][]string{
 		{"--no-reload", "enable", filepath.Base(svcFile)},
@@ -3055,8 +3056,16 @@ func (s *servicesTestSuite) TestQueryDisabledServicesMixedServices(c *C) {
 	// svc 2 will be reported as enabled
 	s.systemctlRestorer = systemd.MockSystemctl(func(cmd ...string) ([]byte, error) {
 		s.sysdLog = append(s.sysdLog, cmd)
-		if cmd[0] == "--user" {
-			cmd = cmd[1:]
+		if len(cmd) >= 2 && cmd[0] == "--user" && cmd[1] == "--global" {
+			var states []string
+			for _, unit := range cmd[3:] {
+				if unit == "snap.hello-snap.svc4.service" {
+					states = append(states, "disabled")
+				} else {
+					states = append(states, "enabled")
+				}
+			}
+			return []byte(strings.Join(states, "\n") + "\n"), nil
 		}
 		return systemdtest.HandleMockAllUnitsActiveOutput(cmd, map[string]systemdtest.ServiceState{
 			"snap.hello-snap.svc1.service": {
@@ -3082,20 +3091,23 @@ func (s *servicesTestSuite) TestQueryDisabledServicesMixedServices(c *C) {
 	c.Assert(err, IsNil)
 
 	// ensure svc1+svc4 was reported as disabled
-	uid := os.Getuid()
 	c.Assert(disabledSvcs, DeepEquals, &wrappers.DisabledServices{
-		SystemServices: []string{"svc1"},
-		UserServices: map[int][]string{
-			uid: {"svc4"},
-		},
+		SystemServices:     []string{"svc1"},
+		GlobalUserServices: []string{"svc4"},
 	})
 
 	// the calls could be out of order in the list, since iterating over a map
 	// is non-deterministic, so manually check each call
-	c.Assert(s.sysdLog, HasLen, 5)
+	c.Assert(s.sysdLog, HasLen, 4)
 	for _, call := range s.sysdLog {
-		if call[0] == "--user" {
-			call = call[1:]
+		if len(call) == 1 && call[0] == "daemon-reload" {
+			continue
+		}
+		if len(call) == 2 && call[0] == "--user" && call[1] == "daemon-reload" {
+			continue
+		}
+		if len(call) >= 2 && call[0] == "--user" && call[1] == "--global" {
+			call = call[2:]
 		}
 		switch call[0] {
 		case "show":
@@ -3103,13 +3115,11 @@ func (s *servicesTestSuite) TestQueryDisabledServicesMixedServices(c *C) {
 			case "snap.hello-snap.svc1.service", "snap.hello-snap.svc2.service":
 				// both are in one call, i.e two services
 				c.Assert(call, HasLen, 4)
-			case "snap.hello-snap.svc3.service", "snap.hello-snap.svc4.service":
-				// both will be in separate calls, i.e one service
-				c.Assert(call, HasLen, 3)
 			default:
 				c.Errorf("unknown service for systemctl call: %s", call[2])
 			}
-		case "daemon-reload":
+		case "is-enabled":
+			c.Assert(call, HasLen, 3)
 		default:
 			c.Errorf("unknown systemctl call: %s", call[1])
 		}
@@ -3137,50 +3147,62 @@ func (s *servicesTestSuite) TestQueryDisabledServicesUserServices(c *C) {
 	// svc 2 will be reported as enabled
 	s.systemctlRestorer = systemd.MockSystemctl(func(cmd ...string) ([]byte, error) {
 		s.sysdLog = append(s.sysdLog, cmd)
-		if cmd[0] != "--user" {
-			return nil, fmt.Errorf("expected --user argument")
+		if len(cmd) < 2 || cmd[0] != "--user" || cmd[1] != "--global" {
+			return nil, fmt.Errorf("expected --user --global arguments")
 		}
-		return systemdtest.HandleMockAllUnitsActiveOutput(cmd[1:], map[string]systemdtest.ServiceState{
-			"snap.hello-snap.svc1.service": {
-				ActiveState:   "inactive",
-				UnitFileState: "disabled",
-			},
-			"snap.hello-snap.svc2.service": {
-				ActiveState:   "inactive",
-				UnitFileState: "enabled",
-			},
-		}), nil
+		var states []string
+		for _, unit := range cmd[3:] {
+			if unit == "snap.hello-snap.svc1.service" {
+				states = append(states, "disabled")
+			} else {
+				states = append(states, "enabled")
+			}
+		}
+		return []byte(strings.Join(states, "\n") + "\n"), nil
 	})
 
 	disabledSvcs, err := wrappers.QueryDisabledServices(info, progress.Null)
 	c.Assert(err, IsNil)
 
 	// ensure svc1 was reported as disabled
-	uid := os.Getuid()
 	c.Assert(disabledSvcs, DeepEquals, &wrappers.DisabledServices{
-		UserServices: map[int][]string{
-			uid: {"svc1"},
-		},
+		GlobalUserServices: []string{"svc1"},
 	})
 
 	// the calls could be out of order in the list, since iterating over a map
 	// is non-deterministic, so manually check each call
-	c.Assert(s.sysdLog, HasLen, 3)
+	c.Assert(s.sysdLog, HasLen, 2)
 	for _, call := range s.sysdLog {
+		if len(call) == 2 && call[0] == "--user" && call[1] == "daemon-reload" {
+			continue
+		}
 		c.Assert(call[0], Equals, "--user")
-		switch call[1] {
-		case "show":
+		c.Assert(call[1], Equals, "--global")
+		switch call[2] {
+		case "is-enabled":
 			switch call[3] {
 			case "snap.hello-snap.svc1.service", "snap.hello-snap.svc2.service":
-				c.Assert(call, HasLen, 4)
+				c.Assert(call, HasLen, 5)
 			default:
 				c.Errorf("unknown service for systemctl call: %s", call[3])
 			}
-		case "daemon-reload":
 		default:
-			c.Errorf("unknown systemctl call: %s", call[1])
+			c.Errorf("unknown systemctl call: %s", call[2])
 		}
 	}
+}
+
+func (s *servicesTestSuite) TestDisabledServicesLegacyPerUserServicesJSONCompatibility(c *C) {
+	const oldTaskJSON = `{"SystemServices":["sys"],"UserServices":{"1000":["user"]}}`
+
+	var disabled wrappers.DisabledServices
+	c.Assert(json.Unmarshal([]byte(oldTaskJSON), &disabled), IsNil)
+	c.Check(disabled.SystemServices, DeepEquals, []string{"sys"})
+	c.Check(disabled.LegacyPerUserServices, DeepEquals, map[int][]string{1000: {"user"}})
+
+	encoded, err := json.Marshal(&disabled)
+	c.Assert(err, IsNil)
+	c.Check(string(encoded), Equals, oldTaskJSON)
 }
 
 func (s *servicesTestSuite) TestAddSnapServicesWithDisabledServices(c *C) {
@@ -3205,7 +3227,7 @@ func (s *servicesTestSuite) TestAddSnapServicesWithDisabledServices(c *C) {
 	s.sysdLog = nil
 
 	opts := &wrappers.StartServicesOptions{Enable: true}
-	err = wrappers.StartServices(info.Services(), disabledSvcs, opts, progress.Null, s.perfTimings)
+	err = wrappers.StartServices(info.Services(), disabledSvcs, &wrappers.UserServiceEnablement{}, opts, progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 
 	// only svc2 should be enabled
@@ -3355,7 +3377,7 @@ func (s *servicesTestSuite) TestStopStartServicesWithSocketsDisableAndEnable(c *
 	// For activated services, we expect StartServices to only affect the activation mechanisms
 	// when starting/enabling.
 	s.sysdLog = nil
-	err = wrappers.StartServices(sorted, nil, &wrappers.StartServicesOptions{Enable: true}, &progress.Null, s.perfTimings)
+	err = wrappers.StartServices(sorted, nil, nil, &wrappers.StartServicesOptions{Enable: true}, &progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 	c.Check(s.sysdLog, DeepEquals, [][]string{
 		{"--no-reload", "enable", "snap.hello-snap.svc1.sock1.socket", "snap.hello-snap.svc1.sock2.socket"},
@@ -3387,7 +3409,7 @@ func (s *servicesTestSuite) TestStartServicesWithServiceScope(c *C) {
 		return sorted[i].Name < sorted[j].Name
 	})
 
-	err = wrappers.StartServices(sorted, nil, &wrappers.StartServicesOptions{ScopeOptions: wrappers.ScopeOptions{Scope: wrappers.ServiceScopeUser}}, &progress.Null, s.perfTimings)
+	err = wrappers.StartServices(sorted, nil, nil, &wrappers.StartServicesOptions{ScopeOptions: wrappers.ScopeOptions{Scope: wrappers.ServiceScopeUser}}, &progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 	c.Check(s.sysdLog, DeepEquals, [][]string{
 		{"daemon-reload"},
@@ -3398,7 +3420,7 @@ func (s *servicesTestSuite) TestStartServicesWithServiceScope(c *C) {
 	// Reset the sysd log
 	s.sysdLog = nil
 
-	err = wrappers.StartServices(sorted, nil, &wrappers.StartServicesOptions{ScopeOptions: wrappers.ScopeOptions{Scope: wrappers.ServiceScopeSystem}}, &progress.Null, s.perfTimings)
+	err = wrappers.StartServices(sorted, nil, nil, &wrappers.StartServicesOptions{ScopeOptions: wrappers.ScopeOptions{Scope: wrappers.ServiceScopeSystem}}, &progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 	c.Check(s.sysdLog, DeepEquals, [][]string{
 		{"start", "snap.hello-snap.svc1.service"},
@@ -3475,7 +3497,7 @@ func (s *servicesTestSuite) TestStartServicesWithDisabledActivatedService(c *C) 
 	// When providing disabledServices (i.e during install), we want to make sure that
 	// the list of disabled services is honored, including their activation units.
 	s.sysdLog = nil
-	err = wrappers.StartServices(sorted, disabledSvcs, &wrappers.StartServicesOptions{Enable: true}, &progress.Null, s.perfTimings)
+	err = wrappers.StartServices(sorted, disabledSvcs, nil, &wrappers.StartServicesOptions{Enable: true}, &progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 	c.Check(s.sysdLog, DeepEquals, [][]string{
 		// Expect only calls related to svc2
@@ -3505,31 +3527,64 @@ func (s *servicesTestSuite) TestStartServicesWithDisabledUserServiceTriggersNoGl
 		return sorted[i].Name < sorted[j].Name
 	})
 
-	// Providing a disabled map for one of the users will indicate that
-	// the service was pre-existing, meaning that it should not receive
-	// a global enable (i.e this has already occurred). Otherwise did
-	// would override the current enable-status of the services for all
-	// users
+	// Global and per-user disabled state are independent. The global list
+	// prevents global enablement, while the per-user list suppresses start.
 	uid := os.Getuid()
 	disabledSvcs := &wrappers.DisabledServices{
 		// this will do nothing, svc1 is not a system service
-		SystemServices: []string{"svc1"},
-		UserServices: map[int][]string{
+		SystemServices:     []string{"svc1"},
+		GlobalUserServices: []string{"svc2"},
+		LegacyPerUserServices: map[int][]string{
 			uid: {"svc2"},
 		},
 	}
 
 	s.sysdLog = nil
-	err = wrappers.StartServices(sorted, disabledSvcs, &wrappers.StartServicesOptions{Enable: true}, &progress.Null, s.perfTimings)
+	err = wrappers.StartServices(sorted, disabledSvcs, &wrappers.UserServiceEnablement{}, &wrappers.StartServicesOptions{Enable: true}, &progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 	c.Check(s.sysdLog, DeepEquals, [][]string{
 		// Meaning we should only see the global enable for svc1 (since that is new)
 		{"--user", "--global", "--no-reload", "enable", "snap.hello-snap.svc1.service"},
 
-		// And only see attempts at starting and enabling svc1
-		{"--user", "--no-reload", "enable", "snap.hello-snap.svc1.service"},
-		{"--user", "daemon-reload"},
+		// Per-user enablement is not changed; only svc1 is started.
 		{"--user", "start", "snap.hello-snap.svc1.service"},
+	})
+}
+
+func (s *servicesTestSuite) TestStartServicesWithPreciseUserEnablementAndMask(c *C) {
+	info := snaptest.MockSnap(c, packageHelloNoSrv+`
+ svc1:
+  daemon: simple
+  command: bin/hello
+  daemon-scope: user
+ svc2:
+  daemon: simple
+  command: bin/hello
+  daemon-scope: user
+`, &snap.SideInfo{Revision: snap.R(12)})
+	c.Assert(s.addSnapServices(info, false), IsNil)
+
+	uid := os.Getuid()
+	disabledSvcs := &wrappers.DisabledServices{
+		GlobalUserServices: []string{"svc2"},
+	}
+	userServiceEnablement := &wrappers.UserServiceEnablement{
+		EnabledUnits: map[int][]string{
+			uid: {"snap.hello-snap.svc2.service"},
+		},
+		MaskedUnits: map[int][]string{
+			uid: {"snap.hello-snap.svc1.service"},
+		},
+	}
+	opts := &wrappers.StartServicesOptions{Enable: true}
+
+	s.sysdLog = nil
+	c.Assert(wrappers.StartServices(info.Services(), disabledSvcs, userServiceEnablement, opts, progress.Null, s.perfTimings), IsNil)
+	c.Check(s.sysdLog, DeepEquals, [][]string{
+		{"--user", "--global", "--no-reload", "enable", "snap.hello-snap.svc1.service"},
+		{"--user", "--no-reload", "enable", "snap.hello-snap.svc2.service"},
+		{"--user", "daemon-reload"},
+		{"--user", "start", "snap.hello-snap.svc2.service"},
 	})
 }
 
@@ -3575,7 +3630,7 @@ func (s *servicesTestSuite) TestStartServicesStopsServicesIncludingActivation(c 
 		return sorted[i].Name < sorted[j].Name
 	})
 
-	err = wrappers.StartServices(sorted, nil, &wrappers.StartServicesOptions{Enable: true}, &progress.Null, s.perfTimings)
+	err = wrappers.StartServices(sorted, nil, nil, &wrappers.StartServicesOptions{Enable: true}, &progress.Null, s.perfTimings)
 	c.Check(err, NotNil)
 	c.Check(s.sysdLog, DeepEquals, [][]string{
 		// Enable phase for the service activation units, we have one set of system daemon and one set of user daemon
@@ -3620,7 +3675,7 @@ func (s *servicesTestSuite) TestStartServices(c *C) {
 	svcFile := filepath.Join(dirs.GlobalRootDir, "/etc/systemd/system/snap.hello-snap.svc1.service")
 
 	opts := &wrappers.StartServicesOptions{Enable: true}
-	err := wrappers.StartServices(info.Services(), nil, opts, &progress.Null, s.perfTimings)
+	err := wrappers.StartServices(info.Services(), nil, nil, opts, &progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 
 	c.Check(s.sysdLog, DeepEquals, [][]string{
@@ -3635,7 +3690,7 @@ func (s *servicesTestSuite) TestStartServicesNoEnable(c *C) {
 	svcFile := filepath.Join(dirs.GlobalRootDir, "/etc/systemd/system/snap.hello-snap.svc1.service")
 
 	opts := &wrappers.StartServicesOptions{Enable: false}
-	err := wrappers.StartServices(info.Services(), nil, opts, &progress.Null, s.perfTimings)
+	err := wrappers.StartServices(info.Services(), nil, nil, opts, &progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 
 	c.Check(s.sysdLog, DeepEquals, [][]string{
@@ -3652,7 +3707,7 @@ func (s *servicesTestSuite) TestStartServicesUserDaemons(c *C) {
 	svcFile := filepath.Join(dirs.GlobalRootDir, "/etc/systemd/user/snap.hello-snap.svc1.service")
 
 	opts := &wrappers.StartServicesOptions{Enable: true}
-	err := wrappers.StartServices(info.Services(), nil, opts, &progress.Null, s.perfTimings)
+	err := wrappers.StartServices(info.Services(), nil, nil, opts, &progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 
 	c.Assert(s.sysdLog, DeepEquals, [][]string{
@@ -3668,7 +3723,7 @@ func (s *servicesTestSuite) TestStartServicesEnabledConditional(c *C) {
 	svcFile := filepath.Join(dirs.GlobalRootDir, "/etc/systemd/system/snap.hello-snap.svc1.service")
 
 	opts := &wrappers.StartServicesOptions{}
-	c.Check(wrappers.StartServices(info.Services(), nil, opts, progress.Null, s.perfTimings), IsNil)
+	c.Check(wrappers.StartServices(info.Services(), nil, nil, opts, progress.Null, s.perfTimings), IsNil)
 	c.Check(s.sysdLog, DeepEquals, [][]string{{"start", filepath.Base(svcFile)}})
 }
 
@@ -3685,7 +3740,7 @@ func (s *servicesTestSuite) TestNoStartDisabledServices(c *C) {
 		SystemServices: []string{"svc1"},
 	}
 	opts := &wrappers.StartServicesOptions{Enable: true}
-	err := wrappers.StartServices(info.Services(), disabledSvcs, opts, &progress.Null, s.perfTimings)
+	err := wrappers.StartServices(info.Services(), disabledSvcs, nil, opts, &progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 	c.Assert(s.sysdLog, DeepEquals, [][]string{
 		{"--no-reload", "enable", svc2Name},
@@ -3772,7 +3827,7 @@ func (s *servicesTestSuite) TestMultiServicesFailEnableCleanup(c *C) {
 	c.Check(svcFiles, HasLen, 2)
 
 	opts := &wrappers.StartServicesOptions{Enable: true}
-	err = wrappers.StartServices(info.Services(), nil, opts, progress.Null, s.perfTimings)
+	err = wrappers.StartServices(info.Services(), nil, nil, opts, progress.Null, s.perfTimings)
 	c.Assert(err, ErrorMatches, "failed")
 
 	c.Check(sysdLog, DeepEquals, [][]string{
@@ -4053,7 +4108,7 @@ func (s *servicesTestSuite) TestStartSnapMultiServicesFailStartCleanup(c *C) {
 	}
 
 	opts := &wrappers.StartServicesOptions{Enable: true}
-	err := wrappers.StartServices(svcs, nil, opts, &progress.Null, s.perfTimings)
+	err := wrappers.StartServices(svcs, nil, nil, opts, &progress.Null, s.perfTimings)
 	c.Assert(err, ErrorMatches, "failed")
 	c.Assert(sysdLog, HasLen, 10, Commentf("len: %v calls: %v", len(sysdLog), sysdLog))
 	c.Check(sysdLog, DeepEquals, [][]string{
@@ -4110,7 +4165,7 @@ func (s *servicesTestSuite) TestStartSnapMultiServicesFailStartCleanupWithSocket
 	apps := []*snap.AppInfo{info.Apps["svc1"], info.Apps["svc2"], info.Apps["svc3"]}
 
 	opts := &wrappers.StartServicesOptions{Enable: true}
-	err := wrappers.StartServices(apps, nil, opts, &progress.Null, s.perfTimings)
+	err := wrappers.StartServices(apps, nil, nil, opts, &progress.Null, s.perfTimings)
 	c.Assert(err, ErrorMatches, "failed")
 	c.Logf("sysdlog: %v", sysdLog)
 	c.Assert(sysdLog, HasLen, 14, Commentf("len: %v calls: %v", len(sysdLog), sysdLog))
@@ -4175,7 +4230,7 @@ func (s *servicesTestSuite) TestStartSnapMultiServicesFailStartNoEnableNoDisable
 
 	// no enable
 	opts := &wrappers.StartServicesOptions{Enable: false}
-	err := wrappers.StartServices(apps, nil, opts, &progress.Null, s.perfTimings)
+	err := wrappers.StartServices(apps, nil, nil, opts, &progress.Null, s.perfTimings)
 	c.Assert(err, ErrorMatches, "failed")
 	c.Logf("sysdlog: %v", sysdLog)
 	c.Assert(sysdLog, HasLen, 11, Commentf("len: %v calls: %v", len(sysdLog), sysdLog))
@@ -4228,7 +4283,7 @@ func (s *servicesTestSuite) TestStartSnapMultiUserServicesFailStartCleanup(c *C)
 		svcs[0], svcs[1] = svcs[1], svcs[0]
 	}
 	opts := &wrappers.StartServicesOptions{Enable: true}
-	err := wrappers.StartServices(svcs, nil, opts, &progress.Null, s.perfTimings)
+	err := wrappers.StartServices(svcs, nil, nil, opts, &progress.Null, s.perfTimings)
 	c.Assert(err, ErrorMatches, "some user services failed to start")
 	c.Assert(sysdLog, HasLen, 10, Commentf("len: %v calls: %v", len(sysdLog), sysdLog))
 	c.Check(sysdLog, DeepEquals, [][]string{
@@ -4279,7 +4334,7 @@ apps:
 	c.Assert(err, IsNil)
 
 	opts := &wrappers.StartServicesOptions{Enable: true}
-	err = wrappers.StartServices(sorted, nil, opts, &progress.Null, s.perfTimings)
+	err = wrappers.StartServices(sorted, nil, nil, opts, &progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 	c.Assert(sysdLog, HasLen, 5, Commentf("len: %v calls: %v", len(sysdLog), sysdLog))
 	c.Check(sysdLog, DeepEquals, [][]string{
@@ -4294,7 +4349,7 @@ apps:
 	sorted[1], sorted[0] = sorted[0], sorted[1]
 
 	// we should observe the calls done in the same order as services
-	err = wrappers.StartServices(sorted, nil, opts, &progress.Null, s.perfTimings)
+	err = wrappers.StartServices(sorted, nil, nil, opts, &progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 	c.Assert(sysdLog, HasLen, 10, Commentf("len: %v calls: %v", len(sysdLog), sysdLog))
 	c.Check(sysdLog[5:], DeepEquals, [][]string{
@@ -4423,7 +4478,7 @@ apps:
 
 	apps := []*snap.AppInfo{info.Apps["survivor"]}
 	opts := &wrappers.StartServicesOptions{Enable: true}
-	err = wrappers.StartServices(apps, nil, opts, progress.Null, s.perfTimings)
+	err = wrappers.StartServices(apps, nil, nil, opts, progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 
 	c.Check(s.sysdLog, DeepEquals, [][]string{
@@ -4512,7 +4567,7 @@ apps:
 			apps = append(apps, a)
 		}
 		opts := &wrappers.StartServicesOptions{Enable: true}
-		err = wrappers.StartServices(apps, nil, opts, progress.Null, s.perfTimings)
+		err = wrappers.StartServices(apps, nil, nil, opts, progress.Null, s.perfTimings)
 		c.Assert(err, IsNil)
 		c.Check(s.sysdLog, DeepEquals, [][]string{
 			{"--no-reload", "enable", filepath.Base(survivorFile)},
@@ -4717,7 +4772,7 @@ func (s *servicesTestSuite) TestStartSnapSocketEnableStart(c *C) {
 	// fix the apps order to make the test stable
 	apps := []*snap.AppInfo{info.Apps["svc1"], info.Apps["svc2"], info.Apps["svc3"]}
 	opts := &wrappers.StartServicesOptions{Enable: true}
-	err := wrappers.StartServices(apps, nil, opts, &progress.Null, s.perfTimings)
+	err := wrappers.StartServices(apps, nil, nil, opts, &progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 	c.Assert(s.sysdLog, HasLen, 8, Commentf("len: %v calls: %v", len(s.sysdLog), s.sysdLog))
 	c.Check(s.sysdLog, DeepEquals, [][]string{
@@ -4753,7 +4808,7 @@ func (s *servicesTestSuite) TestStartSnapTimerEnableStart(c *C) {
 	// fix the apps order to make the test stable
 	apps := []*snap.AppInfo{info.Apps["svc1"], info.Apps["svc2"], info.Apps["svc3"]}
 	opts := &wrappers.StartServicesOptions{Enable: true}
-	err := wrappers.StartServices(apps, nil, opts, &progress.Null, s.perfTimings)
+	err := wrappers.StartServices(apps, nil, nil, opts, &progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 	c.Assert(s.sysdLog, HasLen, 8, Commentf("len: %v calls: %v", len(s.sysdLog), s.sysdLog))
 	c.Check(s.sysdLog, DeepEquals, [][]string{
@@ -4793,7 +4848,7 @@ func (s *servicesTestSuite) TestStartSnapTimerCleanup(c *C) {
 	// fix the apps order to make the test stable
 	apps := []*snap.AppInfo{info.Apps["svc1"], info.Apps["svc2"]}
 	opts := &wrappers.StartServicesOptions{Enable: true}
-	err := wrappers.StartServices(apps, nil, opts, &progress.Null, s.perfTimings)
+	err := wrappers.StartServices(apps, nil, nil, opts, &progress.Null, s.perfTimings)
 	c.Assert(err, ErrorMatches, "failed")
 	c.Assert(sysdLog, HasLen, 10, Commentf("len: %v calls: %v", len(sysdLog), sysdLog))
 	c.Check(sysdLog, DeepEquals, [][]string{
@@ -4958,7 +5013,7 @@ apps:
 
 	apps := []*snap.AppInfo{info.Apps["svc1"], info.Apps["svc2"], info.Apps["svc3"]}
 	opts := &wrappers.StartServicesOptions{Enable: true}
-	err = wrappers.StartServices(apps, nil, opts, progress.Null, s.perfTimings)
+	err = wrappers.StartServices(apps, nil, nil, opts, progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 
 	c.Assert(s.sysdLog, HasLen, 5, Commentf("len: %v calls: %v", len(s.sysdLog), s.sysdLog))
