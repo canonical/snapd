@@ -43,10 +43,11 @@ execute: |
 
     snap install --dangerous --classic "${CLASSIC_SNAP}_1.0_all.snap"
 
-    # Ignore expected SELinux denials from syslogd_t using netlink_tcpdiag_socket
+    # Ignore syslogd_t denials and snapd connecting to pkgproxy's unreserved port.
     # Fail on any other unexpected AVCs.
     grep -v -E 'avc:  denied  { .* } .* scontext=.*:syslogd_t:s0 .* tclass=netlink_tcpdiag_socket' < avc-after | \
     grep -v -E 'avc:  denied  { .* } .* comm="systemd-journal" scontext=system_u:system_r:syslogd_t:s0 tcontext=system_u:system_r:syslogd_t:s0' | \
+    grep -v -E 'avc:  denied  \{ name_connect \} .* comm="?snapd"? dest=3142 scontext=.*:snappy_t:s0 tcontext=.*:unreserved_port_t:s0 tclass=tcp_socket' | \
     NOMATCH 'type=AVC'
 
     MATCH 'install hook' < "/var/snap/$CLASSIC_SNAP/common/log"
@@ -60,4 +61,5 @@ execute: |
     ausearch -i --checkpoint stamp --start checkpoint -m AVC 2>&1 | \
     grep -v -E 'avc:  denied  { .* } .* scontext=.*:syslogd_t:s0 .* tclass=netlink_tcpdiag_socket' | \
     grep -v -E 'avc:  denied  { .* } .* comm="systemd-journal" scontext=system_u:system_r:syslogd_t:s0 tcontext=system_u:system_r:syslogd_t:s0' | \
+    grep -v -E 'avc:  denied  \{ name_connect \} .* comm="?snapd"? dest=3142 scontext=.*:snappy_t:s0 tcontext=.*:unreserved_port_t:s0 tclass=tcp_socket' | \
     NOMATCH 'type=AVC'
