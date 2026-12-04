@@ -305,7 +305,7 @@ type UndoInfo struct {
 	Created []string `json:"created,omitempty"`
 }
 
-// InitExposedSnapHome creates and initializes ~/Snap/<snapName> based on the
+// InitExposedSnapHome creates and initializes ~/Snap/<instanceName> based on the
 // specified revision. If no error occurred, returns a non-nil undoInfo so that
 // the operation can be undone. If an error occurred, an attempt is made to undo
 // so no undoInfo is returned.
