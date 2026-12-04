@@ -33,7 +33,7 @@ import (
 	"github.com/snapcore/snapd/testutil"
 )
 
-type easyAntiCheatSupportInterfaceSuite struct {
+type easyAntiCheatInterfaceSuite struct {
 	iface        interfaces.Interface
 	coreSlotInfo *snap.SlotInfo
 	coreSlot     *interfaces.ConnectedSlot
@@ -41,42 +41,42 @@ type easyAntiCheatSupportInterfaceSuite struct {
 	plug         *interfaces.ConnectedPlug
 }
 
-var _ = Suite(&easyAntiCheatSupportInterfaceSuite{
-	iface: builtin.MustInterface("easyanticheat-support"),
+var _ = Suite(&easyAntiCheatInterfaceSuite{
+	iface: builtin.MustInterface("easyanticheat"),
 })
 
-const easyAntiCheatSupportConsumerYaml = `name: consumer
+const easyAntiCheatConsumerYaml = `name: consumer
 version: 0
 apps:
  app:
-  plugs: [easyanticheat-support]
+  plugs: [easyanticheat]
 `
 
-const easyAntiCheatSupportCoreYaml = `name: core
+const easyAntiCheatCoreYaml = `name: core
 version: 0
 type: os
 slots:
-  easyanticheat-support:
+  easyanticheat:
 `
 
-func (s *easyAntiCheatSupportInterfaceSuite) SetUpTest(c *C) {
-	s.plug, s.plugInfo = MockConnectedPlug(c, easyAntiCheatSupportConsumerYaml, nil, "easyanticheat-support")
-	s.coreSlot, s.coreSlotInfo = MockConnectedSlot(c, easyAntiCheatSupportCoreYaml, nil, "easyanticheat-support")
+func (s *easyAntiCheatInterfaceSuite) SetUpTest(c *C) {
+	s.plug, s.plugInfo = MockConnectedPlug(c, easyAntiCheatConsumerYaml, nil, "easyanticheat")
+	s.coreSlot, s.coreSlotInfo = MockConnectedSlot(c, easyAntiCheatCoreYaml, nil, "easyanticheat")
 }
 
-func (s *easyAntiCheatSupportInterfaceSuite) TestName(c *C) {
-	c.Assert(s.iface.Name(), Equals, "easyanticheat-support")
+func (s *easyAntiCheatInterfaceSuite) TestName(c *C) {
+	c.Assert(s.iface.Name(), Equals, "easyanticheat")
 }
 
-func (s *easyAntiCheatSupportInterfaceSuite) TestSanitizeSlot(c *C) {
+func (s *easyAntiCheatInterfaceSuite) TestSanitizeSlot(c *C) {
 	c.Assert(interfaces.BeforePrepareSlot(s.iface, s.coreSlotInfo), IsNil)
 }
 
-func (s *easyAntiCheatSupportInterfaceSuite) TestSanitizePlug(c *C) {
+func (s *easyAntiCheatInterfaceSuite) TestSanitizePlug(c *C) {
 	c.Assert(interfaces.BeforePreparePlug(s.iface, s.plugInfo), IsNil)
 }
 
-func (s *easyAntiCheatSupportInterfaceSuite) TestAppArmorSpec(c *C) {
+func (s *easyAntiCheatInterfaceSuite) TestAppArmorSpec(c *C) {
 	appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
 	c.Assert(err, IsNil)
 	spec := apparmor.NewSpecification(appSet)
@@ -89,7 +89,7 @@ func (s *easyAntiCheatSupportInterfaceSuite) TestAppArmorSpec(c *C) {
 	c.Check(snippet, testutil.Contains, "@{PROC}/sys/kernel/tainted r,")
 }
 
-func (s *easyAntiCheatSupportInterfaceSuite) TestMountSpec(c *C) {
+func (s *easyAntiCheatInterfaceSuite) TestMountSpec(c *C) {
 	spec := &mount.Specification{}
 	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.coreSlot), IsNil)
 	c.Check(spec.MountEntries(), DeepEquals, []osutil.MountEntry{{
@@ -99,7 +99,7 @@ func (s *easyAntiCheatSupportInterfaceSuite) TestMountSpec(c *C) {
 	}})
 }
 
-func (s *easyAntiCheatSupportInterfaceSuite) TestAppArmorUpdateNS(c *C) {
+func (s *easyAntiCheatInterfaceSuite) TestAppArmorUpdateNS(c *C) {
 	appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
 	c.Assert(err, IsNil)
 	spec := apparmor.NewSpecification(appSet)
@@ -112,15 +112,15 @@ func (s *easyAntiCheatSupportInterfaceSuite) TestAppArmorUpdateNS(c *C) {
 	c.Check(updateNS, testutil.Contains, "  # Writable mimic /var/lib\n")
 }
 
-func (s *easyAntiCheatSupportInterfaceSuite) TestStaticInfo(c *C) {
+func (s *easyAntiCheatInterfaceSuite) TestStaticInfo(c *C) {
 	si := interfaces.StaticInfoOf(s.iface)
 	c.Assert(si.ImplicitOnCore, Equals, false)
 	c.Assert(si.ImplicitOnClassic, Equals, true)
 	c.Assert(si.Summary, Equals, `allows games to use the host Easy Anti-Cheat service`)
-	c.Assert(si.BaseDeclarationSlots, testutil.Contains, "easyanticheat-support")
+	c.Assert(si.BaseDeclarationSlots, testutil.Contains, "easyanticheat")
 	c.Assert(si.BaseDeclarationSlots, testutil.Contains, "deny-auto-connection: true")
 }
 
-func (s *easyAntiCheatSupportInterfaceSuite) TestInterfaces(c *C) {
+func (s *easyAntiCheatInterfaceSuite) TestInterfaces(c *C) {
 	c.Check(builtin.Interfaces(), testutil.DeepContains, s.iface)
 }

@@ -25,21 +25,21 @@ import (
 	"github.com/snapcore/snapd/osutil"
 )
 
-const easyAntiCheatSupportSummary = `allows games to use the host Easy Anti-Cheat service`
+const easyAntiCheatSummary = `allows games to use the host Easy Anti-Cheat service`
 
 // The Easy Anti-Cheat service is installed on the host by its own setup
 // program (as root) and is socket activated by systemd. Connecting to it only
 // lets games talk to that service, but since it is a privileged host service
 // require a manual connection for now.
-const easyAntiCheatSupportBaseDeclarationSlots = `
-  easyanticheat-support:
+const easyAntiCheatBaseDeclarationSlots = `
+  easyanticheat:
     allow-installation:
       slot-snap-type:
         - core
     deny-auto-connection: true
 `
 
-const easyAntiCheatSupportConnectedPlugAppArmor = `
+const easyAntiCheatConnectedPlugAppArmor = `
 # Description: Can use the host Easy Anti-Cheat (EOS) service
 
 # State written by the service setup; read to check that the service is
@@ -71,12 +71,12 @@ owner @{PROC}/@{pid}/uid_map r,
 // by reconnecting the plug) or by running snap-update-ns for the snap.
 const easyAntiCheatStateDir = "/var/lib/easyanticheat_eos"
 
-type easyAntiCheatSupportInterface struct {
+type easyAntiCheatInterface struct {
 	commonInterface
 }
 
-func (iface *easyAntiCheatSupportInterface) AppArmorConnectedPlug(spec *apparmor.Specification, plug *interfaces.ConnectedPlug, slot *interfaces.ConnectedSlot) error {
-	spec.AddSnippet(easyAntiCheatSupportConnectedPlugAppArmor)
+func (iface *easyAntiCheatInterface) AppArmorConnectedPlug(spec *apparmor.Specification, plug *interfaces.ConnectedPlug, slot *interfaces.ConnectedSlot) error {
+	spec.AddSnippet(easyAntiCheatConnectedPlugAppArmor)
 
 	emit := spec.AddUpdateNSf
 	emit("  # Read-only access to the host Easy Anti-Cheat service state\n")
@@ -90,12 +90,12 @@ func (iface *easyAntiCheatSupportInterface) AppArmorConnectedPlug(spec *apparmor
 }
 
 func init() {
-	registerIface(&easyAntiCheatSupportInterface{commonInterface{
-		name:                 "easyanticheat-support",
-		summary:              easyAntiCheatSupportSummary,
+	registerIface(&easyAntiCheatInterface{commonInterface{
+		name:                 "easyanticheat",
+		summary:              easyAntiCheatSummary,
 		implicitOnCore:       false,
 		implicitOnClassic:    true,
-		baseDeclarationSlots: easyAntiCheatSupportBaseDeclarationSlots,
+		baseDeclarationSlots: easyAntiCheatBaseDeclarationSlots,
 		connectedPlugMount: []osutil.MountEntry{{
 			Name:    "/var/lib/snapd/hostfs" + easyAntiCheatStateDir,
 			Dir:     easyAntiCheatStateDir,
