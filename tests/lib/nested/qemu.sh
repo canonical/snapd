@@ -122,6 +122,37 @@ nested_configure_vm_tpm() {
     fi
 }
 
+nested_create_vm_service_setup_creds() {
+    rm -rf "${NESTED_ASSETS_DIR}"/qemu-creds
+    mkdir -p "${NESTED_ASSETS_DIR}"/qemu-creds
+    if [ "${NESTED_FDE_PASSWORD+set}" = set ]; then
+        echo -n "${NESTED_FDE_PASSWORD}" >"${NESTED_ASSETS_DIR}/qemu-creds/snapd.fde.password"
+    fi
+
+    if [ "${SNAPD_USE_PROXY-}" = true ]; then
+        cat <<EOF >"${NESTED_ASSETS_DIR}/proxy.conf"
+HTTPS_PROXY=${HTTPS_PROXY}
+https_proxy=${HTTPS_PROXY}
+HTTP_PROXY=${HTTP_PROXY}
+http_proxy=${HTTP_PROXY}
+NO_PROXY=${NO_PROXY},10.0.2.2
+no_proxy=${NO_PROXY},10.0.2.2
+SNAPD_USE_PROXY=${SNAPD_USE_PROXY}
+EOF
+
+        cat <<EOF >"${NESTED_ASSETS_DIR}/qemu-creds/tmpfiles.extra"
+f~ /run/environment.d/proxy.conf - - - - $(cat "${NESTED_ASSETS_DIR}/proxy.conf" | base64 -w0)
+f~ /run/snapd/environment.conf - - - - $(cat "${NESTED_ASSETS_DIR}/proxy.conf" | base64 -w0)
+EOF
+
+        resolvectl dns --json=short | gojq -r ".[]|.servers|select(. != null)|.[]|.addressString" >"${NESTED_ASSETS_DIR}/qemu-creds/network.dns"
+
+        if [ "${USE_PKGPROXY-}" = true ] && [ -n "${PKGPROXY_URL-}" ]; then
+            echo -n "${PKGPROXY_URL}" >"${NESTED_ASSETS_DIR}/qemu-creds/snapd.api_url"
+        fi
+    fi
+}
+
 nested_create_vm_service() {
     local QEMU CURRENT_IMAGE PARAM_OPT
     CURRENT_IMAGE=$1
@@ -239,11 +270,7 @@ nested_create_vm_service() {
         PARAM_REEXEC_ON_FAILURE="[Service]\nRestart=on-failure\nRestartSec=5s"
     fi
 
-    rm -rf "${NESTED_ASSETS_DIR}"/qemu-creds
-    mkdir -p "${NESTED_ASSETS_DIR}"/qemu-creds
-    if [ "${NESTED_FDE_PASSWORD+set}" = set ]; then
-        echo -n "${NESTED_FDE_PASSWORD}" >"${NESTED_ASSETS_DIR}/qemu-creds/snapd.fde.password"
-    fi
+    nested_create_vm_service_setup_creds
 
     # ensure we have a log dir
     mkdir -p "$NESTED_LOGS_DIR"

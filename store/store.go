@@ -31,6 +31,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -233,6 +234,28 @@ func apiURL() *url.URL {
 	return u
 }
 
+func readCredential(credential, variable string) (string, error) {
+	value := os.Getenv(variable)
+	if value != "" {
+		return value, nil
+	}
+
+	credDir := os.Getenv("CREDENTIALS_DIRECTORY")
+	if credDir == "" {
+		return "", nil
+	}
+
+	data, err := os.ReadFile(filepath.Join(credDir, credential))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
+	}
+
+	return string(data), nil
+}
+
 // storeURL returns the base store URL, derived from either the given API URL
 // or an env var override.
 func storeURL(api *url.URL) (*url.URL, error) {
@@ -245,9 +268,15 @@ func storeURL(api *url.URL) (*url.URL, error) {
 	if s := os.Getenv("SNAPPY_FORCE_CPI_URL"); s != "" && strings.HasSuffix(s, "api/v1/") {
 		overrideName = "SNAPPY_FORCE_CPI_URL"
 		override = strings.TrimSuffix(s, "api/v1/")
-	} else if s := os.Getenv("SNAPPY_FORCE_API_URL"); s != "" {
-		overrideName = "SNAPPY_FORCE_API_URL"
-		override = s
+	} else {
+		s, err := readCredential("snapd.api_url", "SNAPPY_FORCE_API_URL")
+		if err != nil {
+			return nil, err
+		}
+		if s != "" {
+			overrideName = "SNAPPY_FORCE_API_URL"
+			override = s
+		}
 	}
 	if override != "" {
 		u, err := url.Parse(override)
@@ -260,7 +289,11 @@ func storeURL(api *url.URL) (*url.URL, error) {
 }
 
 func assertsURL() (*url.URL, error) {
-	if s := os.Getenv("SNAPPY_FORCE_SAS_URL"); s != "" {
+	s, err := readCredential("snapd.sas_url", "SNAPPY_FORCE_SAS_URL")
+	if err != nil {
+		return nil, err
+	}
+	if s != "" {
 		u, err := url.Parse(s)
 		if err != nil {
 			return nil, fmt.Errorf("invalid SNAPPY_FORCE_SAS_URL: %s", err)

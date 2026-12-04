@@ -26,33 +26,35 @@ nested_prepare_ssh() {
     remote.exec "sudo loginctl kill-user external"
 }
 
-
-nested_setup_vm(){
-    echo "Setting up the nested VM"
+nested_setup_vm_proxy() {
     local modified
+    local nested_no_proxy
+
     modified=0
 
-    if [ "${SNAPD_USE_PROXY:-}" = true ]; then
-        echo "Configuring proxy on the nested VM"
-        nested_no_proxy="${NO_PROXY},10.0.2.2"
+    echo "Configuring proxy on the nested VM"
+    nested_no_proxy="${NO_PROXY},10.0.2.2"
 
-        # Ensure the nameservers used are the same than the host vm
-        if os.query is-ubuntu-ge 18.04; then
-            net_interface="$(ip route show default | awk '{print $5}')"
-            nameservers="$(resolvectl status "$net_interface" | grep "DNS Servers:" | cut -d: -f2)"
-            if [ -n "$nameservers" ]; then
-                remote.exec "grep -v '^nameserver' /etc/resolv.conf > /tmp/resolv.conf"
-                for nameserver in $nameservers; do
-                    remote.exec "echo nameserver $nameserver >> /tmp/resolv.conf"
-                done
-                remote.exec "sudo cp /tmp/resolv.conf /etc/resolv.conf"
-            fi
-        else
-            remote.push /etc/resolv.conf
-            remote.exec "sudo cp resolv.conf /etc/resolv.conf"
-            remote.exec "rm resolv.conf"
+    # Ensure the nameservers used are the same than the host vm
+    if os.query is-ubuntu-ge 18.04; then
+        net_interface="$(ip route show default | awk '{print $5}')"
+        nameservers="$(resolvectl status "$net_interface" | grep "DNS Servers:" | cut -d: -f2)"
+        if [ -n "$nameservers" ]; then
+            remote.exec "grep -v '^nameserver' /etc/resolv.conf > /tmp/resolv.conf"
+            for nameserver in $nameservers; do
+                remote.exec "echo nameserver $nameserver >> /tmp/resolv.conf"
+            done
+            remote.exec "sudo cp /tmp/resolv.conf /etc/resolv.conf"
+            modified=1
         fi
+    elif os.query is-ubuntu-le 25.10; then
+        remote.push /etc/resolv.conf
+        remote.exec "sudo cp resolv.conf /etc/resolv.conf"
+        remote.exec "rm resolv.conf"
+        modified=1
+    fi
 
+    if os.query is-ubuntu-le 24.04; then
         # Add proxy configuration in /etc/environment
         remote.exec "echo HTTPS_PROXY=$HTTPS_PROXY | sudo tee -a /etc/environment"
         remote.exec "echo https_proxy=$HTTPS_PROXY | sudo tee -a /etc/environment"
@@ -77,37 +79,68 @@ nested_setup_vm(){
         remote.exec "sudo systemctl daemon-reload"
         remote.exec "sudo systemctl start snapd.service snapd.socket"
         modified=1
-        echo "Proxy configuration added to the nested VM"
+    fi
+    echo "Proxy configuration added to the nested VM"
+
+    if [ $modified = 0 ]; then
+        return 1
+    fi
+}
+
+nested_setup_vm_ntp() {
+    local modified
+    local nested_no_proxy
+
+    modified=0
+
+    echo "Configuring NTP server on the nested VM"
+    # We reconfigure both chrony and timesyncd if installed. But
+    # we only restart the one started.
+    if remote.exec "[ -d /etc/chrony/sources.d ]"; then
+        remote.exec "sudo rm /etc/chrony/sources.d/*.sources"
+        echo "pool ${NTP_SERVER} iburst maxsources 1 nts prefer" | remote.exec "sudo tee /etc/chrony/sources.d/proxy.sources"
+        # try-restart will not restart if not started. Important
+        # if both timesyncd and chrony are installed but only one is
+        # running
+        remote.exec "sudo systemctl try-restart chrony.service"
+        modified=1
+    fi
+    if remote.exec "[ -f /etc/systemd/timesyncd.conf ]"; then
+        # Configure systemd-timesyncd to use the predefined ntp server
+        CONF_FILE="/etc/systemd/timesyncd.conf"
+        remote.exec "cp \"$CONF_FILE\" /tmp/timesyncd.conf"
+        remote.exec "sed -i -e '/^NTP=/d' -e '/^FallbackNTP=/d' /tmp/timesyncd.conf"
+        remote.exec "sed -i '/^\[Time\]/a NTP='\"$NTP_SERVER\" /tmp/timesyncd.conf"
+        remote.exec "sed -i '/^\[Time\]/a FallbackNTP=' /tmp/timesyncd.conf"
+        remote.exec "sudo cp /tmp/timesyncd.conf \"$CONF_FILE\""
+        # try-restart will not restart if not started. Important
+        # if both timesyncd and chrony are installed but only one is
+        # running
+        remote.exec "sudo systemctl try-restart systemd-timesyncd"
+        modified=1
+    fi
+    echo "NTP server configuration added to the nested VM"
+
+    if [ $modified = 0 ]; then
+        return 1
+    fi
+}
+
+nested_setup_vm() {
+    echo "Setting up the nested VM"
+    local modified
+    modified=0
+
+    if [ "${SNAPD_USE_PROXY:-}" = true ]; then
+        if nested_setup_vm_proxy; then
+            modified=1
+        fi
     fi
 
     if [ -n "${NTP_SERVER:-}" ]; then
-        echo "Configuring NTP server on the nested VM"
-        # We reconfigure both chrony and timesyncd if installed. But
-        # we only restart the one started.
-        if remote.exec "[ -d /etc/chrony/sources.d ]"; then
-            remote.exec "sudo rm /etc/chrony/sources.d/*.sources"
-            echo "pool ${NTP_SERVER} iburst maxsources 1 nts prefer" | remote.exec "sudo tee /etc/chrony/sources.d/proxy.sources"
-            # try-restart will not restart if not started. Important
-            # if both timesyncd and chrony are installed but only one is
-            # running
-            remote.exec "sudo systemctl try-restart chrony.service"
+        if nested_setup_vm_ntp; then
             modified=1
         fi
-        if remote.exec "[ -f /etc/systemd/timesyncd.conf ]"; then
-            # Configure systemd-timesyncd to use the predefined ntp server
-            CONF_FILE="/etc/systemd/timesyncd.conf"
-            remote.exec "cp \"$CONF_FILE\" /tmp/timesyncd.conf"
-            remote.exec "sed -i -e '/^NTP=/d' -e '/^FallbackNTP=/d' /tmp/timesyncd.conf"
-            remote.exec "sed -i '/^\[Time\]/a NTP='\"$NTP_SERVER\" /tmp/timesyncd.conf"
-            remote.exec "sed -i '/^\[Time\]/a FallbackNTP=' /tmp/timesyncd.conf"
-            remote.exec "sudo cp /tmp/timesyncd.conf \"$CONF_FILE\""
-            # try-restart will not restart if not started. Important
-            # if both timesyncd and chrony are installed but only one is
-            # running
-            remote.exec "sudo systemctl try-restart systemd-timesyncd"
-            modified=1
-        fi
-        echo "NTP server configuration added to the nested VM"
     fi
 
     if [ "${modified}" != 0 ]; then
