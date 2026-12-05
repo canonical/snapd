@@ -43,11 +43,13 @@ execute: |
     # the systemd / SELinux / ssh session startup interactions on the test
     # systems. The comm and name fields are quoted in raw ausearch output but
     # unquoted when -i (interpreted) is used, so quotes are made optional.
+    # pkgproxy's port is not labeled for snapd's SELinux policy.
     filter_out_unrelated() {
         grep -v -E 'avc:  denied  { (setattr|read) } .* name="?linger"? .* scontext=system_u:system_r:init_t:s0 tcontext=unconfined_u:object_r:systemd_logind_var_lib_t:s0' | \
         grep -v -E 'avc:  denied  { write } .* comm="?systemd"? .* scontext=system_u:system_r:init_t:s0 tcontext=system_u:system_r:sshd_session_t' | \
         grep -v -E 'avc:  denied  { ioctl } .* comm="?\(runuser\)"? .* scontext=system_u:system_r:init_t:s0 tcontext=system_u:system_r:sshd_session_t' | \
-        grep -v -E 'avc:  denied  { write } .* comm="?dbus-broker"? .* scontext=system_u:system_r:system_dbusd_t.* tcontext=system_u:system_r:sshd_session_t'
+        grep -v -E 'avc:  denied  { write } .* comm="?dbus-broker"? .* scontext=system_u:system_r:system_dbusd_t.* tcontext=system_u:system_r:sshd_session_t' | \
+        grep -v -E 'avc:  denied  \{ name_connect \} .* comm="?snapd"? dest=3142 scontext=.*:snappy_t:s0 tcontext=.*:unreserved_port_t:s0 tclass=tcp_socket'
     }
 
     systemctl restart snapd.socket

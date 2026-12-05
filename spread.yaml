@@ -529,7 +529,11 @@ backends:
             fi
             # Spread does not expose any settings to ad-hoc backends.
             export QEMU_MEM_OPTION="-m 6144"
-            export QEMU_SMP_OPTION="-smp 4"
+            smp=$(nproc)
+            if [ "$smp" -gt 4 ]; then
+                smp=4
+            fi
+            export QEMU_SMP_OPTION="-smp $smp"
             exec image-garden allocate "$(.image-garden/remap-name snapd-to-garden "$SPREAD_SYSTEM")"
         discard: |
             # Spread automatically injects /snap/bin to PATH. When we are
@@ -1502,6 +1506,8 @@ suites:
             - openstack-ext-dev
             - openstack-validation
         environment:
+            # Many tests use the fakestore, which conflicts with pkgproxy
+            USE_PKGPROXY: false
             NESTED_TYPE: "classic"
             # Enable kvm in the qemu command line
             NESTED_ENABLE_KVM: '$(HOST: echo "${NESTED_ENABLE_KVM:-true}")'
