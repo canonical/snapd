@@ -1505,6 +1505,8 @@ suites:
             - openstack-ext-dev
             - openstack-validation
         environment:
+            # Many tests use the fakestore, which conflicts with pkgproxy
+            USE_PKGPROXY: false
             NESTED_TYPE: "classic"
             # Enable kvm in the qemu command line
             NESTED_ENABLE_KVM: '$(HOST: echo "${NESTED_ENABLE_KVM:-true}")'
