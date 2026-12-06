@@ -157,6 +157,10 @@ func MockPreseedAppArmorCheck(new func() error) (restore func()) {
 	return testutil.Mock(&preseedAppArmorCheck, new)
 }
 
+func PreseedAppArmorCheck() error {
+	return preseedAppArmorCheck()
+}
+
 func MockInterfacesRequestsControlHandlerServicePresent(new func(m *InterfaceManager) (bool, error)) (restore func()) {
 	return testutil.Mock(&interfacesRequestsControlHandlerServicePresent, new)
 }

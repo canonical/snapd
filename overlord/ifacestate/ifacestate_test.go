@@ -61,6 +61,7 @@ import (
 	"github.com/snapcore/snapd/overlord/state"
 	"github.com/snapcore/snapd/overlord/swfeats/swfeatstest"
 	"github.com/snapcore/snapd/release"
+	"github.com/snapcore/snapd/sandbox/apparmor"
 	seccomp_compiler "github.com/snapcore/snapd/sandbox/seccomp"
 	"github.com/snapcore/snapd/snap"
 	"github.com/snapcore/snapd/snap/naming"
@@ -8003,6 +8004,86 @@ func (s *interfaceManagerSuite) TestStartUpPreseedAppArmorCheckError(c *C) {
 
 	err = mgr.StartUp()
 	c.Check(err, Equals, errCheck)
+}
+
+func (s *interfaceManagerSuite) TestStartUpPreseedAppArmorCheck(c *C) {
+	// Run the real preseedAppArmorCheck with the level assessed from mocked
+	// kernel and parser features, checking that it only fails while
+	// preseeding with an explicitly provided AppArmor features directory,
+	// and that it rejects a level below partial while accepting partial and
+	// full.
+	requiredKernel := []string{"file"}
+	requiredParser := []string{"unsafe"}
+	preferredKernel := []string{"caps", "dbus", "domain", "file", "mount", "namespaces", "network", "ptrace", "signal"}
+	tests := []struct {
+		name           string
+		preseeding     bool
+		featuresDir    string
+		kernelFeatures []string
+		parserFeatures []string
+		parserError    error
+		expectedErr    string
+	}{
+		{
+			name:       "no features dir while preseeding",
+			preseeding: true,
+		},
+		{
+			name: "no features dir, not preseeding",
+		},
+		{
+			name:           "partial level while preseeding",
+			preseeding:     true,
+			featuresDir:    "/aa-features",
+			kernelFeatures: requiredKernel,
+			parserFeatures: requiredParser,
+		},
+		{
+			name:           "full level while preseeding",
+			preseeding:     true,
+			featuresDir:    "/aa-features",
+			kernelFeatures: preferredKernel,
+			parserFeatures: requiredParser,
+		},
+		{
+			name:           "unusable level while preseeding",
+			preseeding:     true,
+			featuresDir:    "/aa-features",
+			kernelFeatures: requiredKernel,
+			parserFeatures: []string{},
+			expectedErr:    `cannot preseed apparmor profiles: apparmor_parser is available but required parser features are missing: unsafe`,
+		},
+		{
+			name:           "unsupported level while preseeding",
+			preseeding:     true,
+			featuresDir:    "/aa-features",
+			kernelFeatures: requiredKernel,
+			parserError:    os.ErrNotExist,
+			expectedErr:    `cannot preseed apparmor profiles: apparmor_parser not found`,
+		},
+		{
+			name:           "features dir set, not preseeding",
+			featuresDir:    "/aa-features",
+			kernelFeatures: requiredKernel,
+			parserError:    os.ErrNotExist,
+		},
+	}
+	for _, tc := range tests {
+		c.Logf("test case: %q", tc.name)
+		restore := snapdenv.MockPreseeding(tc.preseeding)
+		restoreFeatures := apparmor.MockFeatures(tc.kernelFeatures, nil, tc.parserFeatures, tc.parserError)
+		os.Setenv(snapdenv.EnvPreseedAppArmorFeaturesDir, tc.featuresDir)
+		restoreDir := func() { os.Unsetenv(snapdenv.EnvPreseedAppArmorFeaturesDir) }
+		err := ifacestate.PreseedAppArmorCheck()
+		restoreDir()
+		restoreFeatures()
+		restore()
+		if tc.expectedErr == "" {
+			c.Check(err, IsNil)
+			continue
+		}
+		c.Check(err, ErrorMatches, tc.expectedErr)
+	}
 }
 
 func (s *interfaceManagerSuite) TestShutDownInterfacesRequestsManager(c *C) {
