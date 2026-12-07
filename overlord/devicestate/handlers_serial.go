@@ -1085,6 +1085,10 @@ func (m *DeviceManager) undoForgetSerialAndKey(t *state.Task, _ *tomb.Tomb) erro
 
 	var prev auth.DeviceState
 	err := t.Get("previous-device", &prev)
+	if errors.Is(err, state.ErrNoState) {
+		// aborted before the do handler ran, nothing to restore
+		return nil
+	}
 	if err != nil {
 		return err
 	}

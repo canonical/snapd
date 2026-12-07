@@ -1558,6 +1558,15 @@ func Remodel(st *state.State, new *asserts.Model, opts RemodelOptions) (*state.C
 		return nil, err
 	}
 
+	// The lock is released below, before the change that would show this
+	// remodel exists. Marking it lets other changes that would conflict with
+	// a remodel check whether one is in progress
+	clearInProgress, err := markRemodelInProgress(st)
+	if err != nil {
+		return nil, err
+	}
+	defer clearInProgress()
+
 	remodCtx, err := remodelCtx(st, current, new)
 	if err != nil {
 		return nil, err
@@ -1642,6 +1651,26 @@ func Remodel(st *state.State, new *asserts.Model, opts RemodelOptions) (*state.C
 	}
 
 	return chg, nil
+}
+
+type remodelInProgressKey struct{}
+
+// markRemodelInProgress marks a remodel as in progress. Remodel releases the
+// state lock before it creates its change, and until then nothing in the state
+// shows that one is.
+func markRemodelInProgress(st *state.State) (done func(), err error) {
+	if st.Cached(remodelInProgressKey{}) != nil {
+		return nil, &snapstate.ChangeConflictError{
+			Message:    "cannot start remodel, clashing with concurrent one",
+			ChangeKind: remodelChangeKind,
+		}
+	}
+	st.Cache(remodelInProgressKey{}, true)
+	return func() { st.Cache(remodelInProgressKey{}, nil) }, nil
+}
+
+func remodelInProgress(st *state.State) bool {
+	return st.Cached(remodelInProgressKey{}) != nil
 }
 
 // RemodelingChange returns a remodeling change in progress, if there is one
@@ -2904,6 +2933,13 @@ func checkUnregisterConflicts(st *state.State) error {
 	err := snapstate.CheckChangeConflictExclusiveKinds(st, "")
 	if err != nil {
 		return err
+	}
+
+	if remodelInProgress(st) {
+		return &snapstate.ChangeConflictError{
+			Message:    "cannot unregister device, remodel in progress",
+			ChangeKind: remodelChangeKind,
+		}
 	}
 
 	for _, chg := range st.Changes() {
