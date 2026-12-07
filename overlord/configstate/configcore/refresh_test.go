@@ -121,8 +121,11 @@ func (s *refreshSuite) TestConfigureRefreshDeltaFormatsUnset(c *C) {
 	err := configcore.Run(classicDev, tr)
 	s.state.Lock()
 	c.Assert(err, IsNil)
+	tr.Commit()
+
 	var formats any
-	c.Check(config.IsNoOption(tr.Get("core", "refresh.delta-formats", &formats)), Equals, true)
+	readTr := config.NewTransaction(s.state)
+	c.Check(config.IsNoOption(readTr.Get("core", "refresh.delta-formats", &formats)), Equals, true)
 }
 
 func (s *refreshSuite) TestConfigureRefreshDeltaFormatsIgnoresStoredInvalidValue(c *C) {

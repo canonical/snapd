@@ -168,11 +168,13 @@ func validateRefreshRateLimit(tr RunTransaction) error {
 }
 
 func validateRefreshDeltaFormats(tr RunTransaction) error {
+	//
 	if !strutil.ListContains(tr.Changes(), "core.refresh.delta-formats") {
 		return nil
 	}
-	var option string
-	if err := tr.GetMaybe("core", "refresh.delta-formats", &option); err != nil {
+
+	option, err := coreCfg(tr, "refresh.delta-formats")
+	if err != nil {
 		return err
 	}
 	if option == "" {
@@ -183,7 +185,7 @@ func validateRefreshDeltaFormats(tr RunTransaction) error {
 	supported := squashfs.SupportedDeltaFormats(squashfs.DeltaFormatOpts{WithSnapDeltaFormat: true})
 	for i, format := range formats {
 		if !strutil.ListContains(supported, format) {
-			return fmt.Errorf("unsupported delta format %q in refresh.delta-formats", format)
+			return fmt.Errorf("unsupported format %q in refresh.delta-formats, delta format must be one of: %s", format, strings.Join(supported, ","))
 		}
 		if strutil.ListContains(formats[:i], format) {
 			return fmt.Errorf("duplicate delta format %q in refresh.delta-formats", format)
