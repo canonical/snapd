@@ -550,12 +550,12 @@ func snapInstall(ctx context.Context, inst *snapInstruction, st *state.State) (*
 	}, nil
 }
 
-func installRefreshMessage(snapName naming.InstanceName, inst *snapInstruction) string {
+func installRefreshMessage(instanceName naming.InstanceName, inst *snapInstruction) string {
 	var b strings.Builder
 	if inst.Action == "install" {
-		fmt.Fprintf(&b, i18n.G("Install %q snap"), snapName)
+		fmt.Fprintf(&b, i18n.G("Install %q snap"), instanceName)
 	} else {
-		fmt.Fprintf(&b, i18n.G("Refresh %q snap"), snapName)
+		fmt.Fprintf(&b, i18n.G("Refresh %q snap"), instanceName)
 	}
 
 	if inst.Channel != "stable" && inst.Channel != "" {
@@ -565,7 +565,7 @@ func installRefreshMessage(snapName naming.InstanceName, inst *snapInstruction) 
 		fmt.Fprintf(&b, i18n.G(" from %q cohort"), strutil.ElliptLeft(inst.CohortKey, 10))
 	}
 
-	if comps := inst.CompsForSnaps[snapName]; len(comps) > 0 {
+	if comps := inst.CompsForSnaps[instanceName]; len(comps) > 0 {
 		if len(comps) > 1 {
 			fmt.Fprintf(&b, i18n.G(" with components %s"), strutil.Quoted(comps))
 		} else {
