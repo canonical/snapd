@@ -27,6 +27,98 @@ nested_prepare_ssh() {
 }
 
 
+# Configure the egress proxy for the nested VM as a whole.
+nested_setup_vm_proxy_env() {
+    echo "Configuring proxy on the nested VM"
+    nested_no_proxy="${NO_PROXY},10.0.2.2"
+
+    # Ensure the nameservers used are the same than the host vm
+    if os.query is-ubuntu-ge 18.04; then
+        net_interface="$(ip route show default | awk '{print $5}')"
+        nameservers="$(resolvectl status "$net_interface" | grep "DNS Servers:" | cut -d: -f2)"
+        if [ -n "$nameservers" ]; then
+            remote.exec "grep -v '^nameserver' /etc/resolv.conf > /tmp/resolv.conf"
+            for nameserver in $nameservers; do
+                remote.exec "echo nameserver $nameserver >> /tmp/resolv.conf"
+            done
+            remote.exec "sudo cp /tmp/resolv.conf /etc/resolv.conf"
+        fi
+    else
+        remote.push /etc/resolv.conf
+        remote.exec "sudo cp resolv.conf /etc/resolv.conf"
+        remote.exec "rm resolv.conf"
+    fi
+
+    # Add proxy configuration in /etc/environment
+    remote.exec "echo HTTPS_PROXY=$HTTPS_PROXY | sudo tee -a /etc/environment"
+    remote.exec "echo https_proxy=$HTTPS_PROXY | sudo tee -a /etc/environment"
+    remote.exec "echo HTTP_PROXY=$HTTP_PROXY | sudo tee -a /etc/environment"
+    remote.exec "echo http_proxy=$HTTP_PROXY | sudo tee -a /etc/environment"
+    remote.exec "echo NO_PROXY=$nested_no_proxy | sudo tee -a /etc/environment"
+    remote.exec "echo no_proxy=$nested_no_proxy | sudo tee -a /etc/environment"
+    remote.exec "echo SNAPD_USE_PROXY=$SNAPD_USE_PROXY | sudo tee -a /etc/environment"
+}
+
+# Configure the snapd service in the nested VM with systemd drop-ins. The
+# arguments say whether to use the egress proxy and pkgproxy, respectively.
+nested_setup_vm_snapd_dropins() {
+    local use_proxy="$1"
+    local use_pkgproxy="$2"
+
+    remote.retry -n 10 --wait 3 "systemctl is-enabled snapd"
+    remote.exec "sudo systemctl stop snapd.service snapd.socket"
+    remote.exec "sudo mkdir -p /etc/systemd/system/snapd.service.d"
+
+    # Configure snapd to use the proxy
+    if [ "$use_proxy" = 1 ]; then
+        remote.exec "echo [Service] | sudo tee /etc/systemd/system/snapd.service.d/proxy.conf"
+        remote.exec "echo Environment=HTTPS_PROXY=$HTTPS_PROXY HTTP_PROXY=$HTTP_PROXY https_proxy=$HTTPS_PROXY http_proxy=$HTTP_PROXY NO_PROXY=$nested_no_proxy no_proxy=$nested_no_proxy SNAPD_USE_PROXY=$SNAPD_USE_PROXY | sudo tee -a /etc/systemd/system/snapd.service.d/proxy.conf"
+    fi
+
+    # Configure snapd to use the pkgproxy. The 00- prefix makes this
+    # drop-in sort first, so that any other drop-in setting
+    # SNAPPY_FORCE_API_URL, such as the one for the fake store, wins.
+    if [ "$use_pkgproxy" = 1 ]; then
+        remote.exec "echo [Service] | sudo tee /etc/systemd/system/snapd.service.d/00-pkgproxy.conf"
+        remote.exec "echo Environment=SNAPPY_FORCE_API_URL=$PKGPROXY_URL | sudo tee -a /etc/systemd/system/snapd.service.d/00-pkgproxy.conf"
+    fi
+    remote.exec "sudo systemctl daemon-reload"
+    remote.exec "sudo systemctl start snapd.service snapd.socket"
+    echo "snapd configuration added to the nested VM"
+}
+
+# Configure the NTP server in the nested VM. Sets the modified variable of the
+# caller when the nested VM was changed.
+nested_setup_vm_ntp() {
+    echo "Configuring NTP server on the nested VM"
+    # We reconfigure both chrony and timesyncd if installed. But
+    # we only restart the one started.
+    if remote.exec "[ -d /etc/chrony/sources.d ]"; then
+        remote.exec "sudo rm /etc/chrony/sources.d/*.sources"
+        echo "pool ${NTP_SERVER} iburst maxsources 1 nts prefer" | remote.exec "sudo tee /etc/chrony/sources.d/proxy.sources"
+        # try-restart will not restart if not started. Important
+        # if both timesyncd and chrony are installed but only one is
+        # running
+        remote.exec "sudo systemctl try-restart chrony.service"
+        modified=1
+    fi
+    if remote.exec "[ -f /etc/systemd/timesyncd.conf ]"; then
+        # Configure systemd-timesyncd to use the predefined ntp server
+        CONF_FILE="/etc/systemd/timesyncd.conf"
+        remote.exec "cp \"$CONF_FILE\" /tmp/timesyncd.conf"
+        remote.exec "sed -i -e '/^NTP=/d' -e '/^FallbackNTP=/d' /tmp/timesyncd.conf"
+        remote.exec "sed -i '/^\[Time\]/a NTP='\"$NTP_SERVER\" /tmp/timesyncd.conf"
+        remote.exec "sed -i '/^\[Time\]/a FallbackNTP=' /tmp/timesyncd.conf"
+        remote.exec "sudo cp /tmp/timesyncd.conf \"$CONF_FILE\""
+        # try-restart will not restart if not started. Important
+        # if both timesyncd and chrony are installed but only one is
+        # running
+        remote.exec "sudo systemctl try-restart systemd-timesyncd"
+        modified=1
+    fi
+    echo "NTP server configuration added to the nested VM"
+}
+
 nested_setup_vm(){
     echo "Setting up the nested VM"
     local modified use_proxy use_pkgproxy
@@ -42,88 +134,16 @@ nested_setup_vm(){
     fi
 
     if [ "$use_proxy" = 1 ]; then
-        echo "Configuring proxy on the nested VM"
-        nested_no_proxy="${NO_PROXY},10.0.2.2"
-
-        # Ensure the nameservers used are the same than the host vm
-        if os.query is-ubuntu-ge 18.04; then
-            net_interface="$(ip route show default | awk '{print $5}')"
-            nameservers="$(resolvectl status "$net_interface" | grep "DNS Servers:" | cut -d: -f2)"
-            if [ -n "$nameservers" ]; then
-                remote.exec "grep -v '^nameserver' /etc/resolv.conf > /tmp/resolv.conf"
-                for nameserver in $nameservers; do
-                    remote.exec "echo nameserver $nameserver >> /tmp/resolv.conf"
-                done
-                remote.exec "sudo cp /tmp/resolv.conf /etc/resolv.conf"
-            fi
-        else
-            remote.push /etc/resolv.conf
-            remote.exec "sudo cp resolv.conf /etc/resolv.conf"
-            remote.exec "rm resolv.conf"
-        fi
-
-        # Add proxy configuration in /etc/environment
-        remote.exec "echo HTTPS_PROXY=$HTTPS_PROXY | sudo tee -a /etc/environment"
-        remote.exec "echo https_proxy=$HTTPS_PROXY | sudo tee -a /etc/environment"
-        remote.exec "echo HTTP_PROXY=$HTTP_PROXY | sudo tee -a /etc/environment"
-        remote.exec "echo http_proxy=$HTTP_PROXY | sudo tee -a /etc/environment"
-        remote.exec "echo NO_PROXY=$nested_no_proxy | sudo tee -a /etc/environment"
-        remote.exec "echo no_proxy=$nested_no_proxy | sudo tee -a /etc/environment"
-        remote.exec "echo SNAPD_USE_PROXY=$SNAPD_USE_PROXY | sudo tee -a /etc/environment"
+        nested_setup_vm_proxy_env
     fi
 
     if [ "$use_proxy" = 1 ] || [ "$use_pkgproxy" = 1 ]; then
-        remote.retry -n 10 --wait 3 "systemctl is-enabled snapd"
-        remote.exec "sudo systemctl stop snapd.service snapd.socket"
-        remote.exec "sudo mkdir -p /etc/systemd/system/snapd.service.d"
-
-        # Configure snapd to use the proxy
-        if [ "$use_proxy" = 1 ]; then
-            remote.exec "echo [Service] | sudo tee /etc/systemd/system/snapd.service.d/proxy.conf"
-            remote.exec "echo Environment=HTTPS_PROXY=$HTTPS_PROXY HTTP_PROXY=$HTTP_PROXY https_proxy=$HTTPS_PROXY http_proxy=$HTTP_PROXY NO_PROXY=$nested_no_proxy no_proxy=$nested_no_proxy SNAPD_USE_PROXY=$SNAPD_USE_PROXY | sudo tee -a /etc/systemd/system/snapd.service.d/proxy.conf"
-        fi
-
-        # Configure snapd to use the pkgproxy. The 00- prefix makes this
-        # drop-in sort first, so that any other drop-in setting
-        # SNAPPY_FORCE_API_URL, such as the one for the fake store, wins.
-        if [ "$use_pkgproxy" = 1 ]; then
-            remote.exec "echo [Service] | sudo tee /etc/systemd/system/snapd.service.d/00-pkgproxy.conf"
-            remote.exec "echo Environment=SNAPPY_FORCE_API_URL=$PKGPROXY_URL | sudo tee -a /etc/systemd/system/snapd.service.d/00-pkgproxy.conf"
-        fi
-        remote.exec "sudo systemctl daemon-reload"
-        remote.exec "sudo systemctl start snapd.service snapd.socket"
+        nested_setup_vm_snapd_dropins "$use_proxy" "$use_pkgproxy"
         modified=1
-        echo "snapd configuration added to the nested VM"
     fi
 
     if [ -n "${NTP_SERVER:-}" ]; then
-        echo "Configuring NTP server on the nested VM"
-        # We reconfigure both chrony and timesyncd if installed. But
-        # we only restart the one started.
-        if remote.exec "[ -d /etc/chrony/sources.d ]"; then
-            remote.exec "sudo rm /etc/chrony/sources.d/*.sources"
-            echo "pool ${NTP_SERVER} iburst maxsources 1 nts prefer" | remote.exec "sudo tee /etc/chrony/sources.d/proxy.sources"
-            # try-restart will not restart if not started. Important
-            # if both timesyncd and chrony are installed but only one is
-            # running
-            remote.exec "sudo systemctl try-restart chrony.service"
-            modified=1
-        fi
-        if remote.exec "[ -f /etc/systemd/timesyncd.conf ]"; then
-            # Configure systemd-timesyncd to use the predefined ntp server
-            CONF_FILE="/etc/systemd/timesyncd.conf"
-            remote.exec "cp \"$CONF_FILE\" /tmp/timesyncd.conf"
-            remote.exec "sed -i -e '/^NTP=/d' -e '/^FallbackNTP=/d' /tmp/timesyncd.conf"
-            remote.exec "sed -i '/^\[Time\]/a NTP='\"$NTP_SERVER\" /tmp/timesyncd.conf"
-            remote.exec "sed -i '/^\[Time\]/a FallbackNTP=' /tmp/timesyncd.conf"
-            remote.exec "sudo cp /tmp/timesyncd.conf \"$CONF_FILE\""
-            # try-restart will not restart if not started. Important
-            # if both timesyncd and chrony are installed but only one is
-            # running
-            remote.exec "sudo systemctl try-restart systemd-timesyncd"
-            modified=1
-        fi
-        echo "NTP server configuration added to the nested VM"
+        nested_setup_vm_ntp
     fi
 
     if [ "${modified}" != 0 ]; then
