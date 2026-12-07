@@ -11,12 +11,6 @@ kill-timeout: 90m
 environment:
   LXD_SNAP_CHANNEL: 6/stable
 
-skip:
-  - reason: Cannot run when there is an http proxy because workshop launch pulls things
-    if: |
-      [ -n "${http_proxy:-}" ] || [ -n "${https_proxy:-}" ] ||
-      [ -n "${HTTP_PROXY:-}" ] || [ -n "${HTTPS_PROXY:-}" ]
-
 prepare: |
   echo "Install lxd"
   "$TESTSTOOLS"/lxd-state prepare-snap
