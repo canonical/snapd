@@ -40,8 +40,9 @@ execute: |
 
   tests.session -u test exec workshop -p "$PROJECT_PATH" launch snapd-dev
 
-  # shellcheck takes too much RAM for `run-checks` to succeed inside spread VMs
-  # so replace shellcheck with a fake stub which just prints the version
+  # running shellcheck takes too much RAM for `run-checks` to succeed inside
+  # spread VMs so replace shellcheck with a fake stub which just prints the
+  # version
   tests.session -u test exec workshop -p "$PROJECT_PATH" exec snapd-dev -- sh -c "echo '#!/bin/sh' | sudo tee /usr/local/bin/shellcheck"
   tests.session -u test exec workshop -p "$PROJECT_PATH" exec snapd-dev -- sh -c 'echo "/usr/bin/shellcheck --version" | sudo tee -a /usr/local/bin/shellcheck'
   tests.session -u test exec workshop -p "$PROJECT_PATH" exec snapd-dev -- sudo chmod +x /usr/local/bin/shellcheck
