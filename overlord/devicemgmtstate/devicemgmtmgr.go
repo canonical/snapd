@@ -47,8 +47,9 @@ import (
 )
 
 const (
-	deviceMgmtStateKey = "device-mgmt"
-	taskMessageKey     = "message-key"
+	deviceMgmtStateKey  = "device-mgmt"
+	taskMessageKey      = "message-key"
+	taskSendOnlyModeKey = "send-only"
 
 	defaultExchangeLimit    = 10
 	defaultExchangeInterval = 6 * time.Hour
@@ -98,11 +99,18 @@ type deviceMgmtState struct {
 	LastReceivedToken string `json:"last-received-token"`
 
 	// ReadyResponses are response messages ready to send in the next exchange.
-	// Cleared after successful transmission.
+	// Each is removed once it has been successfully transmitted.
 	ReadyResponses map[string]store.Message `json:"ready-responses"`
 
-	// LastExchangeTime is the timestamp of the last message exchange.
+	// LastExchangeTime is the timestamp of the last scheduled message exchange.
+	// A send-only exchange does not update it.
 	LastExchangeTime time.Time `json:"last-exchange-time"`
+
+	// PendingSend is set when an exchange receives request messages. Once
+	// the change processing them is ready, it triggers a send-only exchange
+	// that delivers their responses and acknowledges their receipt without
+	// waiting for the next scheduled exchange.
+	PendingSend bool `json:"pending-send,omitempty"`
 }
 
 // getRequestMessage retrieves a request message from the state.
@@ -160,8 +168,9 @@ func (ms *deviceMgmtState) removeRequestMessage(msg *handlers.RequestMessage) {
 }
 
 // enqueueRequestMessages queues incoming request messages for processing
-// and updates polling state accordingly.
-func (ms *deviceMgmtState) enqueueRequestMessages(pollResp *store.MessageExchangeResponse) {
+// and updates polling state accordingly. ackedToken is the token sent in the
+// after field of the exchange.
+func (ms *deviceMgmtState) enqueueRequestMessages(pollResp *store.MessageExchangeResponse, ackedToken string) {
 	for _, msg := range pollResp.Messages {
 		reqMsg, err := parseRequestMessage(msg.Message)
 		if err != nil {
@@ -207,15 +216,23 @@ func (ms *deviceMgmtState) enqueueRequestMessages(pollResp *store.MessageExchang
 		// sent on the next exchange to advance the store's queue pointer.
 		token := pollResp.Messages[len(pollResp.Messages)-1].Token
 		ms.LastReceivedToken = token
-	} else {
+	} else if ms.LastReceivedToken == ackedToken {
 		// No messages were returned: the store has already advanced the queue
-		// pointer from the previous exchange. Clear the token so the next
-		// exchange sends no ack, since there is nothing new to acknowledge.
+		// pointer past the acked token. Clear the token so the next exchange
+		// sends no ack, since there is nothing new to acknowledge.
 		ms.LastReceivedToken = ""
 	}
 
-	// The responses in this batch were sent during the exchange, so clear them.
-	ms.ReadyResponses = make(map[string]store.Message)
+	// Send the responses for these messages as soon as they are processed.
+	ms.PendingSend = len(pollResp.Messages) > 0
+}
+
+// removeSentResponses removes the transmitted responses from the queue, keeping
+// any response queued while the exchange was in flight.
+func (ms *deviceMgmtState) removeSentResponses(sentKeys []string) {
+	for _, key := range sentKeys {
+		delete(ms.ReadyResponses, key)
+	}
 }
 
 // removeSequenceFromLRU removes a sequence from the LRU list, if present.
@@ -319,7 +336,8 @@ func (ms *deviceMgmtState) evictSequence(seqKey string) {
    Message removed from state <--/
      |
      V
-   Response sent on the next exchange           <- exchange-mgmt-messages
+   Response sent once the change is ready       <- exchange-mgmt-messages (send-only)
+   (or, if that fails, on the next exchange)    <- exchange-mgmt-messages
 
    Eviction aborts the tasks of later messages already dispatched from the same
    sequence, which is what stops message N+1 from applying once N has failed.
@@ -329,6 +347,8 @@ func (ms *deviceMgmtState) evictSequence(seqKey string) {
 type DeviceMgmtManager struct {
 	state  *state.State
 	device deviceBackend
+
+	changeHandlerID int
 }
 
 // Manager creates a new DeviceMgmtManager.
@@ -342,6 +362,30 @@ func Manager(state *state.State, runner *state.TaskRunner, backend deviceBackend
 	runner.AddHandler("queue-mgmt-response", m.doQueueResponse, nil)
 
 	return m
+}
+
+// StartUp implements StateStarterUp.
+func (m *DeviceMgmtManager) StartUp() error {
+	m.state.Lock()
+	defer m.state.Unlock()
+
+	// Run Ensure as soon as a device management change is ready, so that the
+	// responses it queued are sent without waiting for the next ensure pass.
+	m.changeHandlerID = m.state.AddChangeStatusChangedHandler(func(chg *state.Change, old, new state.Status) {
+		if chg.Kind() == deviceMgmtExchangeChangeKind && !old.Ready() && new.Ready() {
+			chg.State().EnsureBefore(0)
+		}
+	})
+
+	return nil
+}
+
+// Stop implements StateStopper.
+func (m *DeviceMgmtManager) Stop() {
+	m.state.Lock()
+	defer m.state.Unlock()
+
+	m.state.RemoveChangeStatusChangedHandler(m.changeHandlerID)
 }
 
 // getState retrieves the current device management state, initializing if not present.
@@ -404,7 +448,9 @@ func (m *DeviceMgmtManager) Ensure() error {
 		return err
 	}
 
-	if !m.shouldExchangeMessages(ms) {
+	exchangeDue := m.shouldExchangeMessages(ms)
+	// A scheduled exchange also sends the responses, so it takes precedence.
+	if !exchangeDue && !m.shouldSendResponses(ms) {
 		return nil
 	}
 
@@ -413,6 +459,22 @@ func (m *DeviceMgmtManager) Ensure() error {
 		if chg.Kind() == deviceMgmtExchangeChangeKind && !chg.Status().Ready() {
 			return nil
 		}
+	}
+
+	if !exchangeDue {
+		// Clear the flag now so each batch gets a single send attempt, whatever
+		// its outcome. If it fails, the next scheduled exchange sends instead.
+		ms.PendingSend = false
+		m.setState(ms)
+
+		chg := m.state.NewChange(deviceMgmtExchangeChangeKind, "Send device management responses")
+		send := m.state.NewTask("exchange-mgmt-messages", "Send responses to the Store")
+		send.Set(taskSendOnlyModeKey, true)
+		chg.AddTask(send)
+
+		m.state.EnsureBefore(0)
+
+		return nil
 	}
 
 	chg := m.state.NewChange(deviceMgmtExchangeChangeKind, "Process device management messages")
@@ -470,6 +532,11 @@ func (m *DeviceMgmtManager) shouldExchangeMessages(ms *deviceMgmtState) bool {
 	return m.isRemoteDeviceManagementEnabled() || len(ms.ReadyResponses) > 0
 }
 
+// shouldSendResponses checks whether a send-only exchange should happen now.
+func (m *DeviceMgmtManager) shouldSendResponses(ms *deviceMgmtState) bool {
+	return ms.PendingSend && (len(ms.ReadyResponses) > 0 || ms.LastReceivedToken != "")
+}
+
 // maybeRetryTask increments and persists an attempt counter on task t,
 // returning Retry until taskMaxRetryAttempts is exceeded, then nil.
 func maybeRetryTask(t *state.Task, key string) error {
@@ -496,29 +563,45 @@ func maybeRetryTask(t *state.Task, key string) error {
 	return &state.Retry{After: delay}
 }
 
-// doExchangeMessages exchanges messages with the store: sends queued response messages,
-// acknowledges receipt of persisted request messages, and fetches new request messages.
+// doExchangeMessages exchanges messages with the store. It runs in one of two modes:
+//
+//   - A scheduled exchange sends queued response messages, acknowledges receipt
+//     of persisted request messages, and fetches new request messages. It
+//     records the exchange time, which schedules the next one.
+//   - A send-only exchange, for a task with the send-only flag set, runs once
+//     the request messages received by the previous exchange are processed. It
+//     sends their responses and the ack right away, but fetches nothing
+//     (limit 0) and leaves the exchange schedule unchanged.
 //
 // The store maintains a queue of request messages for the device. In each
 // exchange, the after field carries the token of the last message the device
 // received, acknowledging every message up to and including it. A message stays
 // queued until a later exchange acks it, so one lost to a crash is re-sent.
+// If an exchange fails, its responses and ack stay queued for the next one.
 //
 // For instance:
 //
-//	Exchange 1  -->  {after "", limit 10, no response messages}
+//	Scheduled   -->  {after "", limit 10, no response messages}
 //	            <--  Two request messages with tokenA and tokenB.
 //	                 Both persisted locally, awaiting acknowledgement.
 //
-//	Exchange 2  -->  {after tokenB, limit 10, response messages}
-//	                 Messages with tokenA and tokenB are dropped from the queue.
-//	            <--  No new request messages.
-//	                 Nothing new arrived, so there is nothing left to ack.
+//	                 Both messages are processed and their responses queued.
 //
-//	Exchange 3  -->  {after "", limit 10, ...}
+//	Send-only   -->  {after tokenB, limit 0, response messages}
+//	                 Messages with tokenA and tokenB are dropped from the queue.
+//	            <--  No request messages, as none were requested.
+//	                 Everything received is acked, so there is nothing left to ack.
+//
+//	Scheduled   -->  {after "", limit 10, no response messages}
 func (m *DeviceMgmtManager) doExchangeMessages(t *state.Task, tomb *tomb.Tomb) error {
 	m.state.Lock()
 	defer m.state.Unlock()
+
+	var sendOnlyMode bool
+	err := t.Get(taskSendOnlyModeKey, &sendOnlyMode)
+	if err != nil && !errors.Is(err, state.ErrNoState) {
+		return err
+	}
 
 	ms, err := m.getState()
 	if err != nil {
@@ -526,7 +609,10 @@ func (m *DeviceMgmtManager) doExchangeMessages(t *state.Task, tomb *tomb.Tomb) e
 	}
 
 	defer func() {
-		ms.LastExchangeTime = timeNow()
+		// A send-only exchange does not update the schedule.
+		if !sendOnlyMode {
+			ms.LastExchangeTime = timeNow()
+		}
 		m.setState(ms)
 	}()
 
@@ -537,27 +623,39 @@ func (m *DeviceMgmtManager) doExchangeMessages(t *state.Task, tomb *tomb.Tomb) e
 	sto := snapstate.Store(m.state, deviceCtx)
 
 	limit := 0
-	if m.isRemoteDeviceManagementEnabled() {
+	if !sendOnlyMode && m.isRemoteDeviceManagementEnabled() {
 		limit = defaultExchangeLimit
 	}
 
+	after := ms.LastReceivedToken
+	sentKeys := make([]string, 0, len(ms.ReadyResponses))
 	messages := make([]store.Message, 0, len(ms.ReadyResponses))
-	for _, msg := range ms.ReadyResponses {
+	for key, msg := range ms.ReadyResponses {
+		sentKeys = append(sentKeys, key)
 		messages = append(messages, msg)
 	}
 
 	m.state.Unlock()
 	pollResp, err := sto.ExchangeMessages(tomb.Context(nil), &store.MessageExchangeRequest{
-		After:    ms.LastReceivedToken,
+		After:    after,
 		Limit:    limit,
 		Messages: messages,
 	})
 	m.state.Lock()
+
+	// Other tasks may have mutated the state while it was unlocked, so re-read before mutating.
+	current, stateErr := m.getState()
+	if stateErr != nil {
+		return stateErr
+	}
+	ms = current
+
 	if err != nil {
 		return err
 	}
 
-	ms.enqueueRequestMessages(pollResp)
+	ms.removeSentResponses(sentKeys)
+	ms.enqueueRequestMessages(pollResp, after)
 
 	return nil
 }
@@ -925,8 +1023,8 @@ func (m *DeviceMgmtManager) doApplyMessage(t *state.Task, tomb *tomb.Tomb) error
 	return nil
 }
 
-// doQueueResponse builds a response, signs it, and queues it for transmission on the next exchange.
-// Retries until the subsystem change (if any) completes.
+// doQueueResponse builds a response, signs it, and queues it for transmission once
+// the change is ready. Retries until the subsystem change (if any) completes.
 func (m *DeviceMgmtManager) doQueueResponse(t *state.Task, tomb *tomb.Tomb) error {
 	m.state.Lock()
 	defer m.state.Unlock()
