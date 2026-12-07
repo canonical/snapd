@@ -273,6 +273,11 @@ update_core_snap_for_classic_reexec() {
     # fine with whatever is in the core snap
     if [ "$MODIFY_CORE_SNAP_FOR_REEXEC" != "1" ]; then
         echo "Not modifying the core snap as requested via MODIFY_CORE_SNAP_FOR_REEXEC"
+        # Keep a copy of the unmodified core snap, tests such as remove-core
+        # install it after removing the snapd snap.
+        if [ -n "$target_dir" ]; then
+            save_installed_core_snap "$target_dir"
+        fi
         return
     fi
 
