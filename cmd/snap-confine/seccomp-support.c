@@ -191,7 +191,7 @@ static void sc_must_read_and_validate_header_from_file(FILE *file, const char *p
     }
     off_t expected_size = sizeof(struct sc_seccomp_file_header) + hdr->len_allow_filter + hdr->len_deny_filter;
     if (stat_buf.st_size != expected_size) {
-        die("unexpected filesize %ju != %ju", stat_buf.st_size, expected_size);
+        die("unexpected filesize %jd != %jd", (intmax_t)stat_buf.st_size, (intmax_t)expected_size);
     }
 }
 

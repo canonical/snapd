@@ -158,7 +158,7 @@ const (
 // SetupKernelSnap does extra configuration for kernel snaps. currentComps
 // should be the currently active kernel-modules components for instanceName/rev
 // and is only meaningful when using SetupKernelRegenerate.
-func (b Backend) SetupKernelSnap(instanceName string, rev snap.Revision, currentComps []*snap.ComponentSideInfo, reason SetupKernelReason, meter progress.Meter) error {
+func (b Backend) SetupKernelSnap(instanceName naming.InstanceName, rev snap.Revision, currentComps []*snap.ComponentSideInfo, reason SetupKernelReason, meter progress.Meter) error {
 	var mode kernel.KernelDriversTreeMode
 	switch reason {
 	case SetupKernelForInstall:
@@ -173,8 +173,8 @@ func (b Backend) SetupKernelSnap(instanceName string, rev snap.Revision, current
 	}
 
 	// Build kernel tree that will be mounted from initramfs
-	cpi := snap.MinimalSnapContainerPlaceInfo(naming.InstanceName(instanceName), rev)
-	destDir := kernel.DriversTreeDir(dirs.GlobalRootDir, instanceName, rev)
+	cpi := snap.MinimalSnapContainerPlaceInfo(instanceName, rev)
+	destDir := kernel.DriversTreeDir(dirs.GlobalRootDir, instanceName.String(), rev)
 
 	kMntPts := kernel.MountPoints{
 		Current: cpi.MountDir(),
@@ -185,15 +185,15 @@ func (b Backend) SetupKernelSnap(instanceName string, rev snap.Revision, current
 	if err != nil {
 		return err
 	}
-	compsMntPts := compsMountPoints(currentComps, instanceName, rev, kinfo)
+	compsMntPts := compsMountPoints(currentComps, instanceName.String(), rev, kinfo)
 
 	// TODO:COMPS: consider components when installed jointly (currentComps
 	// is always nil for a fresh install today, see doPrepareKernelSnap)
 	return kernelEnsureKernelDriversTree(kMntPts, compsMntPts, destDir, mode)
 }
 
-func (b Backend) RemoveKernelSnapSetup(instanceName string, rev snap.Revision, meter progress.Meter) error {
-	kernelTree := kernel.DriversTreeDir(dirs.GlobalRootDir, instanceName, rev)
+func (b Backend) RemoveKernelSnapSetup(instanceName naming.InstanceName, rev snap.Revision, meter progress.Meter) error {
+	kernelTree := kernel.DriversTreeDir(dirs.GlobalRootDir, instanceName.String(), rev)
 	return kernel.RemoveKernelDriversTree(kernelTree)
 }
 
@@ -420,11 +420,11 @@ func (b Backend) UndoSetupComponent(cpi snap.ContainerPlaceInfo, installRecord *
 }
 
 // RemoveSnapInhibitLock removes the file controlling inhibition of "snap run".
-func (b Backend) RemoveSnapInhibitLock(instanceName string, stateUnlocker runinhibit.Unlocker) error {
+func (b Backend) RemoveSnapInhibitLock(instanceName naming.InstanceName, stateUnlocker runinhibit.Unlocker) error {
 	if stateUnlocker == nil {
 		return errors.New("internal error: stateUnlocker cannot be nil")
 	}
-	return runinhibit.RemoveLockFile(instanceName, stateUnlocker)
+	return runinhibit.RemoveLockFile(instanceName.String(), stateUnlocker)
 }
 
 // SetupKernelModulesComponents changes kernel-modules configuration by

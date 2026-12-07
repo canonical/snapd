@@ -493,7 +493,7 @@ func (m *SnapManager) ensureAliasesV2() error {
 
 	withAliases := make(map[naming.InstanceName]*SnapState, len(snapStates))
 	for instanceName, snapst := range snapStates {
-		err := m.backend.RemoveSnapAliases(instanceName.String())
+		err := m.backend.RemoveSnapAliases(instanceName)
 		if err != nil {
 			logger.Noticef("cannot cleanup aliases for %q: %v", instanceName, err)
 			continue
@@ -526,7 +526,7 @@ func (m *SnapManager) ensureAliasesV2() error {
 			if err != nil {
 				// try to clean up and disable
 				logger.Noticef("cannot create automatic aliases for %q: %v", instanceName, err)
-				m.backend.RemoveSnapAliases(instanceName.String())
+				m.backend.RemoveSnapAliases(instanceName)
 				snapst.AutoAliasesDisabled = true
 			}
 		}

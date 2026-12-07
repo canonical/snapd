@@ -27,6 +27,7 @@ import (
 	"syscall"
 
 	"github.com/snapcore/snapd/dirs"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 // Alias represents a command alias with a name and its application target.
@@ -88,10 +89,10 @@ func (b Backend) UpdateAliases(add []*Alias, remove []*Alias) error {
 	return nil
 }
 
-// RemoveSnapAliases removes all the aliases targeting the given snap.
-func (b Backend) RemoveSnapAliases(snapName string) error {
-	removeSymlinksTo(dirs.CompletersDir, snapName)
-	return removeSymlinksTo(dirs.SnapBinariesDir, snapName)
+// RemoveSnapAliases removes all the aliases targeting the given snap instance.
+func (b Backend) RemoveSnapAliases(instanceName naming.InstanceName) error {
+	removeSymlinksTo(dirs.CompletersDir, instanceName.String())
+	return removeSymlinksTo(dirs.SnapBinariesDir, instanceName.String())
 }
 
 func removeSymlinksTo(dir, snapName string) error {

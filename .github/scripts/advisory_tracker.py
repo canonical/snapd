@@ -3,13 +3,15 @@
 """Create snapd GitHub security advisories as SNAPDENG Jira tickets.
 
 Commands:
-  resolve-mode  Print summary, summary-dry-run, dry-run, apply, or skip.
-  summary       Overview of tickets. Replaces the tracking table on the parent
-                issue. --dry-run reports the table and does not write it.
-                Markdown by default, or JSON with --format json.
+  summary       Overview of tickets. Writes the Actions summary. Replaces the
+                tracking table on the parent issue when ADVISORY_TRACKER_CREATE
+                is true. A workflow run with that variable also creates tickets
+                and applies petnames and advisory team access. --dry-run reports
+                those writes and does not perform them. Markdown by default,
+                or JSON with --format json.
   sync          Create missing triage and draft tickets and announce them.
-                --dry-run does not write. A real sync also replaces the
-                tracking table.
+                --dry-run does not write. Replaces the tracking table when
+                ADVISORY_TRACKER_CREATE is true.
 
 A follow-up can continue after the petname is published on the advisory.
 This command stops once the ticket exists and that announcement is done.
@@ -27,14 +29,22 @@ Environment, all read from the process environment:
                                when unset
   MATTERMOST_NEW_ADVISORY_WEBHOOK_URL
                                full incoming webhook; POST {"text": ...}
-  ADVISORY_TRACKER_CREATE      the string true allows Jira bug creation
-  ADVISORY_TRACKER_NOTIFY      the string true allows Mattermost posts
+  ADVISORY_TRACKER_CREATE      the string true allows Jira ticket creation,
+                               the parent tracking table, and the advisory
+                               petname and Snapd PSIRT collaborator access
+  ADVISORY_TRACKER_NOTIFY      the string true allows Mattermost posts.
+                               A not-created notice is still posted when CREATE
+                               is off
   GITHUB_SERVER_URL            server in the not-created run link
   GITHUB_RUN_ID                Actions run id in that link
 
+The petname command and Python package are required for generating and
+validating codenames.
+
 sync --dry-run reads GitHub and Jira and does not create, rename, or post.
 A new bug is titled "<pet name>: <GHSA>" with priority from the advisory
-severity, or Medium when the severity is missing. Its description is only
+severity, or Medium when the severity is missing. A later run sets that
+same priority when the ticket's priority differs. Its description is only
 "GitHub-Advisory: <GHSA>"; the writeup stays on the advisory. HTTP 401 and
 403 from GitHub or Jira abort the run. Other API failures are recorded
 without the response body. A failed creation post does not undo the ticket.
@@ -46,6 +56,7 @@ type.
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
 import re
@@ -60,11 +71,18 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+import petname
+
 JIRA_TIMEOUT_SECONDS = 60
 GITHUB_TIMEOUT_SECONDS = 60
 ADVISORY_LIMIT = 2000
 AUTOMATION_MARK = "advisory-tracker:"
 TRACKING_HEADING = "Tracking table"
+MATTERMOST_PREVIEW_BLOCKER = "[](mailto:advisory-tracker)"
+SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+TABLE_HEADERS = ["Advisory", "Severity", "Age", "State", "Ticket", "Status", "Result"]
+GITHUB_GROUP_SPAN = 4
+JIRA_GROUP_SPAN = 3
 CHANNELS = ("mattermost",)
 BUG_LINK_FIELD_NAME = "Bug Link"
 BUG_LINK_FIELD_ENV = "JIRA_BUG_LINK_FIELD"
@@ -80,6 +98,7 @@ ISSUE_FIELDS = (
     "created",
     "issuetype",
     "parent",
+    "priority",
 )
 GHSA_RE = re.compile(r"^GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}$")
 ISSUE_KEY_RE = re.compile(r"^[A-Z][A-Z0-9]+-\d+$")
@@ -88,9 +107,9 @@ CODENAME_RE = re.compile(
     r"\((?:aka\s+)?(?P<name>[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)+(?:\s+\d+)?)\)\s*$"
 )
 SUMMARY_SHAPE_RE = re.compile(r"^[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)+(?:\s+\d+)?$")
-petname_word_dir = "/usr/share/petname/small"
 GENERATED_NAME_RE = re.compile(r"^[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)+$")
 NAME_DRAW_LIMIT = 20
+ADVISORY_TEAM_SLUG = "snapd-psirt"
 KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 MAP_KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_']*(?: [A-Za-z_][A-Za-z0-9_']*)*")
 
@@ -171,6 +190,7 @@ class Issue:
     reporter_id: str | None = None
     reporter_name: str | None = None
     bug_link: str | None = None
+    priority: str | None = None
 
 
 @dataclass
@@ -182,6 +202,8 @@ class AdvisoryRow:
     codename: str | None
     state: str
     severity: str
+    priority: str
+    created: datetime | None
     ready: bool
     reasons: list[str]
     action: str
@@ -194,8 +216,22 @@ class AdvisoryRow:
 
 @dataclass(frozen=True)
 class Permissions:
-    create: bool
-    notify: bool
+    advisory_tracker_create: bool
+    advisory_tracker_notify: bool
+
+
+@dataclass(frozen=True)
+class Inline:
+    text: str
+    href: str | None = None
+
+
+@dataclass(frozen=True)
+class TableCell:
+    lines: tuple[tuple[Inline, ...], ...]
+    header: bool = False
+    colspan: int = 1
+    align: str | None = None
 
 
 @dataclass
@@ -514,32 +550,15 @@ def codename_key(name: str) -> str:
     return base.casefold()
 
 
-def _word_file(path: str) -> set[str] | None:
-    try:
-        with open(path, encoding="utf-8") as handle:
-            return {line.strip().casefold() for line in handle if line.strip()}
-    except OSError:
-        return None
-
-
-def petname_vocabulary() -> tuple[set[str], set[str]] | None:
-    adjectives = _word_file(os.path.join(petname_word_dir, "adjectives.txt"))
-    names = _word_file(os.path.join(petname_word_dir, "names.txt"))
-    if adjectives is None or names is None:
-        return None
-    return adjectives, names
-
-
 def is_public_codename(name: str) -> bool:
-    vocabulary = petname_vocabulary()
-    if vocabulary is None:
-        return False
-    adjectives, names = vocabulary
     base = re.sub(r"\s+\d+$", "", " ".join(name.split()))
     parts = base.split(" ")
     if len(parts) != 2:
         return False
-    return parts[0].casefold() in adjectives and parts[1].casefold() in names
+    return (
+        parts[0].casefold() in petname.adjectives
+        and parts[1].casefold() in petname.names
+    )
 
 
 def accepted_codename(summary: str) -> str | None:
@@ -691,8 +710,8 @@ def is_true(value: str | None) -> bool:
 
 def permissions_from_env(env: Mapping[str, str]) -> Permissions:
     return Permissions(
-        is_true(env.get("ADVISORY_TRACKER_CREATE")),
-        is_true(env.get("ADVISORY_TRACKER_NOTIFY")),
+        advisory_tracker_create=is_true(env.get("ADVISORY_TRACKER_CREATE")),
+        advisory_tracker_notify=is_true(env.get("ADVISORY_TRACKER_NOTIFY")),
     )
 
 
@@ -701,37 +720,37 @@ def permission_line(permissions: Permissions) -> str:
         return "on" if enabled else "off"
 
     return (
-        f"Permissions: create {word(permissions.create)}, "
-        f"notify {word(permissions.notify)}"
+        f"Permissions: create {word(permissions.advisory_tracker_create)}, "
+        f"notify {word(permissions.advisory_tracker_notify)}"
     )
 
 
-def resolve_mode(env: Mapping[str, str]) -> str:
-    event = env.get("GITHUB_EVENT_NAME") or ""
-    permissions = permissions_from_env(env)
-    if event == "schedule":
-        action = "sync"
-        apply = permissions.create or permissions.notify
-        dry_run = False
-    elif event == "workflow_dispatch":
-        action = env.get("INPUT_ACTION") or "summary"
-        apply = is_true(env.get("INPUT_APPLY"))
-        dry_run = is_true(env.get("INPUT_DRY_RUN"))
-    elif event == "repository_dispatch":
-        action = env.get("PAYLOAD_ACTION") or "summary"
-        apply = is_true(env.get("PAYLOAD_APPLY"))
-        dry_run = is_true(env.get("PAYLOAD_DRY_RUN"))
-    else:
-        raise TrackerError(f"cannot resolve mode: unsupported event {event or 'unset'}")
-    if action not in {"summary", "sync"}:
-        raise TrackerError(f"cannot resolve mode: unsupported action {action}")
-    if action == "summary":
-        return "summary-dry-run" if dry_run else "summary"
-    if dry_run:
-        return "dry-run"
-    if apply:
-        return "apply"
-    return "skip"
+def workflow_event(env: Mapping[str, str]) -> bool:
+    return (env.get("GITHUB_EVENT_NAME") or "") in {
+        "schedule",
+        "workflow_dispatch",
+        "repository_dispatch",
+    }
+
+
+def summary_writes_allowed(tracker: Tracker) -> bool:
+    return (
+        workflow_event(tracker.env)
+        and tracker.permissions.advisory_tracker_create
+    )
+
+
+def preview_writes_allowed(
+    tracker: Tracker, report: Report, mode: str
+) -> bool:
+    if (
+        not tracker.permissions.advisory_tracker_create
+        or report.confirmation_error is not None
+    ):
+        return False
+    return mode == "dry-run" or (
+        mode == "summary" and summary_writes_allowed(tracker)
+    )
 
 
 def _adf_inline(content: list[Any]) -> str:
@@ -819,18 +838,50 @@ def _adf_heading(text: str) -> dict[str, Any]:
     }
 
 
-def _adf_table_cell(text: str, header: bool) -> dict[str, Any]:
-    shown = text if text != "" else "-"
-    return {
-        "type": "tableHeader" if header else "tableCell",
-        "content": [_adf_paragraph([_adf_text(shown)])],
+def _adf_hard_break() -> dict[str, Any]:
+    return {"type": "hardBreak"}
+
+
+def _adf_inline_nodes(line: tuple[Inline, ...]) -> list[dict[str, Any]]:
+    nodes: list[dict[str, Any]] = []
+    for index, part in enumerate(line):
+        if index:
+            nodes.append(_adf_text(" "))
+        if part.href:
+            nodes.append(_adf_link(part.text, part.href))
+        else:
+            nodes.append(_adf_text(part.text))
+    return nodes
+
+
+def _adf_cell_content(cell: TableCell) -> list[dict[str, Any]]:
+    lines = [line for line in cell.lines if line]
+    if not lines:
+        parts: list[dict[str, Any]] = [_adf_text("-")]
+    else:
+        parts = []
+        for index, line in enumerate(lines):
+            if index:
+                parts.append(_adf_hard_break())
+            parts.extend(_adf_inline_nodes(line))
+    # Jira rejects paragraph attrs.textAlign with INVALID_INPUT.
+    return [_adf_paragraph(parts)]
+
+
+def _adf_table_cell_model(cell: TableCell) -> dict[str, Any]:
+    node: dict[str, Any] = {
+        "type": "tableHeader" if cell.header else "tableCell",
+        "content": _adf_cell_content(cell),
     }
+    if cell.colspan > 1:
+        node["attrs"] = {"colspan": cell.colspan}
+    return node
 
 
-def _adf_table_row(values: list[str], header: bool = False) -> dict[str, Any]:
+def _adf_table_row_model(cells: Sequence[TableCell]) -> dict[str, Any]:
     return {
         "type": "tableRow",
-        "content": [_adf_table_cell(value, header) for value in values],
+        "content": [_adf_table_cell_model(cell) for cell in cells],
     }
 
 
@@ -845,47 +896,165 @@ def optional_run_url(env: Mapping[str, str]) -> str | None:
         return None
 
 
-def _tracking_rows(report: Report) -> list[list[str]]:
-    rows = [["Advisory", "State", "Ticket", "Status", "Result"]]
-    for row in displayed_advisories(report, omit_settled=True):
-        if row.issue_keys:
-            tickets = ", ".join(row.issue_keys)
-        else:
-            tickets = row.issue_key or ""
-        rows.append(
-            [
-                _advisory_cell(row),
-                row.state,
-                tickets,
-                row.issue_status or "",
-                _result_cell(row),
-            ]
-        )
-    return rows
+def github_advisories_url() -> str:
+    return f"https://github.com/{repository_name({})}/security/advisories"
+
+
+def _plain_cell(text: str, *, header: bool = False) -> TableCell:
+    if text == "":
+        return TableCell(lines=(), header=header)
+    return TableCell(lines=((Inline(text),),), header=header)
+
+
+def _severity_cell(row: AdvisoryRow) -> TableCell:
+    if row.severity in SEVERITY_RANK:
+        return _plain_cell(row.severity)
+    return _plain_cell("")
+
+
+def _advisory_table_cell(row: AdvisoryRow) -> TableCell:
+    ghsa = Inline(row.ghsa_id, href=row.url or None)
+    label = public_label(row)
+    if label == row.ghsa_id:
+        return TableCell(lines=((ghsa,),))
+    return TableCell(lines=((Inline(label), ghsa),))
+
+
+def _ticket_table_cell(row: AdvisoryRow, jira_base: str) -> TableCell:
+    keys = list(row.issue_keys)
+    if not keys and row.issue_key:
+        keys = [row.issue_key]
+    if not keys:
+        return TableCell(lines=())
+    lines = tuple((Inline(key, href=f"{jira_base}/browse/{key}"),) for key in keys)
+    return TableCell(lines=lines)
+
+
+def _tracking_row_cells(
+    row: AdvisoryRow, now: datetime | None, jira_base: str
+) -> list[TableCell]:
+    return [
+        _advisory_table_cell(row),
+        _severity_cell(row),
+        _plain_cell(_age_cell(row, now)),
+        _plain_cell(row.state),
+        _ticket_table_cell(row, jira_base),
+        _plain_cell(row.issue_status or ""),
+        _plain_cell(_result_cell(row)),
+    ]
+
+
+def _group_header_cells(parent_key: str, jira_base: str) -> list[TableCell]:
+    return [
+        TableCell(
+            lines=((Inline("Github", href=github_advisories_url()),),),
+            header=True,
+            colspan=GITHUB_GROUP_SPAN,
+            align="center",
+        ),
+        TableCell(
+            lines=((Inline("Jira", href=f"{jira_base}/browse/{parent_key}"),),),
+            header=True,
+            colspan=JIRA_GROUP_SPAN,
+            align="center",
+        ),
+    ]
+
+
+def _column_header_cells() -> list[TableCell]:
+    return [_plain_cell(name, header=True) for name in TABLE_HEADERS]
+
+
+def _empty_table_row() -> list[TableCell]:
+    cells = [_plain_cell("") for _ in TABLE_HEADERS]
+    cells[-1] = _plain_cell("No open advisories")
+    return cells
+
+
+def _html_inline(part: Inline) -> str:
+    text = html.escape(part.text)
+    if part.href:
+        href = html.escape(part.href, quote=True)
+        return f'<a href="{href}">{text}</a>'
+    return text
+
+
+def _html_line(line: tuple[Inline, ...]) -> str:
+    return " ".join(_html_inline(part) for part in line)
+
+
+def _html_cell(cell: TableCell) -> str:
+    tag = "th" if cell.header else "td"
+    attrs: list[str] = []
+    if cell.colspan > 1:
+        attrs.append(f'colspan="{cell.colspan}"')
+    if cell.align == "center":
+        attrs.append('align="center"')
+        attrs.append('style="text-align:center"')
+    inner = "<br>".join(_html_line(line) for line in cell.lines if line)
+    attr = (" " + " ".join(attrs)) if attrs else ""
+    return f"<{tag}{attr}>{inner}</{tag}>"
+
+
+def _html_row(cells: Sequence[TableCell]) -> str:
+    return "<tr>" + "".join(_html_cell(cell) for cell in cells) + "</tr>"
+
+
+def _html_tracking_table(
+    report: Report,
+    omit_settled: bool,
+    now: datetime | None,
+    jira_base: str,
+) -> str:
+    rows = [
+        _html_row(_group_header_cells(report.parent, jira_base)),
+        _html_row(_column_header_cells()),
+    ]
+    body = [
+        _html_row(_tracking_row_cells(row, now, jira_base))
+        for row in ranked_advisories(report, omit_settled)
+    ]
+    if not body:
+        body = [_html_row(_empty_table_row())]
+    return (
+        "<table>\n<thead>\n"
+        + "\n".join(rows)
+        + "\n</thead>\n<tbody>\n"
+        + "\n".join(body)
+        + "\n</tbody>\n</table>"
+    )
 
 
 def tracking_section(
-    report: Report, moment: datetime, run_url: str | None
+    report: Report,
+    moment: datetime,
+    run_url: str | None,
+    jira_base: str | None = None,
 ) -> list[dict[str, Any]]:
+    base = jira_base or jira_base_url({})
     stamp = _updated_stamp(moment)
     if run_url:
         updated = _adf_paragraph(
             [
                 _adf_text(f"Last updated {stamp}. "),
-                _adf_link("Actions run", run_url),
+                _adf_link("Run summary", run_url),
             ]
         )
     else:
         updated = _adf_paragraph([_adf_text(f"Last updated {stamp}.")])
-    table_rows = _tracking_rows(report)
-    if len(table_rows) == 1:
-        table_rows.append(["-", "-", "-", "-", "No open advisories"])
+    data = [
+        _tracking_row_cells(row, moment, base)
+        for row in ranked_advisories(report, omit_settled=True)
+    ]
+    if not data:
+        data = [_empty_table_row()]
     table = {
         "type": "table",
         "attrs": {"isNumberColumnEnabled": False, "layout": "default"},
         "content": [
-            _adf_table_row(table_rows[0], header=True),
-            *[_adf_table_row(row) for row in table_rows[1:]],
+            _adf_table_row_model(_group_header_cells(report.parent, base)),
+            _adf_table_row_model(_column_header_cells()),
+            *[_adf_table_row_model(row) for row in data],
         ],
     }
     return [_adf_heading(TRACKING_HEADING), updated, table]
@@ -921,7 +1090,10 @@ def publish_tracking_table(tracker: Tracker, report: Report) -> None:
             description_with_tracking_table(
                 existing,
                 tracking_section(
-                    report, tracker.now, optional_run_url(tracker.env)
+                    report,
+                    tracker.now,
+                    optional_run_url(tracker.env),
+                    jira_base_url(tracker.env),
                 ),
             ),
         )
@@ -963,6 +1135,15 @@ def bug_link_field_id(jira: Any, env: Mapping[str, str]) -> str:
             f"set {BUG_LINK_FIELD_ENV} to the customfield id"
         )
     return found[0]
+
+
+def _priority_name(value: Any) -> str | None:
+    if not isinstance(value, dict):
+        return None
+    name = value.get("name")
+    if isinstance(name, str) and name != "":
+        return name
+    return None
 
 
 def _bug_link_value(fields: Mapping[str, Any], field_id: str) -> str | None:
@@ -1033,6 +1214,7 @@ def issue_from_json(
         reporter_id=reporter_id,
         reporter_name=reporter_name,
         bug_link=_bug_link_value(fields, bug_link_field),
+        priority=_priority_name(fields.get("priority")),
     )
 
 
@@ -1052,6 +1234,56 @@ def jira_priority(config: Config, severity: str) -> str:
     if fallback:
         return fallback
     return "Medium"
+
+
+def _severity_rank(row: AdvisoryRow) -> int:
+    if row.severity in SEVERITY_RANK:
+        return SEVERITY_RANK[row.severity]
+    return SEVERITY_RANK["medium"]
+
+
+def _table_sort_key(row: AdvisoryRow) -> tuple[int, bool, datetime]:
+    created = row.created or datetime.min.replace(tzinfo=UTC)
+    return (_severity_rank(row), row.created is None, created)
+
+
+def ranked_advisories(report: Report, omit_settled: bool = False) -> list[AdvisoryRow]:
+    return sorted(
+        displayed_advisories(report, omit_settled),
+        key=_table_sort_key,
+    )
+
+
+def advisory_age_days(row: AdvisoryRow, now: datetime) -> int | None:
+    if row.created is None:
+        return None
+    return (now.date() - row.created.date()).days
+
+
+def _age_cell(row: AdvisoryRow, now: datetime | None) -> str:
+    if now is None:
+        return ""
+    days = advisory_age_days(row, now)
+    if days is None:
+        return ""
+    return f"{days}d"
+
+
+def parse_advisory_created(value: Any) -> datetime | None:
+    if not isinstance(value, str) or value.strip() == "":
+        return None
+    try:
+        return parse_time(value)
+    except TrackerError:
+        return None
+
+
+def jira_base_url(env: Mapping[str, str]) -> str:
+    return (env.get("JIRA_BASE_URL") or "https://warthogs.atlassian.net").rstrip("/")
+
+
+def jira_browse_url(env: Mapping[str, str], issue_key: str) -> str:
+    return f"{jira_base_url(env)}/browse/{issue_key}"
 
 
 def create_fields(
@@ -1187,28 +1419,30 @@ def _is_github_error(exc: BaseException) -> bool:
 def _github_failure(exc: BaseException, action: str) -> TrackerError:
     # GitHub error data can echo the request. Keep it out of the summary.
     status = _github_status(exc)
+    if action == "list":
+        summary = "cannot list advisories"
+    elif action == "team":
+        summary = f"cannot add advisory team {ADVISORY_TEAM_SLUG}"
+    else:
+        summary = "cannot update advisory summary"
     if status in {401, 403}:
         if action == "list":
             return TrackerError(
-                "cannot list advisories: "
+                f"{summary}: "
                 f"GitHub returned HTTP {status}. "
                 "Set SNAPD_ADVISORY_GITHUB_TOKEN with access "
                 "to repository security advisories",
                 status,
             )
         return TrackerError(
-            "cannot update advisory summary: "
+            f"{summary}: "
             f"GitHub returned HTTP {status}. "
             "Set SNAPD_ADVISORY_GITHUB_TOKEN with write access "
             "to repository security advisories",
             status,
         )
     if status is not None:
-        if action == "list":
-            return TrackerError(f"cannot list advisories: HTTP {status}", status)
-        return TrackerError(
-            f"cannot update advisory summary: HTTP {status}", status
-        )
+        return TrackerError(f"{summary}: HTTP {status}", status)
     return TrackerError(f"cannot reach GitHub: {exc.__class__.__name__}")
 
 
@@ -1278,6 +1512,36 @@ class Tracker:
             repo.get_repository_advisory, ghsa_id, action="update"
         )
         _call_github(advisory.edit, summary=summary, action="update")
+
+    def ensure_advisory_team(self, ghsa_id: str) -> None:
+        repo = _call_github(self.github.get_repo, self.repo, action="team")
+        advisory = _call_github(
+            repo.get_repository_advisory, ghsa_id, action="team"
+        )
+        current = _advisory_dict(advisory)
+        if current.get("state") not in {"triage", "draft"}:
+            return
+        teams = [team["slug"] for team in current.get("collaborating_teams") or []]
+        if ADVISORY_TEAM_SLUG in teams:
+            return
+        # PyGithub 2.10.0 does not expose collaborating_teams in edit().
+        result = self.client.request(
+            "PATCH",
+            f"https://api.github.com/repos/{self.repo}/security-advisories/{ghsa_id}",
+            {
+                "Authorization": f"Bearer {github_token(self.env)}",
+                "Accept": "application/vnd.github+json",
+                "Content-Type": "application/json",
+                "User-Agent": "snapd-advisory-tracker",
+                "X-GitHub-Api-Version": "2026-03-10",
+            },
+            _json_bytes({"collaborating_teams": [*teams, ADVISORY_TEAM_SLUG]}),
+        )
+        if result.status != 200:
+            raise TrackerError(
+                f"cannot add advisory team {ADVISORY_TEAM_SLUG}: HTTP {result.status}",
+                result.status,
+            )
 
     def fetch_advisories(self) -> list[dict[str, Any]]:
         repo = _call_github(self.github.get_repo, self.repo, action="list")
@@ -1353,6 +1617,13 @@ class Tracker:
             data={"fields": {self.bug_link_field: url}},
         )
 
+    def set_priority(self, key: str, name: str) -> None:
+        _call_jira(
+            self.jira.edit_issue,
+            key,
+            data={"fields": {"priority": {"name": name}}},
+        )
+
     def description_of(self, key: str) -> Any:
         payload = _call_jira(self.jira.get_issue, key, fields="description")
         if not isinstance(payload, dict):
@@ -1396,6 +1667,8 @@ def _row_from_advisory(
         codename=accepted_codename(summary) if summary else None,
         state=state,
         severity=severity_text,
+        priority=jira_priority(config, severity_text),
+        created=parse_advisory_created(advisory.get("created_at")),
         ready=not reasons,
         reasons=reasons,
         action="",
@@ -1453,20 +1726,26 @@ def _attach(row: AdvisoryRow, issue: Issue, related: list[Issue]) -> None:
     row.issue_status = issue.status
 
 
-def _quiet_link(url: str) -> str:
-    return f"Link: `{url}`"
-
-
-def created_message(row: AdvisoryRow, issue_key: str) -> str:
-    return "\n".join(
+def created_message(row: AdvisoryRow, issue_key: str, env: Mapping[str, str]) -> str:
+    ticket = f"[{issue_key}]({jira_browse_url(env, issue_key)})"
+    if row.url:
+        advisory = f"[{row.ghsa_id}]({row.url})"
+    else:
+        advisory = row.ghsa_id
+    lines = [
+        MATTERMOST_PREVIEW_BLOCKER,
+        f"## :bug: {AUTOMATION_MARK} new advisory detected",
+        "",
+    ]
+    if row.severity in SEVERITY_RANK:
+        lines.append(f"Severity: {row.severity}")
+    lines.extend(
         [
-            f"## :bug: {AUTOMATION_MARK} new advisory detected",
-            "",
-            f"Jira ticket created: {issue_key}",
-            f"GitHub-Advisory: {row.ghsa_id}",
-            _quiet_link(row.url),
+            f"GitHub-Advisory: {advisory}",
+            f"Jira ticket created: {ticket}",
         ]
     )
+    return "\n".join(lines)
 
 
 def run_summary_url(env: Mapping[str, str]) -> str:
@@ -1480,14 +1759,16 @@ def run_summary_url(env: Mapping[str, str]) -> str:
     return f"{server}/{repo}/actions/runs/{run_id}"
 
 
-def not_created_message(env: Mapping[str, str]) -> str:
-    return "\n".join(
-        [
-            f"## :exclamation: {AUTOMATION_MARK} a Jira ticket was not created",
-            "",
-            _quiet_link(run_summary_url(env)),
-        ]
-    )
+def not_created_message(env: Mapping[str, str], reason: str | None = None) -> str:
+    lines = [
+        MATTERMOST_PREVIEW_BLOCKER,
+        f"## :exclamation: {AUTOMATION_MARK} a Jira ticket was not created",
+        "",
+    ]
+    if reason:
+        lines.append(reason)
+    lines.append(f"[Run summary]({run_summary_url(env)})")
+    return "\n".join(lines)
 
 
 def _post_mattermost(tracker: Tracker, message: str) -> None:
@@ -1518,30 +1799,32 @@ def _announce_created(
     issue_key: str,
     writes: Permissions,
 ) -> None:
-    if not tracker.permissions.notify:
-        if "notify disabled" not in row.notifications:
-            row.notifications.append("notify disabled")
+    if not tracker.permissions.advisory_tracker_notify:
+        if "not notified" not in row.notifications:
+            row.notifications.append("not notified")
         return
-    message = created_message(row, issue_key)
-    for channel in tracker.config.notify["created"]:
-        if not writes.notify:
-            row.notifications.append(f"would {channel} created")
-            continue
-        try:
-            _post_mattermost(tracker, message)
-        except TrackerError as exc:
-            if exc.status in {401, 403}:
-                raise
-            message_error = f"{row.ghsa_id}: {exc}"
-            row.error = str(exc)
-            if message_error not in report.errors:
-                report.errors.append(message_error)
-            continue
-        row.notifications.append(f"sent {channel} created")
+    if "mattermost" not in tracker.config.notify.get("created", ()):
+        return
+    if not writes.advisory_tracker_notify:
+        row.notifications.append("would notify")
+        return
+    message = created_message(row, issue_key, tracker.env)
+    try:
+        _post_mattermost(tracker, message)
+    except TrackerError as exc:
+        if exc.status in {401, 403}:
+            raise
+        message_error = f"{row.ghsa_id}: {exc}"
+        row.error = str(exc)
+        if message_error not in report.errors:
+            report.errors.append(message_error)
+        return
+    row.notifications.append("notified")
 
 
 def _publish_codename(
     tracker: Tracker,
+    report: Report,
     row: AdvisoryRow,
     issues: list[Issue],
     writes: Permissions,
@@ -1552,12 +1835,16 @@ def _publish_codename(
     if name is None or not is_public_codename(name):
         return
     used.add(codename_key(name))
-    if mode == "summary" or not writes.create:
+    if not writes.advisory_tracker_create:
         row.codename = name
-        if mode != "summary" and tracker.permissions.create:
+        # A summary outside a workflow run stops here. A workflow summary that
+        # is allowed to write continues to the same decision sync uses.
+        if mode == "summary" and not summary_writes_allowed(tracker):
+            return
+        if preview_writes_allowed(tracker, report, mode):
             row.notifications.append(f"would rename advisory {name}")
-        elif mode != "summary":
-            row.notifications.append("create disabled")
+        elif not tracker.permissions.advisory_tracker_create:
+            row.notifications.append("not renamed")
         return
     updated = summary_with_codename(row.summary, name)
     tracker.update_advisory_summary(row.ghsa_id, updated)
@@ -1568,42 +1855,54 @@ def _publish_codename(
 def _blocked_creation(row: AdvisoryRow, states: Sequence[str]) -> bool:
     if row.state not in states or row.issue_key:
         return False
-    return row.action in {"not_ready", "error", "refused"}
+    return row.action in {"not_ready", "error", "refused", "not created"}
+
+
+def _mark_not_created_notice(rows: Sequence[AdvisoryRow], text: str) -> None:
+    for row in rows:
+        if text not in row.notifications:
+            row.notifications.append(text)
 
 
 def _finish_not_created(
     tracker: Tracker, report: Report, command: str, dry_run: bool
 ) -> None:
-    if command != "sync":
+    # A workflow summary uses the same notice as sync, at this same point.
+    workflow_summary = command == "summary" and workflow_event(tracker.env)
+    if command != "sync" and not workflow_summary:
         return
     rows = [
         row
         for row in report.advisories
         if _blocked_creation(row, report.create_for_states)
     ]
-    if not rows or not tracker.permissions.create:
+    if not rows:
         return
     channels = tracker.config.notify.get("not_created", ())
     if "mattermost" not in channels:
         return
-    row = rows[0]
-    if not tracker.permissions.notify:
-        row.notifications.append("notify disabled not_created")
+    if not tracker.permissions.advisory_tracker_notify:
+        _mark_not_created_notice(rows, "not notified")
         return
     if dry_run:
-        row.notifications.append("would mattermost not_created")
+        _mark_not_created_notice(rows, "would notify")
         return
+    reason = None
+    if not tracker.permissions.advisory_tracker_create:
+        reason = "Jira creation is not allowed"
     try:
-        _post_mattermost(tracker, not_created_message(tracker.env))
+        _post_mattermost(tracker, not_created_message(tracker.env, reason))
     except TrackerError as exc:
         message = f"cannot send not-created notice: {exc}"
         report.errors.append(message)
-        if row.error:
-            row.notifications.append(message)
-        else:
-            row.error = message
+        for row in rows:
+            if row.error:
+                if message not in row.notifications:
+                    row.notifications.append(message)
+            else:
+                row.error = message
         return
-    row.notifications.append("sent mattermost not_created")
+    _mark_not_created_notice(rows, "notified")
 
 
 def _create_missing(
@@ -1621,16 +1920,23 @@ def _create_missing(
     if not row.ready:
         row.action = "not_ready"
         return None
-    if mode == "summary":
+    if mode == "summary" and not workflow_event(tracker.env):
         row.action = "untracked"
         return None
-    if report.confirmation_error:
+    if (
+        report.confirmation_error
+        and tracker.permissions.advisory_tracker_create
+    ):
         row.action = "refused"
         row.error = report.confirmation_error
         return None
-    if not writes.create:
-        row.action = "would_create" if tracker.permissions.create else "create_disabled"
-        if row.action == "would_create":
+    if not writes.advisory_tracker_create:
+        row.action = (
+            "would create"
+            if tracker.permissions.advisory_tracker_create
+            else "not created"
+        )
+        if row.action == "would create":
             _announce_created(tracker, report, row, "new", writes)
         return None
     if row.codename is None:
@@ -1663,12 +1969,37 @@ def _ensure_bug_link(
         return
     if issue.bug_link or row.url == "":
         return
-    if not writes.create:
-        if mode == "dry-run" and tracker.permissions.create:
+    if not writes.advisory_tracker_create:
+        if preview_writes_allowed(tracker, report, mode):
             row.notifications.append("would set bug link")
         return
     try:
         tracker.set_bug_link(issue.key, row.url)
+    except TrackerError as exc:
+        if exc.status in {401, 403}:
+            raise
+        _remember_error(report, row, f"{row.ghsa_id}: {exc}")
+
+
+def _ensure_priority(
+    tracker: Tracker,
+    report: Report,
+    row: AdvisoryRow,
+    issue: Issue,
+    writes: Permissions,
+    mode: str,
+) -> None:
+    if issue.parent_key != tracker.config.parent_key:
+        return
+    desired = jira_priority(tracker.config, row.severity)
+    if issue.priority == desired:
+        return
+    if not writes.advisory_tracker_create:
+        if preview_writes_allowed(tracker, report, mode):
+            row.notifications.append(f"would set priority {desired}")
+        return
+    try:
+        tracker.set_priority(issue.key, desired)
     except TrackerError as exc:
         if exc.status in {401, 403}:
             raise
@@ -1690,6 +2021,19 @@ def _process(
         row.action = "error"
         _remember_error(report, row, "advisory is missing a GHSA id")
         return
+    if row.state in {"triage", "draft"}:
+        teams = advisory.get("collaborating_teams") or []
+        has_team = any(team["slug"] == ADVISORY_TEAM_SLUG for team in teams)
+        if writes.advisory_tracker_create:
+            if not has_team:
+                try:
+                    tracker.ensure_advisory_team(row.ghsa_id)
+                except TrackerError as exc:
+                    if exc.status in {401, 403}:
+                        raise
+                    _remember_error(report, row, f"{row.ghsa_id}: {exc}")
+        elif preview_writes_allowed(tracker, report, mode) and not has_team:
+            row.notifications.append(f"would add advisory team {ADVISORY_TEAM_SLUG}")
     named_on_advisory = row.codename is not None
     _primary, related = select_issues(
         _find_matches(tracker, children, row.ghsa_id),
@@ -1724,10 +2068,11 @@ def _process(
             row.action = "tracked"
     if not created_now:
         _ensure_bug_link(tracker, report, row, issue, writes, mode)
+        _ensure_priority(tracker, report, row, issue, writes, mode)
     if named_on_advisory:
         return
     try:
-        _publish_codename(tracker, row, related, writes, mode, used)
+        _publish_codename(tracker, report, row, related, writes, mode, used)
     except TrackerError as exc:
         if exc.status in {401, 403}:
             raise
@@ -1765,10 +2110,17 @@ def execute(
         permissions=tracker.permissions,
         create_for_states=config.create_for_states,
     )
-    active = command == "sync" and not dry_run and report.confirmation_error is None
+    # A workflow summary performs the sync writes here. ADVISORY_TRACKER_CREATE
+    # and ADVISORY_TRACKER_NOTIFY still decide which of those writes run.
+    workflow_summary = command == "summary" and workflow_event(env) and not dry_run
+    active = (
+        (command == "sync" or workflow_summary)
+        and not dry_run
+        and report.confirmation_error is None
+    )
     writes = Permissions(
-        active and tracker.permissions.create,
-        active and tracker.permissions.notify,
+        advisory_tracker_create=active and tracker.permissions.advisory_tracker_create,
+        advisory_tracker_notify=active and tracker.permissions.advisory_tracker_notify,
     )
     used = collect_used_codenames(advisories, children)
     for advisory in advisories:
@@ -1788,18 +2140,18 @@ def execute(
                 )
             else:
                 report.errors.append(str(exc))
-    if report.confirmation_error and command == "sync":
+    creating = tracker.permissions.advisory_tracker_create and (
+        command == "sync" or workflow_summary
+    )
+    if report.confirmation_error and creating:
         if report.confirmation_error not in report.errors:
             report.errors.append(report.confirmation_error)
     _finish_not_created(tracker, report, command, dry_run)
-    if not dry_run:
+    # The parent table is a Jira write. ADVISORY_TRACKER_CREATE allows it.
+    publish_table = not dry_run and tracker.permissions.advisory_tracker_create
+    if publish_table:
         publish_tracking_table(tracker, report)
     return report
-
-
-def _cell(value: Any) -> str:
-    text = "" if value is None else str(value)
-    return text.replace("|", "/").replace("\n", " ")
 
 
 def _result_cell(row: AdvisoryRow) -> str:
@@ -1825,13 +2177,6 @@ def displayed_advisories(
     ]
 
 
-def _advisory_cell(row: AdvisoryRow) -> str:
-    label = public_label(row)
-    if label == row.ghsa_id:
-        return row.ghsa_id
-    return f"{label} {row.ghsa_id}"
-
-
 def _created_line(row: AdvisoryRow) -> str:
     ticket = row.issue_key or ""
     if row.codename and is_public_codename(row.codename):
@@ -1853,57 +2198,20 @@ def render_markdown(
     report: Report,
     omit_settled: bool = False,
     updated: datetime | None = None,
-    run_url: str | None = None,
+    jira_base: str | None = None,
 ) -> str:
-    lines = ["# Advisory tracker", ""]
-    if updated is not None:
-        stamp = _updated_stamp(updated)
-        if run_url:
-            lines.append(f"Last updated {stamp}. [Actions run]({run_url})")
-        else:
-            lines.append(f"Last updated {stamp}.")
-        lines.append("")
-    lines.extend(
-        [
-            f"Parent: `{report.parent}`",
-            f"Mode: {report.mode}",
-            permission_line(report.permissions),
-        ]
-    )
-    visible = displayed_advisories(report, omit_settled)
+    base = jira_base or jira_base_url({})
+    lines = [
+        "# Advisory tracker",
+        "",
+        permission_line(report.permissions),
+    ]
+    visible = ranked_advisories(report, omit_settled)
     if omit_settled:
         hidden = len(report.advisories) - len(visible)
         lines.append(f"Omitting {hidden} published or closed advisories with no error.")
     lines.append("")
-    if report.confirmation_error:
-        lines.extend([f"Confirmation: {report.confirmation_error}", ""])
-    else:
-        lines.extend(["Confirmation: child issue type matches.", ""])
-    lines.extend(
-        [
-            "| Advisory | State | Ticket | Status | Result |",
-            "| --- | --- | --- | --- | --- |",
-        ]
-    )
-    for row in visible:
-        result = _result_cell(row)
-        lines.append(
-            "| "
-            + " | ".join(
-                [
-                    _cell(_advisory_cell(row)),
-                    _cell(row.state),
-                    _cell(
-                        ", ".join(row.issue_keys)
-                        if row.issue_keys
-                        else (row.issue_key or "")
-                    ),
-                    _cell(row.issue_status or ""),
-                    _cell(result),
-                ]
-            )
-            + " |"
-        )
+    lines.append(_html_tracking_table(report, omit_settled, updated, base))
     created = [row for row in visible if row.action == "created"]
     lines.extend(["", "## Created", ""])
     if not created:
@@ -1932,22 +2240,27 @@ def render_markdown(
     return "\n".join(lines)
 
 
-def render_json(report: Report) -> str:
+def render_json(report: Report, updated: datetime | None = None) -> str:
     payload = asdict(report)
-    advisories = payload["advisories"]
-    if report.mode == "summary":
-        advisories = [
-            row
-            for row in advisories
-            if not settled_without_error(row.get("state") or "", row.get("error"))
-        ]
-        payload["omitted_advisories"] = len(report.advisories) - len(advisories)
-    for row in advisories:
+    payload.pop("mode", None)
+    omit_settled = report.mode == "summary"
+    ranked = ranked_advisories(report, omit_settled=omit_settled)
+    if omit_settled:
+        payload["omitted_advisories"] = len(report.advisories) - len(ranked)
+    advisories = []
+    for item in ranked:
+        row = asdict(item)
         row.pop("summary", None)
         row.pop("cve_id", None)
+        row.pop("priority", None)
+        row["age"] = _age_cell(item, updated)
+        created = row.get("created")
+        if isinstance(created, datetime):
+            row["created"] = created.date().isoformat()
         codename = row.get("codename")
         if not isinstance(codename, str) or not is_public_codename(codename):
             row["codename"] = None
+        advisories.append(row)
     payload["advisories"] = advisories
     return json.dumps(payload, indent=2) + "\n"
 
@@ -1966,7 +2279,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Track snapd GitHub advisories in Jira"
     )
-    parser.add_argument("command", choices=("resolve-mode", "summary", "sync"))
+    parser.add_argument("command", choices=("summary", "sync"))
     parser.add_argument("--config", default=default_config_path())
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--format", choices=("json", "markdown"), default="markdown")
@@ -1983,13 +2296,6 @@ def main(
 ) -> int:
     args = _parser().parse_args(sys.argv[1:] if argv is None else argv)
     environ = os.environ if env is None else env
-    if args.command == "resolve-mode":
-        try:
-            print(resolve_mode(environ))
-        except TrackerError as exc:
-            print(f"::error::{exc}", file=sys.stderr)
-            return 1
-        return 0
     output_format = args.format if args.command == "summary" else "markdown"
     moment = now or datetime.now(UTC)
     try:
@@ -2004,20 +2310,26 @@ def main(
     except TrackerError as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
-    run_url = optional_run_url(environ)
     markdown = render_markdown(
         report,
         omit_settled=args.command == "summary",
         updated=moment,
-        run_url=run_url,
+        jira_base=jira_base_url(environ),
     )
-    text = render_json(report) if output_format == "json" else markdown
+    text = (
+        render_json(report, updated=moment) if output_format == "json" else markdown
+    )
     if output_format == "json":
         sys.stdout.write(text)
     else:
         sys.stdout.write(markdown)
     write_step_summary(
-        render_markdown(report, omit_settled=True, updated=moment, run_url=run_url),
+        render_markdown(
+            report,
+            omit_settled=True,
+            updated=moment,
+            jira_base=jira_base_url(environ),
+        ),
         environ,
     )
     if args.output:
@@ -2035,7 +2347,10 @@ def main(
         if report.errors or any(row.error for row in report.advisories):
             return 1
         return 0
-    if report.confirmation_error:
+    if (
+        report.confirmation_error
+        and report.permissions.advisory_tracker_create
+    ):
         return 2
     if report.errors or any(row.error for row in report.advisories):
         return 1

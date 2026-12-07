@@ -23,6 +23,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,6 +35,7 @@ import (
 
 	"github.com/snapcore/snapd/asserts"
 	"github.com/snapcore/snapd/asserts/assertstest"
+	"github.com/snapcore/snapd/client"
 	"github.com/snapcore/snapd/dirs"
 	"github.com/snapcore/snapd/features"
 	"github.com/snapcore/snapd/logger"
@@ -47,6 +49,7 @@ import (
 	"github.com/snapcore/snapd/overlord/snapstate/snapstatetest"
 	"github.com/snapcore/snapd/overlord/state"
 	"github.com/snapcore/snapd/overlord/swfeats/swfeatstest"
+	"github.com/snapcore/snapd/snapdenv"
 	"github.com/snapcore/snapd/store"
 	"github.com/snapcore/snapd/store/storetest"
 	"github.com/snapcore/snapd/testutil"
@@ -59,11 +62,17 @@ var noopTask = func(*state.Task, *tomb.Tomb) error { return nil }
 type mockStore struct {
 	storetest.Store
 
-	assertionDB      *asserts.Database
+	assertionDB *asserts.Database
+	assertion   func(assertType *asserts.AssertionType, key []string) (asserts.Assertion, error)
+
 	exchangeMessages func(ctx context.Context, req *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error)
 }
 
 func (s *mockStore) Assertion(assertType *asserts.AssertionType, key []string, _ *auth.UserState) (asserts.Assertion, error) {
+	if s.assertion != nil {
+		return s.assertion(assertType, key)
+	}
+
 	ref := &asserts.Ref{Type: assertType, PrimaryKey: key}
 	return ref.Resolve(s.assertionDB.Find)
 }
@@ -245,11 +254,13 @@ func (s *deviceMgmtMgrSuite) makeSerial(c *C, serial string) *asserts.Serial {
 	return as.(*asserts.Serial)
 }
 
-func (s *deviceMgmtMgrSuite) mockStore(exchangeMessages func(context.Context, *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error)) {
-	snapstate.ReplaceStore(s.st, &mockStore{
+func (s *deviceMgmtMgrSuite) mockStore(exchangeMessages func(context.Context, *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error)) *mockStore {
+	sto := &mockStore{
 		assertionDB:      s.storeStack.Database,
 		exchangeMessages: exchangeMessages,
-	})
+	}
+	snapstate.ReplaceStore(s.st, sto)
+	return sto
 }
 
 func (s *deviceMgmtMgrSuite) makeStoreRequestMessage(c *C, accountID, messageID, kind, token string) store.MessageWithToken {
@@ -411,6 +422,46 @@ func (s *deviceMgmtMgrSuite) TestShouldExchangeMessages(c *C) {
 
 		exchange := s.mgr.ShouldExchangeMessages(ms)
 		c.Check(exchange, Equals, tt.expected, cmt)
+	}
+}
+
+func (s *deviceMgmtMgrSuite) TestShouldExchangeMessagesIntervalOverride(c *C) {
+	type test struct {
+		name     string
+		testing  bool
+		env      string
+		elapsed  time.Duration
+		expected bool
+	}
+
+	tests := []test{
+		{name: "override, elapsed past override", testing: true, env: "10m", elapsed: 11 * time.Minute, expected: true},
+		{name: "override, elapsed before override", testing: true, env: "10m", elapsed: 5 * time.Minute, expected: false},
+		{name: "override ignored when not testing", testing: false, env: "10m", elapsed: 11 * time.Minute, expected: false},
+		{name: "unparsable uses default", testing: true, env: "banana", elapsed: 11 * time.Minute, expected: false},
+		{name: "zero uses default", testing: true, env: "0m", elapsed: 11 * time.Minute, expected: false},
+	}
+
+	s.AddCleanup(devicemgmtstate.MockTimeNow(fixedTestTime))
+	s.AddCleanup(func() { os.Unsetenv("SNAPD_DEVICE_MGMT_EXCHANGE_INTERVAL") })
+
+	s.st.Lock()
+	defer s.st.Unlock()
+	setRemoteMgmtFeatureFlag(c, s.st, true)
+
+	for _, tt := range tests {
+		cmt := Commentf("%s test", tt.name)
+
+		restore := snapdenv.MockTesting(tt.testing)
+		c.Assert(os.Setenv("SNAPD_DEVICE_MGMT_EXCHANGE_INTERVAL", tt.env), IsNil, cmt)
+
+		ms := &devicemgmtstate.DeviceMgmtState{
+			Sequences:        make(map[string]*devicemgmtstate.SequenceState),
+			LastExchangeTime: fixedTestTime.Add(-tt.elapsed),
+		}
+		c.Check(s.mgr.ShouldExchangeMessages(ms), Equals, tt.expected, cmt)
+
+		restore()
 	}
 }
 
@@ -1432,11 +1483,13 @@ func (s *deviceMgmtMgrSuite) TestDoValidateMessageBadRawAssertion(c *C) {
 	c.Check(msg.ResponseBody["message"], Equals, "cannot decode message: assertion content/signature separator not found")
 }
 
-func (s *deviceMgmtMgrSuite) TestDoValidateMessageFetchAccountKeyError(c *C) {
+// validateWithoutAccountKey runs a message through validation with the signing
+// key missing from the DB and the store fetch failing with fetchErr.
+func (s *deviceMgmtMgrSuite) validateWithoutAccountKey(c *C, fetchErr error) (int, *handlers.RequestMessage) {
 	s.st.Lock()
 	defer s.st.Unlock()
 
-	s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+	sto := s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
 		return &store.MessageExchangeResponse{
 			Messages: []store.MessageWithToken{
 				s.makeStoreRequestMessage(c, "operator", "msg1", "test-kind", "token-1"),
@@ -1452,10 +1505,13 @@ func (s *deviceMgmtMgrSuite) TestDoValidateMessageFetchAccountKeyError(c *C) {
 	c.Assert(err, IsNil)
 	assertstate.ReplaceDB(s.st, db)
 
-	fetchErr := fmt.Errorf("store unavailable")
-	s.AddCleanup(devicemgmtstate.MockFetchAccountKey(func(_ *state.State, _ int, _ string) error {
-		return fetchErr
-	}))
+	fetchCalls := 0
+	sto.assertion = func(*asserts.AssertionType, []string) (asserts.Assertion, error) {
+		fetchCalls++
+		return nil, fetchErr
+	}
+	s.AddCleanup(devicemgmtstate.MockTaskMaxRetryDelay(time.Millisecond))
+	s.AddCleanup(devicemgmtstate.MockTaskMaxRetryAttempts(10))
 
 	s.runner.AddHandler("queue-mgmt-response", noopTask, nil)
 
@@ -1464,8 +1520,28 @@ func (s *deviceMgmtMgrSuite) TestDoValidateMessageFetchAccountKeyError(c *C) {
 	ms, err := s.mgr.GetState()
 	c.Assert(err, IsNil)
 
-	msg := ms.Sequences["operator/msg1"].Messages[0]
-	c.Check(msg.ResponseStatus, Equals, asserts.MessageStatus(""))
+	return fetchCalls, ms.Sequences["operator/msg1"].Messages[0]
+}
+
+func (s *deviceMgmtMgrSuite) TestDoValidateMessageFetchAccountKeyTooManyRequestsRetries(c *C) {
+	fetchCalls, msg := s.validateWithoutAccountKey(c, store.ErrTooManyRequests)
+
+	// Ten retries plus the final attempt.
+	c.Check(fetchCalls, Equals, 11)
+	c.Check(msg.ResponseStatus, Equals, asserts.MessageStatusError)
+	c.Check(msg.ResponseBody["message"], Equals, "cannot fetch signing key: too many requests")
+}
+
+func (s *deviceMgmtMgrSuite) TestDoValidateMessageFetchAccountKeyPermanentErrorNotRetried(c *C) {
+	fetchCalls, msg := s.validateWithoutAccountKey(c, &store.UnexpectedHTTPStatusError{
+		OpSummary:  "fetch assertion",
+		StatusCode: 400,
+		Method:     "GET",
+	})
+
+	c.Check(fetchCalls, Equals, 1)
+	c.Check(msg.ResponseStatus, Equals, asserts.MessageStatusError)
+	c.Check(msg.ResponseBody["message"], testutil.Contains, "cannot fetch signing key: cannot fetch assertion: got unexpected HTTP status code 400")
 }
 
 func (s *deviceMgmtMgrSuite) TestDoValidateMessageBadSignature(c *C) {
@@ -1596,7 +1672,12 @@ func (s *deviceMgmtMgrSuite) TestDoValidateMessageUnauthorized(c *C) {
 
 	handlers.Register("test-kind", &mockMessageHandler{
 		validate: func(context.Context, *state.State, handlers.RequestMessage) error {
-			return &handlers.UnauthorizedError{Operator: "alice"}
+			return &handlers.Error{
+				Kind: client.ErrorKindOptionNotAvailable,
+				Err: &handlers.UnauthorizedError{
+					Err: fmt.Errorf(`cannot perform action: operator "alice" is not authorized`),
+				},
+			}
 		},
 	})
 
@@ -1609,7 +1690,10 @@ func (s *deviceMgmtMgrSuite) TestDoValidateMessageUnauthorized(c *C) {
 
 	msg := ms.Sequences["operator/msg1"].Messages[0]
 	c.Check(msg.ResponseStatus, Equals, asserts.MessageStatusUnauthorized)
-	c.Check(msg.ResponseBody["message"], Equals, `cannot perform action: operator "alice" is not authorized`)
+	c.Check(msg.ResponseBody, DeepEquals, map[string]any{
+		"kind":    "option-not-available",
+		"message": `cannot perform action: operator "alice" is not authorized`,
+	})
 }
 
 func (s *deviceMgmtMgrSuite) TestDoValidateMessageHandlerError(c *C) {
@@ -1639,7 +1723,7 @@ func (s *deviceMgmtMgrSuite) TestDoValidateMessageHandlerError(c *C) {
 
 	msg := ms.Sequences["operator/msg1"].Messages[0]
 	c.Check(msg.ResponseStatus, Equals, asserts.MessageStatusRejected)
-	c.Check(msg.ResponseBody["message"], Equals, "cannot validate message: invalid payload")
+	c.Check(msg.ResponseBody, DeepEquals, map[string]any{"message": "cannot validate message: invalid payload"})
 }
 
 func (s *deviceMgmtMgrSuite) TestDoValidateMessageIdempotent(c *C) {
@@ -1785,6 +1869,45 @@ func (s *deviceMgmtMgrSuite) TestDoValidateMessageConcurrentWriteAfterValidate(c
 	c.Check(ms.Sequences["operator/msg2"].Messages[0].ResponseStatus, Equals, asserts.MessageStatusRejected)
 }
 
+func (s *deviceMgmtMgrSuite) TestDoValidateMessageRetriesOnContextCancellation(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	tb := &tomb.Tomb{}
+	handlers.Register("test-kind", &mockMessageHandler{
+		validate: func(context.Context, *state.State, handlers.RequestMessage) error {
+			// Kill the tomb mid-call to simulate a shutdown or abort racing
+			// with this handler call.
+			tb.Kill(fmt.Errorf("shutting down"))
+			return nil
+		},
+	})
+
+	storeMsg := s.makeStoreRequestMessage(c, "operator", "msg1", "test-kind", "token-1")
+	reqMsg, err := devicemgmtstate.ParseRequestMessage(storeMsg.Message)
+	c.Assert(err, IsNil)
+
+	ms := &devicemgmtstate.DeviceMgmtState{
+		Sequences: map[string]*devicemgmtstate.SequenceState{
+			"operator/msg1": {
+				Messages: []*handlers.RequestMessage{reqMsg},
+			},
+		},
+	}
+	s.mgr.SetState(ms)
+
+	chg := s.st.NewChange("test", "test change")
+	t := s.st.NewTask("validate-mgmt-message", "validate msg1")
+	t.Set(devicemgmtstate.TaskMessageKey, "operator/msg1")
+	chg.AddTask(t)
+
+	s.st.Unlock()
+	err = s.mgr.DoValidateMessage(t, tb)
+	s.st.Lock()
+
+	c.Assert(err, FitsTypeOf, &state.Retry{})
+}
+
 func (s *deviceMgmtMgrSuite) TestDoApplyMessageOK(c *C) {
 	s.st.Lock()
 	defer s.st.Unlock()
@@ -1912,7 +2035,10 @@ func (s *deviceMgmtMgrSuite) TestDoApplyMessageApplyError(c *C) {
 
 	handlers.Register("test-kind", &mockMessageHandler{
 		apply: func(ctx context.Context, st *state.State, msg handlers.RequestMessage) (string, error) {
-			return "", fmt.Errorf("cannot apply message: system in inconsistent state")
+			return "", &handlers.Error{
+				Kind: client.ErrorKindAssertionNotFound,
+				Err:  fmt.Errorf("cannot apply message: system in inconsistent state"),
+			}
 		},
 	})
 
@@ -1926,7 +2052,10 @@ func (s *deviceMgmtMgrSuite) TestDoApplyMessageApplyError(c *C) {
 	msg := ms.Sequences["operator/msg1"].Messages[0]
 	c.Check(msg.ApplyChangeID, Equals, "")
 	c.Check(msg.ResponseStatus, Equals, asserts.MessageStatusError)
-	c.Check(msg.ResponseBody["message"], Equals, "cannot apply message: system in inconsistent state")
+	c.Check(msg.ResponseBody, DeepEquals, map[string]any{
+		"kind":    "assertion-not-found",
+		"message": "cannot apply message: system in inconsistent state",
+	})
 }
 
 func (s *deviceMgmtMgrSuite) TestDoApplyMessageIdempotent(c *C) {
@@ -2129,6 +2258,44 @@ func (s *deviceMgmtMgrSuite) TestDoApplyMessageConcurrentWriteAfterApply(c *C) {
 	}
 }
 
+func (s *deviceMgmtMgrSuite) TestDoApplyMessageRetriesOnContextCancellation(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	tb := &tomb.Tomb{}
+	handlers.Register("test-kind", &mockMessageHandler{
+		apply: func(context.Context, *state.State, handlers.RequestMessage) (string, error) {
+			// Kill the tomb mid-call to simulate a shutdown or abort racing
+			// with this handler call.
+			tb.Kill(fmt.Errorf("shutting down"))
+			chg := s.st.NewChange("subsystem", "apply payload")
+			return chg.ID(), nil
+		},
+	})
+
+	ms := &devicemgmtstate.DeviceMgmtState{
+		Sequences: map[string]*devicemgmtstate.SequenceState{
+			"operator/msg1": {
+				Messages: []*handlers.RequestMessage{
+					s.makeRequestMessage("operator", "msg1", "test-kind"),
+				},
+			},
+		},
+	}
+	s.mgr.SetState(ms)
+
+	chg := s.st.NewChange("test", "test change")
+	t := s.st.NewTask("apply-mgmt-message", "apply msg1")
+	t.Set(devicemgmtstate.TaskMessageKey, "operator/msg1")
+	chg.AddTask(t)
+
+	s.st.Unlock()
+	err := s.mgr.DoApplyMessage(t, tb)
+	s.st.Lock()
+
+	c.Assert(err, FitsTypeOf, &state.Retry{})
+}
+
 func (s *deviceMgmtMgrSuite) TestDoQueueResponseSequencedOK(c *C) {
 	s.st.Lock()
 	defer s.st.Unlock()
@@ -2320,7 +2487,10 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseResultFromChangeError(c *C) {
 			return chg.ID(), nil
 		},
 		resultFromChange: func(context.Context, *state.Change) (map[string]any, error) {
-			return nil, fmt.Errorf("cannot get result from change: operation failed")
+			return nil, &handlers.Error{
+				Kind: client.ErrorKindConfigNoSuchOption,
+				Err:  fmt.Errorf("cannot get result from change: operation failed"),
+			}
 		},
 	})
 
@@ -2329,7 +2499,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseResultFromChangeError(c *C) {
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			c.Check(messageID, Equals, "mesg-1")
 			c.Check(status, Equals, asserts.MessageStatusError)
-			c.Check(string(body), Equals, `{"message":"cannot get result from change: operation failed"}`)
+			c.Check(string(body), Equals, `{"kind":"option-not-found","message":"cannot get result from change: operation failed"}`)
 
 			return s.makeResponseMessage(accountID, messageID, status, body)
 		},
@@ -2504,7 +2674,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseNoHandlerForMessageKind(c *C) {
 	c.Check(ms.ReadyResponses["operator/msg1"].Format, Equals, "assertion")
 }
 
-func (s *deviceMgmtMgrSuite) TestDoQueueResponseSubsystemChangeNotReady(c *C) {
+func (s *deviceMgmtMgrSuite) TestDoQueueResponseSubsystemChangeEventuallyReady(c *C) {
 	s.st.Lock()
 	defer s.st.Unlock()
 
@@ -2563,6 +2733,74 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseSubsystemChangeNotReady(c *C) {
 
 	c.Check(ms.ReadyResponses, HasLen, 1)
 	c.Check(ms.ReadyResponses["operator/msg1"].Format, Equals, "assertion")
+}
+
+func (s *deviceMgmtMgrSuite) TestDoQueueResponseSubsystemChangeNeverReady(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	s.AddCleanup(devicemgmtstate.MockTaskMaxRetryAttempts(2))
+
+	msg := s.makeRequestMessage("operator", "msg1", "test-kind")
+
+	subsysChg := s.st.NewChange("subsystem", "apply payload")
+	handlers.MarkChangeForMessage(subsysChg, *msg)
+	subsysTask := s.st.NewTask("subsys-task", "subsystem task")
+	subsysChg.AddTask(subsysTask)
+	subsysTask.SetStatus(state.DoingStatus) // never becomes ready
+	msg.ApplyChangeID = subsysChg.ID()
+
+	ms := &devicemgmtstate.DeviceMgmtState{
+		Sequences: map[string]*devicemgmtstate.SequenceState{
+			"operator/msg1": {Messages: []*handlers.RequestMessage{msg}},
+		},
+		ReadyResponses: make(map[string]store.Message),
+	}
+	s.mgr.SetState(ms)
+
+	handlers.Register("test-kind", &mockMessageHandler{
+		resultFromChange: func(context.Context, *state.Change) (map[string]any, error) {
+			c.Error("resultFromChange must not be called while subsystem change is not ready")
+			return nil, nil
+		},
+	})
+
+	s.mgr.MockBackend(&mockDeviceBackend{
+		serial: s.makeSerial(c, "serial-1"),
+		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
+			c.Check(status, Equals, asserts.MessageStatusError)
+			c.Check(string(body), Equals, fmt.Sprintf(
+				`{"message":"cannot process message: subsystem change \"%s\" did not complete after 2 attempts"}`,
+				subsysChg.ID(),
+			))
+			return s.makeResponseMessage(accountID, messageID, status, body)
+		},
+	})
+
+	chg := s.st.NewChange("test", "test change")
+	t := s.st.NewTask("queue-mgmt-response", "queue response for msg1")
+	t.Set(devicemgmtstate.TaskMessageKey, "operator/msg1")
+	chg.AddTask(t)
+
+	// First two attempts stay within the (mocked) budget of 2 and retry.
+	for i := 0; i < 2; i++ {
+		s.st.Unlock()
+		err := s.mgr.DoQueueResponse(t, &tomb.Tomb{})
+		s.st.Lock()
+		c.Assert(err, FitsTypeOf, &state.Retry{})
+	}
+
+	// The third attempt exceeds the budget and persists a final error response.
+	s.st.Unlock()
+	err := s.mgr.DoQueueResponse(t, &tomb.Tomb{})
+	s.st.Lock()
+	c.Assert(err, IsNil)
+
+	ms, err = s.mgr.GetState()
+	c.Assert(err, IsNil)
+	c.Check(ms.Sequences, HasLen, 0)
+	c.Assert(ms.ReadyResponses, HasLen, 1)
+	c.Check(subsysTask.Status(), Equals, state.AbortStatus)
 }
 
 func (s *deviceMgmtMgrSuite) TestDoQueueResponseSigningError(c *C) {
@@ -2728,6 +2966,47 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseRejectedSequenceEvicted(c *C) {
 		c.Check(ti.apply[key].Status(), Equals, state.HoldStatus, cmt)
 		c.Check(ti.queue[key].Status(), Equals, state.HoldStatus, cmt)
 	}
+}
+
+func (s *deviceMgmtMgrSuite) TestDoQueueResponseRetriesOnContextCancellation(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	tb := &tomb.Tomb{}
+	msg := s.makeRequestMessage("operator", "msg1", "test-kind")
+
+	handlers.Register("test-kind", &mockMessageHandler{
+		resultFromChange: func(context.Context, *state.Change) (map[string]any, error) {
+			// Kill the tomb mid-call to simulate a shutdown or abort racing
+			// with this handler call.
+			tb.Kill(fmt.Errorf("shutting down"))
+			return map[string]any{"ok": true}, nil
+		},
+	})
+
+	subsysChg := s.newSubsystemChange(s.st, *msg, func(t *state.Task) {
+		t.SetStatus(state.DoneStatus)
+	})
+	msg.ApplyChangeID = subsysChg.ID()
+
+	ms := &devicemgmtstate.DeviceMgmtState{
+		Sequences: map[string]*devicemgmtstate.SequenceState{
+			"operator/msg1": {Messages: []*handlers.RequestMessage{msg}},
+		},
+		ReadyResponses: make(map[string]store.Message),
+	}
+	s.mgr.SetState(ms)
+
+	chg := s.st.NewChange("test", "test change")
+	t := s.st.NewTask("queue-mgmt-response", "queue response for msg1")
+	t.Set(devicemgmtstate.TaskMessageKey, "operator/msg1")
+	chg.AddTask(t)
+
+	s.st.Unlock()
+	err := s.mgr.DoQueueResponse(t, tb)
+	s.st.Lock()
+
+	c.Assert(err, FitsTypeOf, &state.Retry{})
 }
 
 func (s *deviceMgmtMgrSuite) TestMessagesWithSameIDFromDifferentAccounts(c *C) {

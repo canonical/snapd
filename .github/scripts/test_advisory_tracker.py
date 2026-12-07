@@ -5,10 +5,12 @@ import io
 import json
 import os
 import sys
-import tempfile
 import unittest
 from datetime import UTC, datetime
+from types import ModuleType
 from unittest.mock import patch
+
+import petname
 
 import advisory_tracker as tracker
 
@@ -17,18 +19,30 @@ CONFIG_PATH = os.path.normpath(
 )
 NOW = datetime(2026, 11, 12, 15, 0, tzinfo=UTC)
 NOW_STAMP = "2026-11-12T15:00:00.000+0000"
+CREATED_AT = "2026-11-01T00:00:00Z"
 PARENT = "SNAPDENG-37541"
 EMBER = "GHSA-95j9-cvc3-mmgg"
 WILLOW = "GHSA-p962-3gwv-5ppc"
 QUIET = "GHSA-jhwq-ffw7-65j7"
+ADVISORIES_URL = "https://github.com/canonical/snapd/security/advisories"
 BUG_LINK_FIELD = "customfield_10050"
 NEW_ADVISORY_HOOK = "https://hooks.mattermost.test/new-advisory"
 RUN_LINK = "https://github.com/canonical/snapd/actions/runs/4242"
 NOT_CREATED_TEXT = "\n".join(
     [
+        "[](mailto:advisory-tracker)",
         "## :exclamation: advisory-tracker: a Jira ticket was not created",
         "",
-        f"Link: `{RUN_LINK}`",
+        f"[Run summary]({RUN_LINK})",
+    ]
+)
+NOT_CREATED_CREATE_OFF_TEXT = "\n".join(
+    [
+        "[](mailto:advisory-tracker)",
+        "## :exclamation: advisory-tracker: a Jira ticket was not created",
+        "",
+        "Jira creation is not allowed",
+        f"[Run summary]({RUN_LINK})",
     ]
 )
 
@@ -71,28 +85,21 @@ class _FakeAdvisory:
         self.raw_data["summary"] = summary
 
 
-_PETNAME_DIR = None
+_PETNAME_MODULE = None
 
 
 def setUpModule():
-    global _PETNAME_DIR
-    _PETNAME_DIR = tempfile.TemporaryDirectory()
-    adjectives = ("ember", "quiet", "keen", "calm", "lively")
-    names = ("falcon", "lantern", "willow", "yak", "mink")
-    with open(
-        os.path.join(_PETNAME_DIR.name, "adjectives.txt"), "w", encoding="utf-8"
-    ) as handle:
-        handle.write("\n".join(adjectives) + "\n")
-    with open(
-        os.path.join(_PETNAME_DIR.name, "names.txt"), "w", encoding="utf-8"
-    ) as handle:
-        handle.write("\n".join(names) + "\n")
-    tracker.petname_word_dir = _PETNAME_DIR.name
+    global _PETNAME_MODULE
+    petname = ModuleType("petname")
+    petname.adjectives = ["ember", "quiet", "keen", "calm", "lively"]
+    petname.names = ["falcon", "lantern", "willow", "yak", "mink"]
+    _PETNAME_MODULE = patch.object(tracker, "petname", petname)
+    _PETNAME_MODULE.start()
 
 
 def tearDownModule():
-    if _PETNAME_DIR is not None:
-        _PETNAME_DIR.cleanup()
+    if _PETNAME_MODULE is not None:
+        _PETNAME_MODULE.stop()
 
 
 def environment(**overrides):
@@ -113,9 +120,15 @@ def environment(**overrides):
 
 
 def sample_advisory(
-    ghsa, summary, state="triage", severity="medium", description=None, cve=None
+    ghsa,
+    summary,
+    state="triage",
+    severity="medium",
+    description=None,
+    cve=None,
+    created_at=CREATED_AT,
 ):
-    return {
+    advisory = {
         "ghsa_id": ghsa,
         "summary": summary,
         "state": state,
@@ -131,6 +144,9 @@ def sample_advisory(
             {"package": {"name": "snapd"}, "vulnerable_version_range": "< 2.70"}
         ],
     }
+    if created_at is not None:
+        advisory["created_at"] = created_at
+    return advisory
 
 
 def jira_issue(
@@ -144,6 +160,7 @@ def jira_issue(
     parent=PARENT,
     label=None,
     bug_link=None,
+    priority="Medium",
 ):
     labels = []
     if label is not None:
@@ -176,6 +193,8 @@ def jira_issue(
             "parent": {"key": parent} if parent else None,
         },
     }
+    if priority:
+        issue["fields"]["priority"] = {"name": priority}
     if bug_link:
         issue["fields"][BUG_LINK_FIELD] = bug_link
     return issue
@@ -203,6 +222,8 @@ class FakeClient(tracker.HttpClient):
         self.search_page_size = None
         self.created = []
         self.updates = []
+        self.team_updates = []
+        self.team_patch_status = 200
         self.edits = []
         self.edit_status = None
         self.jira_fields = [{"id": BUG_LINK_FIELD, "name": "Bug Link"}]
@@ -210,6 +231,19 @@ class FakeClient(tracker.HttpClient):
 
     def request(self, method, url, headers, body):
         self.calls.append((method, url, body))
+        if method == "PATCH" and url.startswith(
+            "https://api.github.com/repos/canonical/snapd/security-advisories/"
+        ):
+            if self.team_patch_status != 200:
+                return tracker.HttpResult(self.team_patch_status, {}, b"secret-body")
+            ghsa = url.rsplit("/", 1)[1]
+            payload = json.loads(body)
+            self.team_updates.append((ghsa, payload))
+            advisory = self.get_repository_advisory(ghsa).raw_data
+            advisory["collaborating_teams"] = [
+                {"slug": slug} for slug in payload["collaborating_teams"]
+            ]
+            return tracker.HttpResult(200, {}, b"{}")
         if url.startswith("https://hooks.mattermost.test/"):
             self._mattermost_posts += 1
             status = self.mattermost_status
@@ -320,6 +354,9 @@ class FakeClient(tracker.HttpClient):
         link = fields.get(BUG_LINK_FIELD)
         if isinstance(link, str) and link != "":
             issue["fields"][BUG_LINK_FIELD] = link
+        priority = fields.get("priority")
+        if isinstance(priority, dict) and isinstance(priority.get("name"), str):
+            issue["fields"]["priority"] = {"name": priority["name"]}
         self.catalog.append(issue)
         return {"id": "100", "key": key}
 
@@ -376,7 +413,206 @@ def created_fields(client):
     return client.created
 
 
+def adf_row_texts(row):
+    texts = []
+    for cell in row.get("content") or []:
+        paragraph = (cell.get("content") or [None])[0]
+        if not isinstance(paragraph, dict):
+            texts.append("")
+            continue
+        parts = []
+        for inline in paragraph.get("content") or []:
+            if not isinstance(inline, dict):
+                continue
+            if inline.get("type") == "hardBreak":
+                parts.append("\n")
+            elif isinstance(inline.get("text"), str):
+                parts.append(inline["text"])
+        texts.append("".join(parts))
+    return texts
+
+
+def adf_cell_hrefs(cell):
+    hrefs = []
+    paragraph = (cell.get("content") or [None])[0]
+    if not isinstance(paragraph, dict):
+        return hrefs
+    for inline in paragraph.get("content") or []:
+        if not isinstance(inline, dict):
+            continue
+        for mark in inline.get("marks") or []:
+            if mark.get("type") == "link":
+                href = (mark.get("attrs") or {}).get("href")
+                if href:
+                    hrefs.append(href)
+    return hrefs
+
+
 class AdvisoryTrackerTests(unittest.TestCase):
+    def test_advisory_team_preserves_collaborators_and_is_idempotent(self):
+        for state in ("triage", "draft"):
+            with self.subTest(state=state):
+                advisory = sample_advisory(
+                    EMBER, "pins a map (Ember Falcon)", state=state
+                )
+                advisory["collaborating_teams"] = [{"slug": "existing-team"}]
+                advisory["collaborating_users"] = [{"login": "reporter"}]
+                client = FakeClient([advisory], [anchor()])
+                client.parent_issue = jira_issue(
+                    PARENT, "advisories", "To Do", issue_type="Epic", parent=None
+                )
+                report = run(
+                    client,
+                    command="summary",
+                    env=environment(GITHUB_EVENT_NAME="schedule"),
+                )
+                self.assertEqual(report.errors, [])
+                self.assertEqual(
+                    client.team_updates,
+                    [(EMBER, {"collaborating_teams": ["existing-team", "snapd-psirt"]})],
+                )
+                self.assertEqual(
+                    advisory["collaborating_users"], [{"login": "reporter"}]
+                )
+                run(client)
+                self.assertEqual(len(client.team_updates), 1)
+
+    def test_advisory_team_is_added_before_readiness_or_ticket_checks(self):
+        advisory = sample_advisory(EMBER, "pins a map", description="short")
+        advisory["collaborating_teams"] = None
+        client = FakeClient([advisory], [anchor()])
+        report = run(client)
+        self.assertEqual(report.advisories[0].action, "not_ready")
+        self.assertEqual(
+            client.team_updates, [(EMBER, {"collaborating_teams": ["snapd-psirt"]})]
+        )
+
+    def test_advisory_team_respects_write_gates_and_state(self):
+        for command, dry_run, env, state in (
+            ("sync", True, environment(), "triage"),
+            ("sync", False, environment(ADVISORY_TRACKER_CREATE="false"), "triage"),
+            ("summary", False, environment(), "triage"),
+            ("sync", False, environment(), "published"),
+            ("sync", False, environment(), "closed"),
+        ):
+            with self.subTest(command=command, dry_run=dry_run, env=env, state=state):
+                advisory = sample_advisory(EMBER, "pins a map", state=state)
+                client = FakeClient([advisory], [anchor()])
+                report = run(client, command=command, dry_run=dry_run, env=env)
+                self.assertEqual(client.team_updates, [])
+                if dry_run:
+                    self.assertIn(
+                        "would add advisory team snapd-psirt",
+                        report.advisories[0].notifications,
+                    )
+
+    def test_summary_dry_run_previews_advisory_team(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient([advisory], [anchor()])
+        report = run(
+            client,
+            command="summary",
+            dry_run=True,
+            env=environment(GITHUB_EVENT_NAME="schedule"),
+        )
+        self.assertIn(
+            "would add advisory team snapd-psirt",
+            report.advisories[0].notifications,
+        )
+        self.assertEqual(client.team_updates, [])
+
+    def test_confirmation_error_suppresses_write_previews(self):
+        advisory = sample_advisory(EMBER, "pins a map")
+        task = jira_issue(
+            "SNAPDENG-20", "Keen Yak", "Triage", EMBER, issue_type="Task"
+        )
+        for command, dry_run, env in (
+            ("sync", True, environment()),
+            (
+                "summary",
+                False,
+                environment(GITHUB_EVENT_NAME="schedule"),
+            ),
+        ):
+            with self.subTest(command=command, dry_run=dry_run):
+                client = FakeClient([advisory], [task])
+                report = run(
+                    client,
+                    command=command,
+                    dry_run=dry_run,
+                    env=env,
+                )
+                self.assertIsNotNone(report.confirmation_error)
+                self.assertFalse(
+                    any(
+                        notification.startswith("would ")
+                        for notification in report.advisories[0].notifications
+                    )
+                )
+                self.assertEqual(client.team_updates, [])
+                self.assertEqual(client.edits, [])
+                self.assertEqual(advisory["summary"], "pins a map")
+
+    def test_advisory_team_failure_is_reported_and_retried(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient([advisory], [anchor()])
+        client.parent_issue = jira_issue(
+            PARENT, "advisories", "To Do", issue_type="Epic", parent=None
+        )
+        client.team_patch_status = 500
+        report = run(client)
+        self.assertIn("cannot add advisory team snapd-psirt: HTTP 500", report.errors[0])
+        self.assertNotIn("secret-body", tracker.render_json(report))
+        self.assertEqual(len(client.created), 1)
+        client.team_patch_status = 200
+        report = run(client)
+        self.assertEqual(report.errors, [])
+        self.assertEqual(len(client.team_updates), 1)
+        self.assertEqual(len(client.created), 1)
+
+    def test_advisory_team_failure_keeps_existing_ticket(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient(
+            [advisory],
+            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Triage", EMBER)],
+        )
+        client.parent_issue = jira_issue(
+            PARENT, "advisories", "To Do", issue_type="Epic", parent=None
+        )
+        client.team_patch_status = 500
+        report = run(client)
+        row = report.advisories[0]
+        self.assertEqual(row.issue_key, "SNAPDENG-20")
+        self.assertEqual(row.action, "tracked")
+        self.assertIn(
+            "cannot add advisory team snapd-psirt: HTTP 500", row.error or ""
+        )
+        self.assertEqual(client.created, [])
+        self.assertEqual(mattermost_texts(client), [])
+        description = json.dumps(client.parent_issue["fields"]["description"])
+        self.assertIn(
+            "https://warthogs.atlassian.net/browse/SNAPDENG-20", description
+        )
+
+    def test_team_lookup_failure_names_the_team_update(self):
+        failure = tracker._github_failure(GitHubHTTPError(500), "team")
+        self.assertEqual(
+            str(failure), "cannot add advisory team snapd-psirt: HTTP 500"
+        )
+        self.assertNotIn("summary", str(failure))
+
+    def test_advisory_team_auth_failure_aborts(self):
+        for status in (401, 403):
+            with self.subTest(status=status):
+                client = FakeClient(
+                    [sample_advisory(EMBER, "pins a map (Ember Falcon)")], [anchor()]
+                )
+                client.team_patch_status = status
+                with self.assertRaises(tracker.TrackerError) as caught:
+                    run(client)
+                self.assertEqual(caught.exception.status, status)
+                self.assertEqual(client.created, [])
+
     def test_shipped_config(self):
         config = tracker.load_config(CONFIG_PATH)
         self.assertEqual(config.parent_key, PARENT)
@@ -424,6 +660,22 @@ class AdvisoryTrackerTests(unittest.TestCase):
             tracker.petname_from_summary(f"Ember Falcon: {EMBER}"), "Ember Falcon"
         )
         self.assertIsNone(tracker.petname_from_summary("pins a map"))
+
+    def test_codename_validation_uses_petname_package_vocabulary(self):
+        petname = ModuleType("petname")
+        petname.adjectives = ["civil"]
+        petname.names = ["cicada"]
+        with patch.object(tracker, "petname", petname):
+            self.assertTrue(tracker.is_public_codename("Civil Cicada"))
+            self.assertFalse(tracker.is_public_codename("Civil Falcon"))
+
+    def test_generated_package_name_is_published(self):
+        name = petname.generate(words=2, separator=" ")
+        advisory = sample_advisory(EMBER, "pins a map")
+        client = FakeClient([advisory], [anchor()])
+        with patch.object(tracker, "petname", petname):
+            run(client, name_source=lambda: name)
+        self.assertEqual(advisory["summary"], f"pins a map ({name.title()})")
 
     def test_readiness_flags_missing_information(self):
         config = tracker.load_config(CONFIG_PATH)
@@ -478,8 +730,13 @@ class AdvisoryTrackerTests(unittest.TestCase):
             f"## Created\n\n- `{EMBER}`: SNAPDENG-500 (Ember Falcon)\n",
             markdown,
         )
-        self.assertIn(f"Ember Falcon {EMBER}", markdown)
+        self.assertIn("Ember Falcon", markdown)
+        self.assertIn(f">{EMBER}</a>", markdown)
         self.assertNotIn(f"{EMBER} {EMBER}", markdown)
+        self.assertIn("<td>created; notified</td>", markdown)
+        payload = json.loads(tracker.render_json(report, updated=NOW))
+        self.assertEqual(payload["advisories"][0]["action"], "created")
+        self.assertEqual(payload["advisories"][0]["notifications"], ["notified"])
 
     def test_reports_hide_the_vulnerability_title(self):
         title = "pins a private map (Ember Falcon)"
@@ -523,6 +780,8 @@ class AdvisoryTrackerTests(unittest.TestCase):
         client = FakeClient([advisory], [anchor()])
         run(client)
         self.assertEqual(created_fields(client)[0]["priority"], {"name": "Highest"})
+        self.assertIn("Severity: critical", mattermost_texts(client)[0])
+        self.assertNotIn("Severity: Highest", mattermost_texts(client)[0])
 
     def test_missing_severity_defaults_to_medium(self):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)", severity=None)
@@ -530,14 +789,88 @@ class AdvisoryTrackerTests(unittest.TestCase):
         report = run(client)
         self.assertEqual(created_fields(client)[0]["priority"], {"name": "Medium"})
         self.assertEqual(report.advisories[0].action, "created")
+        markdown = tracker.render_markdown(report)
+        self.assertNotIn("<td>Medium</td>", markdown)
+        self.assertNotIn("<td>medium</td>", markdown)
+        self.assertNotIn("Severity:", mattermost_texts(client)[0])
 
     def test_unknown_severity_defaults_to_medium(self):
         advisory = sample_advisory(
             EMBER, "pins a map (Ember Falcon)", severity="urgent"
         )
         client = FakeClient([advisory], [anchor()])
-        run(client)
+        report = run(client)
         self.assertEqual(created_fields(client)[0]["priority"], {"name": "Medium"})
+        markdown = tracker.render_markdown(report)
+        self.assertNotIn("<td>urgent</td>", markdown)
+        self.assertNotIn("<td>Medium</td>", markdown)
+
+    def test_existing_ticket_priority_follows_severity(self):
+        advisory = sample_advisory(
+            EMBER, "pins a map (Ember Falcon)", severity="critical"
+        )
+        client = FakeClient(
+            [advisory],
+            [
+                anchor(),
+                jira_issue(
+                    "SNAPDENG-20",
+                    "Ember Falcon",
+                    "Triage",
+                    EMBER,
+                    priority="Low",
+                    bug_link=advisory["html_url"],
+                ),
+            ],
+        )
+        run(client)
+        self.assertEqual(
+            client.edits,
+            [("SNAPDENG-20", {"priority": {"name": "Highest"}})],
+        )
+        run(client)
+        self.assertEqual(
+            client.edits,
+            [("SNAPDENG-20", {"priority": {"name": "Highest"}})],
+        )
+
+    def test_matching_priority_is_left_alone(self):
+        advisory = sample_advisory(
+            EMBER, "pins a map (Ember Falcon)", severity="high"
+        )
+        client = FakeClient(
+            [advisory],
+            [
+                anchor(),
+                jira_issue(
+                    "SNAPDENG-20",
+                    "Ember Falcon",
+                    "Triage",
+                    EMBER,
+                    priority="High",
+                    bug_link=advisory["html_url"],
+                ),
+            ],
+        )
+        run(client)
+        self.assertEqual(client.edits, [])
+
+    def test_dry_run_records_a_priority_change(self):
+        advisory = sample_advisory(
+            EMBER, "pins a map (Ember Falcon)", severity="critical"
+        )
+        client = FakeClient(
+            [advisory],
+            [
+                anchor(),
+                jira_issue(
+                    "SNAPDENG-20", "Ember Falcon", "Triage", EMBER, priority="Low"
+                ),
+            ],
+        )
+        report = run(client, dry_run=True)
+        self.assertIn("would set priority Highest", report.advisories[0].notifications)
+        self.assertEqual(client.edits, [])
 
     def test_petname_alone_does_not_claim_another_ticket(self):
         advisory = sample_advisory(EMBER, "pins a map (Quiet Lantern)")
@@ -611,6 +944,21 @@ class AdvisoryTrackerTests(unittest.TestCase):
         self.assertEqual(client.edits, [])
         self.assertIn("would set bug link", report.advisories[0].notifications)
 
+    def test_workflow_summary_dry_run_records_an_empty_bug_link(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient(
+            [advisory],
+            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Triage", EMBER)],
+        )
+        report = run(
+            client,
+            command="summary",
+            dry_run=True,
+            env=environment(GITHUB_EVENT_NAME="schedule"),
+        )
+        self.assertEqual(client.edits, [])
+        self.assertIn("would set bug link", report.advisories[0].notifications)
+
     def test_bug_link_field_override_is_used(self):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
         client = FakeClient([advisory], [anchor()])
@@ -661,7 +1009,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
         self.assertEqual(client.updates, [])
         markdown = tracker.render_markdown(report)
         self.assertIn("## Created\n\nNone.\n\n## Not created\n", markdown)
-        self.assertIn(f"| {EMBER} |", markdown)
+        self.assertIn(f">{EMBER}</a>", markdown)
         self.assertNotIn(f"{EMBER} {EMBER}", markdown)
 
     def test_multiple_tickets_are_tracked_without_creating_another(self):
@@ -679,6 +1027,24 @@ class AdvisoryTrackerTests(unittest.TestCase):
         self.assertEqual(report.advisories[0].issue_key, "SNAPDENG-21")
         self.assertEqual(
             report.advisories[0].issue_keys, ["SNAPDENG-21", "SNAPDENG-22"]
+        )
+        markdown = tracker.render_markdown(report)
+        self.assertIn(
+            '<a href="https://warthogs.atlassian.net/browse/SNAPDENG-21">'
+            "SNAPDENG-21</a><br>"
+            '<a href="https://warthogs.atlassian.net/browse/SNAPDENG-22">'
+            "SNAPDENG-22</a>",
+            markdown,
+        )
+        table = tracker.tracking_section(report, NOW, None)[2]
+        ticket_cell = table["content"][2]["content"][4]
+        self.assertEqual(adf_row_texts(table["content"][2])[4], "SNAPDENG-21\nSNAPDENG-22")
+        self.assertEqual(
+            adf_cell_hrefs(ticket_cell),
+            [
+                "https://warthogs.atlassian.net/browse/SNAPDENG-21",
+                "https://warthogs.atlassian.net/browse/SNAPDENG-22",
+            ],
         )
 
     def test_outside_ticket_blocks_creation(self):
@@ -721,6 +1087,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
         self.assertEqual(report.advisories[0].action, "not_ready")
         self.assertIn("shorter than 80", report.advisories[0].reasons[0])
         self.assertEqual(mattermost_texts(client), [NOT_CREATED_TEXT])
+        self.assertNotIn("Jira creation is not allowed", mattermost_texts(client)[0])
         markdown = tracker.render_markdown(report)
         self.assertIn(EMBER, markdown)
         self.assertIn("shorter than 80", markdown)
@@ -732,10 +1099,8 @@ class AdvisoryTrackerTests(unittest.TestCase):
         client = FakeClient([first, second], [anchor()])
         report = run(client)
         self.assertEqual(mattermost_texts(client), [NOT_CREATED_TEXT])
-        self.assertIn("sent mattermost not_created", report.advisories[0].notifications)
-        self.assertNotIn(
-            "sent mattermost not_created", report.advisories[1].notifications
-        )
+        self.assertEqual(report.advisories[0].notifications, ["notified"])
+        self.assertEqual(report.advisories[1].notifications, ["notified"])
 
     def test_failed_create_posts_one_summary_link(self):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
@@ -754,12 +1119,17 @@ class AdvisoryTrackerTests(unittest.TestCase):
         self.assertIn("HTTP 400", markdown)
 
     def test_not_created_post_failure_still_returns_the_report(self):
-        advisory = sample_advisory(EMBER, "pins a map", description="short")
-        client = FakeClient([advisory], [anchor()])
+        first = sample_advisory(EMBER, "pins a map", description="short")
+        second = sample_advisory(WILLOW, "other map", description="tiny")
+        client = FakeClient([first, second], [anchor()])
         client.mattermost_status = 403
         report = run(client)
         self.assertTrue(any("HTTP 403" in error for error in report.errors))
-        self.assertIn(EMBER, tracker.render_markdown(report))
+        self.assertEqual(report.advisories[0].error, report.advisories[1].error)
+        self.assertIn("HTTP 403", report.advisories[0].error)
+        markdown = tracker.render_markdown(report)
+        self.assertIn(EMBER, markdown)
+        self.assertIn(WILLOW, markdown)
 
     def test_jira_create_auth_failure_aborts_before_the_notice(self):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
@@ -807,7 +1177,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
         self.assertEqual(report.advisories[0].action, "skipped")
         self.assertEqual(mattermost_texts(client), [])
 
-    def test_create_permission_off_does_not_create_or_notify(self):
+    def test_create_permission_off_notifies_not_created(self):
         advisory = sample_advisory(EMBER, "pins a map", description="short")
         ready = sample_advisory(WILLOW, "other map (Quiet Willow)")
         client = FakeClient([advisory, ready], [anchor()])
@@ -815,18 +1185,42 @@ class AdvisoryTrackerTests(unittest.TestCase):
         self.assertEqual(created_fields(client), [])
         actions = {row.ghsa_id: row.action for row in report.advisories}
         self.assertEqual(actions[EMBER], "not_ready")
-        self.assertEqual(actions[WILLOW], "create_disabled")
-        self.assertEqual(mattermost_texts(client), [])
-        self.assertNotIn(
-            "not_created", " ".join(report.advisories[0].notifications)
+        self.assertEqual(actions[WILLOW], "not created")
+        self.assertIsNone(report.advisories[1].error)
+        self.assertEqual(report.errors, [])
+        self.assertEqual(mattermost_texts(client), [NOT_CREATED_CREATE_OFF_TEXT])
+        self.assertEqual(report.advisories[0].notifications, ["notified"])
+        self.assertEqual(report.advisories[1].notifications, ["notified"])
+        self.assertNotIn("new advisory detected", mattermost_texts(client)[0])
+
+    def test_create_and_notify_off_records_both_rows(self):
+        first = sample_advisory(EMBER, "pins a map", description="short")
+        second = sample_advisory(WILLOW, "other map (Quiet Willow)")
+        client = FakeClient([first, second], [anchor()])
+        report = run(
+            client,
+            env=environment(
+                ADVISORY_TRACKER_CREATE="false",
+                ADVISORY_TRACKER_NOTIFY="false",
+            ),
         )
+        self.assertEqual(created_fields(client), [])
+        self.assertEqual(mattermost_texts(client), [])
+        actions = {row.ghsa_id: row.action for row in report.advisories}
+        self.assertEqual(actions[EMBER], "not_ready")
+        self.assertEqual(actions[WILLOW], "not created")
+        self.assertEqual(report.advisories[0].notifications, ["not notified"])
+        self.assertEqual(report.advisories[1].notifications, ["not notified"])
+        markdown = tracker.render_markdown(report)
+        self.assertIn("<td>not_ready; not notified</td>", markdown)
+        self.assertIn("<td>not created; not notified</td>", markdown)
 
     def test_notify_permission_off_still_creates(self):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
         client = FakeClient([advisory], [anchor()])
         report = run(client, env=environment(ADVISORY_TRACKER_NOTIFY="false"))
         self.assertEqual(report.advisories[0].action, "created")
-        self.assertIn("notify disabled", report.advisories[0].notifications)
+        self.assertEqual(report.advisories[0].notifications, ["not notified"])
         self.assertEqual(mattermost_texts(client), [])
 
     def test_missing_webhook_still_creates_the_ticket(self):
@@ -848,13 +1242,18 @@ class AdvisoryTrackerTests(unittest.TestCase):
         self.assertIn(EMBER, tracker.render_markdown(report))
 
     def test_dry_run_records_the_notice_without_posting(self):
-        advisory = sample_advisory(EMBER, "pins a map", description="short")
-        client = FakeClient([advisory], [anchor()])
+        first = sample_advisory(EMBER, "pins a map", description="short")
+        second = sample_advisory(WILLOW, "other map", description="tiny")
+        client = FakeClient([first, second], [anchor()])
         report = run(client, dry_run=True)
         self.assertEqual(created_fields(client), [])
         self.assertEqual(mattermost_texts(client), [])
+        expected = ["would add advisory team snapd-psirt", "would notify"]
+        self.assertEqual(report.advisories[0].notifications, expected)
+        self.assertEqual(report.advisories[1].notifications, expected)
         self.assertIn(
-            "would mattermost not_created", report.advisories[0].notifications
+            "<td>not_ready; would add advisory team snapd-psirt, would notify</td>",
+            tracker.render_markdown(report),
         )
 
     def test_dry_run_does_not_create_or_generate_a_name(self):
@@ -865,8 +1264,18 @@ class AdvisoryTrackerTests(unittest.TestCase):
 
         client = FakeClient([advisory], [anchor()])
         report = run(client, dry_run=True, name_source=fail)
-        self.assertEqual(report.advisories[0].action, "would_create")
-        self.assertIn("would mattermost created", report.advisories[0].notifications)
+        self.assertEqual(report.advisories[0].action, "would create")
+        self.assertIn("would notify", report.advisories[0].notifications)
+        self.assertIn(
+            "<td>would create; would add advisory team snapd-psirt, would notify</td>",
+            tracker.render_markdown(report),
+        )
+        payload = json.loads(tracker.render_json(report))
+        self.assertEqual(payload["advisories"][0]["action"], "would create")
+        self.assertEqual(
+            payload["advisories"][0]["notifications"],
+            ["would add advisory team snapd-psirt", "would notify"],
+        )
         self.assertEqual(created_fields(client), [])
 
     def test_created_ticket_is_announced_once(self):
@@ -882,13 +1291,21 @@ class AdvisoryTrackerTests(unittest.TestCase):
             "## :bug: advisory-tracker: new advisory detected",
             created[0],
         )
-        self.assertIn("Jira ticket created: SNAPDENG-500", created[0])
-        self.assertIn(
-            "Link: `https://github.com/canonical/snapd"
-            f"/security/advisories/{EMBER}`",
-            created[0],
+        self.assertIn("[](mailto:advisory-tracker)", created[0])
+        github = (
+            f"GitHub-Advisory: [{EMBER}](https://github.com/canonical/snapd"
+            f"/security/advisories/{EMBER})"
         )
-        self.assertIn(f"GitHub-Advisory: {EMBER}", created[0])
+        jira = (
+            "Jira ticket created: [SNAPDENG-500]"
+            "(https://warthogs.atlassian.net/browse/SNAPDENG-500)"
+        )
+        self.assertIn("Severity: medium", created[0])
+        self.assertIn(github, created[0])
+        self.assertIn(jira, created[0])
+        self.assertLess(created[0].index("Severity: medium"), created[0].index(github))
+        self.assertLess(created[0].index(github), created[0].index(jira))
+        self.assertNotIn("Link:", created[0])
         self.assertEqual(texts.count(NOT_CREATED_TEXT), 2)
         self.assertEqual(len(created_fields(client)), 1)
 
@@ -905,7 +1322,59 @@ class AdvisoryTrackerTests(unittest.TestCase):
         self.assertEqual(report.advisories[0].action, "refused")
         self.assertEqual(created_fields(client), [])
         self.assertEqual(mattermost_texts(client), [NOT_CREATED_TEXT])
-        self.assertIn("Task", tracker.render_markdown(report))
+        markdown = tracker.render_markdown(report)
+        self.assertNotIn("Confirmation:", markdown)
+        self.assertIn("cannot confirm issue type: configured Bug", markdown)
+        other = FakeClient([advisory], [task])
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            patch.object(tracker, "connect_github", return_value=other),
+            patch.object(tracker, "connect_jira", return_value=other),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            code = tracker.main(
+                ["sync", "--config", CONFIG_PATH],
+                env=environment(),
+                client=other,
+                now=NOW,
+            )
+        self.assertEqual(code, 2)
+
+    def test_sync_notify_without_create_skips_confirmation_failure(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        task = jira_issue(
+            "SNAPDENG-10", "Quiet Lantern", "Triage", QUIET, issue_type="Task"
+        )
+        client = FakeClient([advisory], [task])
+        env = environment(
+            ADVISORY_TRACKER_CREATE="false",
+            ADVISORY_TRACKER_NOTIFY="true",
+        )
+        report = run(client, env=env)
+        self.assertIn("does not match child issue type Task", report.confirmation_error)
+        self.assertEqual(report.advisories[0].action, "not created")
+        self.assertIsNone(report.advisories[0].error)
+        self.assertEqual(report.errors, [])
+        self.assertEqual(created_fields(client), [])
+        self.assertEqual(mattermost_texts(client), [NOT_CREATED_CREATE_OFF_TEXT])
+        other = FakeClient([advisory], [task])
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            patch.object(tracker, "connect_github", return_value=other),
+            patch.object(tracker, "connect_jira", return_value=other),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            code = tracker.main(
+                ["sync", "--config", CONFIG_PATH],
+                env=env,
+                client=other,
+                now=NOW,
+            )
+        self.assertEqual(code, 0)
 
     def test_a_matching_child_confirms_a_mixed_set(self):
         config = tracker.load_config(CONFIG_PATH)
@@ -977,10 +1446,42 @@ class AdvisoryTrackerTests(unittest.TestCase):
         self.assertIn("This epic groups security advisories for snapd.", text)
         self.assertIn("Each child card tracks one advisory.", text)
         self.assertIn("Last updated 2026-11-12 15:00 UTC.", text)
+        self.assertIn("Run summary", text)
+        self.assertIn("Severity", text)
+        self.assertIn("Age", text)
+        self.assertIn("11d", text)
         self.assertIn(EMBER, text)
         link = description["content"][3]["content"][1]["marks"][0]["attrs"]["href"]
         self.assertEqual(link, RUN_LINK)
+        self.assertEqual(
+            description["content"][3]["content"][1]["text"],
+            "Run summary",
+        )
         self.assertEqual(description["content"][4]["type"], "table")
+        table = description["content"][4]
+        group = table["content"][0]["content"]
+        self.assertEqual(group[0]["attrs"]["colspan"], 4)
+        self.assertEqual(group[1]["attrs"]["colspan"], 3)
+        self.assertEqual(adf_row_texts(table["content"][0]), ["Github", "Jira"])
+        self.assertEqual(
+            adf_cell_hrefs(group[0]),
+            [ADVISORIES_URL],
+        )
+        self.assertEqual(
+            adf_cell_hrefs(group[1]),
+            [f"https://warthogs.atlassian.net/browse/{PARENT}"],
+        )
+        self.assertEqual(
+            adf_row_texts(table["content"][1]),
+            list(tracker.TABLE_HEADERS),
+        )
+        self.assertNotIn("attrs", group[0]["content"][0])
+        self.assertNotIn("attrs", group[1]["content"][0])
+        data_cells = table["content"][2]["content"]
+        self.assertEqual(
+            adf_cell_hrefs(data_cells[0]),
+            [f"{ADVISORIES_URL}/{EMBER}"],
+        )
         run(client, command="summary")
         again = client.parent_issue["fields"]["description"]["content"]
         self.assertEqual(
@@ -1008,7 +1509,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
             any("description" in fields for _key, fields in client.edits)
         )
 
-    def test_summary_is_read_only(self):
+    def test_cli_summary_does_not_create_or_notify(self):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
         client = FakeClient([advisory], [anchor()])
         report = run(client, command="summary")
@@ -1016,6 +1517,141 @@ class AdvisoryTrackerTests(unittest.TestCase):
         self.assertEqual(report.advisories[0].action, "untracked")
         self.assertEqual(created_fields(client), [])
         self.assertEqual(mattermost_texts(client), [])
+
+    def test_dispatched_summary_creates_and_notifies_at_the_sync_point(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient([advisory], [anchor()])
+        report = run(
+            client,
+            command="summary",
+            env=environment(GITHUB_EVENT_NAME="workflow_dispatch"),
+        )
+        self.assertEqual(report.mode, "summary")
+        self.assertEqual(report.advisories[0].action, "created")
+        self.assertEqual(len(created_fields(client)), 1)
+        self.assertEqual(len(mattermost_texts(client)), 1)
+
+    def test_scheduled_summary_create_without_notify_does_not_post(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient([advisory], [anchor()])
+        client.parent_issue = jira_issue(
+            PARENT, "snapd security advisories", "To Do", issue_type="Epic", parent=None
+        )
+        original = client.parent_issue["fields"]["description"]
+        report = run(
+            client,
+            command="summary",
+            env=environment(
+                GITHUB_EVENT_NAME="schedule",
+                ADVISORY_TRACKER_NOTIFY="false",
+            ),
+        )
+        self.assertEqual(report.advisories[0].action, "created")
+        self.assertEqual(len(created_fields(client)), 1)
+        self.assertEqual(mattermost_texts(client), [])
+        self.assertEqual(report.advisories[0].notifications, ["not notified"])
+        self.assertNotEqual(client.parent_issue["fields"]["description"], original)
+        self.assertTrue(
+            any("description" in fields for _key, fields in client.edits)
+        )
+
+    def test_scheduled_summary_notify_without_create_does_not_write_jira(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient([advisory], [anchor()])
+        client.parent_issue = jira_issue(
+            PARENT, "snapd security advisories", "To Do", issue_type="Epic", parent=None
+        )
+        original = client.parent_issue["fields"]["description"]
+        report = run(
+            client,
+            command="summary",
+            env=environment(
+                GITHUB_EVENT_NAME="schedule",
+                ADVISORY_TRACKER_CREATE="false",
+                ADVISORY_TRACKER_NOTIFY="true",
+            ),
+        )
+        self.assertEqual(report.advisories[0].action, "not created")
+        self.assertIsNone(report.advisories[0].error)
+        self.assertEqual(report.errors, [])
+        self.assertEqual(created_fields(client), [])
+        self.assertEqual(mattermost_texts(client), [NOT_CREATED_CREATE_OFF_TEXT])
+        self.assertIn("notified", report.advisories[0].notifications)
+        self.assertIn(
+            "<td>not created; notified</td>",
+            tracker.render_markdown(report),
+        )
+        self.assertEqual(client.parent_issue["fields"]["description"], original)
+        self.assertFalse(
+            any("description" in fields for _key, fields in client.edits)
+        )
+
+    def test_scheduled_summary_notify_without_create_skips_confirmation_failure(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        task = jira_issue(
+            "SNAPDENG-10", "Quiet Lantern", "Triage", QUIET, issue_type="Task"
+        )
+        client = FakeClient([advisory], [task])
+        env = environment(
+            GITHUB_EVENT_NAME="schedule",
+            ADVISORY_TRACKER_CREATE="false",
+            ADVISORY_TRACKER_NOTIFY="true",
+        )
+        report = run(client, command="summary", env=env)
+        self.assertIn("does not match child issue type Task", report.confirmation_error)
+        self.assertEqual(report.advisories[0].action, "not created")
+        self.assertIsNone(report.advisories[0].error)
+        self.assertEqual(report.errors, [])
+        self.assertEqual(created_fields(client), [])
+        self.assertEqual(mattermost_texts(client), [NOT_CREATED_CREATE_OFF_TEXT])
+        markdown = tracker.render_markdown(report)
+        self.assertNotIn("Confirmation:", markdown)
+        self.assertIn("Permissions:", markdown)
+        other = FakeClient([advisory], [task])
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            patch.object(tracker, "connect_github", return_value=other),
+            patch.object(tracker, "connect_jira", return_value=other),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            code = tracker.main(
+                ["summary", "--config", CONFIG_PATH],
+                env=env,
+                client=other,
+                now=NOW,
+            )
+        self.assertEqual(code, 0)
+
+    def test_scheduled_summary_without_permissions_does_not_write(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient([advisory], [anchor()])
+        client.parent_issue = jira_issue(
+            PARENT, "snapd security advisories", "To Do", issue_type="Epic", parent=None
+        )
+        original = client.parent_issue["fields"]["description"]
+        report = run(
+            client,
+            command="summary",
+            env=environment(
+                GITHUB_EVENT_NAME="schedule",
+                ADVISORY_TRACKER_CREATE="false",
+                ADVISORY_TRACKER_NOTIFY="false",
+            ),
+        )
+        self.assertEqual(report.advisories[0].action, "not created")
+        self.assertEqual(created_fields(client), [])
+        self.assertEqual(mattermost_texts(client), [])
+        self.assertIn("not notified", report.advisories[0].notifications)
+        self.assertIn(
+            "<td>not created; not notified</td>",
+            tracker.render_markdown(report),
+        )
+        self.assertEqual(client.parent_issue["fields"]["description"], original)
+        self.assertFalse(
+            any("description" in fields for _key, fields in client.edits)
+        )
 
     def test_summary_omits_settled_advisories_without_an_error(self):
         published = sample_advisory(EMBER, "done (Ember Falcon)", state="published")
@@ -1026,6 +1662,156 @@ class AdvisoryTrackerTests(unittest.TestCase):
         self.assertNotIn(EMBER, text)
         self.assertIn(WILLOW, text)
         self.assertIn("omitted_advisories", text)
+        self.assertNotIn('"mode"', text)
+
+    def test_empty_summary_table_shows_placeholder(self):
+        published = sample_advisory(EMBER, "done (Ember Falcon)", state="published")
+        client = FakeClient([published], [anchor()])
+        report = run(client, command="summary")
+        markdown = tracker.render_markdown(report, omit_settled=True, updated=NOW)
+        self.assertIn("No open advisories", markdown)
+        table = tracker.tracking_section(report, NOW, None)[2]
+        self.assertEqual(adf_row_texts(table["content"][2])[-1], "No open advisories")
+
+    def test_summary_table_includes_severity_and_age(self):
+        advisory = sample_advisory(EMBER, "open (Ember Falcon)")
+        client = FakeClient([advisory], [anchor()])
+        report = run(client, command="summary")
+        markdown = tracker.render_markdown(report, omit_settled=True, updated=NOW)
+        self.assertNotIn("Mode:", markdown)
+        self.assertNotIn("Parent:", markdown)
+        self.assertIn("Permissions:", markdown)
+        self.assertNotIn("Confirmation:", markdown)
+        self.assertNotIn("child issue type matches", markdown)
+        self.assertNotIn("Last updated", markdown)
+        self.assertNotIn("Run summary", markdown)
+        self.assertIn('colspan="4"', markdown)
+        self.assertIn('colspan="3"', markdown)
+        self.assertIn('style="text-align:center"', markdown)
+        self.assertIn(f'<a href="{ADVISORIES_URL}">Github</a>', markdown)
+        self.assertIn(
+            f'<a href="https://warthogs.atlassian.net/browse/{PARENT}">Jira</a>',
+            markdown,
+        )
+        self.assertIn("<th>Advisory</th>", markdown)
+        self.assertIn("<th>Severity</th>", markdown)
+        self.assertIn(
+            f'Ember Falcon <a href="{ADVISORIES_URL}/{EMBER}">{EMBER}</a>',
+            markdown,
+        )
+        self.assertIn("<td>medium</td>", markdown)
+        self.assertIn("<td>11d</td>", markdown)
+        payload = json.loads(tracker.render_json(report, updated=NOW))
+        self.assertNotIn("mode", payload)
+        self.assertNotIn("priority", payload["advisories"][0])
+        self.assertEqual(payload["advisories"][0]["created"], "2026-11-01")
+        self.assertEqual(payload["advisories"][0]["severity"], "medium")
+        self.assertEqual(payload["advisories"][0]["age"], "11d")
+
+    def test_summary_table_orders_by_severity_then_oldest_age(self):
+        advisories = [
+            sample_advisory(
+                QUIET,
+                "c (Calm Mink)",
+                severity="high",
+                created_at="2026-09-01T00:00:00Z",
+            ),
+            sample_advisory(
+                WILLOW,
+                "b (Quiet Willow)",
+                severity="critical",
+                created_at="2026-11-10T00:00:00Z",
+            ),
+            sample_advisory(
+                EMBER,
+                "a (Ember Falcon)",
+                severity="critical",
+                created_at="2026-10-01T00:00:00Z",
+            ),
+        ]
+        client = FakeClient(advisories, [anchor()])
+        report = run(client, command="summary")
+        self.assertEqual(
+            [row.ghsa_id for row in report.advisories], [QUIET, WILLOW, EMBER]
+        )
+        ranked = tracker.ranked_advisories(report, omit_settled=True)
+        self.assertEqual([row.ghsa_id for row in ranked], [EMBER, WILLOW, QUIET])
+        markdown = tracker.render_markdown(report, omit_settled=True, updated=NOW)
+        self.assertLess(markdown.index(EMBER), markdown.index(WILLOW))
+        self.assertLess(markdown.index(WILLOW), markdown.index(QUIET))
+        self.assertIn(
+            f'Ember Falcon <a href="{ADVISORIES_URL}/{EMBER}">{EMBER}</a>',
+            markdown,
+        )
+        self.assertIn("<td>critical</td>", markdown)
+        self.assertIn("<td>42d</td>", markdown)
+        self.assertIn("<td>2d</td>", markdown)
+        self.assertIn("<td>high</td>", markdown)
+        self.assertIn("<td>72d</td>", markdown)
+        table = tracker.tracking_section(report, NOW, RUN_LINK)[2]
+        self.assertEqual(adf_row_texts(table["content"][0]), ["Github", "Jira"])
+        self.assertEqual(
+            adf_row_texts(table["content"][1]),
+            list(tracker.TABLE_HEADERS),
+        )
+        self.assertEqual(
+            [adf_row_texts(row)[0] for row in table["content"][2:]],
+            [
+                f"Ember Falcon {EMBER}",
+                f"Quiet Willow {WILLOW}",
+                f"Calm Mink {QUIET}",
+            ],
+        )
+        self.assertEqual(
+            [adf_row_texts(row)[1] for row in table["content"][2:]],
+            ["critical", "critical", "high"],
+        )
+        self.assertEqual(
+            adf_cell_hrefs(table["content"][2]["content"][0]),
+            [f"{ADVISORIES_URL}/{EMBER}"],
+        )
+
+    def test_missing_created_at_leaves_age_empty_and_sorts_last(self):
+        missing = sample_advisory(
+            WILLOW, "b (Quiet Willow)", severity="medium", created_at=None
+        )
+        invalid = sample_advisory(
+            EMBER, "a (Ember Falcon)", severity="medium", created_at="not-a-date"
+        )
+        dated = sample_advisory(
+            QUIET,
+            "c (Calm Mink)",
+            severity="medium",
+            created_at="2026-11-01T00:00:00Z",
+        )
+        client = FakeClient([missing, invalid, dated], [anchor()])
+        report = run(client, command="summary")
+        self.assertEqual(report.advisories[0].created, None)
+        self.assertEqual(report.advisories[1].created, None)
+        ranked = tracker.ranked_advisories(report, omit_settled=True)
+        self.assertEqual(
+            [row.ghsa_id for row in ranked], [QUIET, WILLOW, EMBER]
+        )
+        markdown = tracker.render_markdown(report, omit_settled=True, updated=NOW)
+        self.assertIn("<td>medium</td>", markdown)
+        self.assertIn("<td>11d</td>", markdown)
+        self.assertIn(
+            f'Calm Mink <a href="{ADVISORIES_URL}/{QUIET}">{QUIET}</a>',
+            markdown,
+        )
+        payload = json.loads(tracker.render_json(report, updated=NOW))
+        by_id = {row["ghsa_id"]: row for row in payload["advisories"]}
+        self.assertEqual(by_id[QUIET]["created"], "2026-11-01")
+        self.assertEqual(by_id[QUIET]["age"], "11d")
+        self.assertIsNone(by_id[WILLOW]["created"])
+        self.assertEqual(by_id[WILLOW]["age"], "")
+        self.assertIsNone(by_id[EMBER]["created"])
+        self.assertEqual(by_id[EMBER]["age"], "")
+        table = tracker.tracking_section(report, NOW, None)[2]
+        cells = [adf_row_texts(row) for row in table["content"][2:]]
+        self.assertEqual(cells[0][2], "11d")
+        self.assertEqual(cells[1][2], "-")
+        self.assertEqual(cells[2][2], "-")
 
     def test_choose_codename_skips_existing_names(self):
         used = {"keen yak"}
@@ -1043,7 +1829,11 @@ class AdvisoryTrackerTests(unittest.TestCase):
         self.assertEqual(advisory["summary"], "pins a map (Lively Willow)")
         self.assertEqual(report.advisories[0].codename, "Lively Willow")
         text = mattermost_texts(client)[0]
-        self.assertIn("Jira ticket created: SNAPDENG-500", text)
+        self.assertIn(
+            "Jira ticket created: [SNAPDENG-500]"
+            "(https://warthogs.atlassian.net/browse/SNAPDENG-500)",
+            text,
+        )
 
     def test_failed_advisory_rename_is_retried_without_a_second_ticket(self):
         advisory = sample_advisory(EMBER, "pins a map")
@@ -1058,6 +1848,19 @@ class AdvisoryTrackerTests(unittest.TestCase):
         self.assertEqual(len(created_fields(client)), 1)
         self.assertEqual(again.advisories[0].action, "tracked")
         self.assertEqual(advisory["summary"], "pins a map (Keen Yak)")
+
+    def test_create_off_records_not_renamed_for_a_tracked_rename(self):
+        advisory = sample_advisory(EMBER, "pins a map")
+        client = FakeClient(
+            [advisory],
+            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Triage", EMBER)],
+        )
+        report = run(client, env=environment(ADVISORY_TRACKER_CREATE="false"))
+        self.assertEqual(report.advisories[0].action, "tracked")
+        self.assertEqual(report.advisories[0].notifications, ["not renamed"])
+        self.assertEqual(advisory["summary"], "pins a map")
+        self.assertEqual(created_fields(client), [])
+        self.assertEqual(client.edits, [])
 
     def test_missing_ghsa_id_creates_nothing(self):
         advisory = sample_advisory("not-a-ghsa", "pins a map (Ember Falcon)")
@@ -1083,62 +1886,8 @@ class AdvisoryTrackerTests(unittest.TestCase):
         client = FakeClient([advisory], [anchor()])
         report = run(client, env=environment(ADVISORY_TRACKER_NOTIFY="false"))
         self.assertEqual(report.advisories[0].action, "not_ready")
-        self.assertIn(
-            "notify disabled not_created", report.advisories[0].notifications
-        )
+        self.assertIn("not notified", report.advisories[0].notifications)
         self.assertEqual(mattermost_texts(client), [])
-
-    def test_resolve_mode_uses_create_and_notify_only(self):
-        self.assertEqual(
-            tracker.resolve_mode(
-                {"GITHUB_EVENT_NAME": "schedule", "ADVISORY_TRACKER_CREATE": "true"}
-            ),
-            "apply",
-        )
-        self.assertEqual(
-            tracker.resolve_mode({"GITHUB_EVENT_NAME": "schedule"}),
-            "skip",
-        )
-        self.assertEqual(
-            tracker.resolve_mode(
-                {
-                    "GITHUB_EVENT_NAME": "workflow_dispatch",
-                    "INPUT_ACTION": "sync",
-                    "INPUT_DRY_RUN": "true",
-                    "INPUT_APPLY": "true",
-                }
-            ),
-            "dry-run",
-        )
-        self.assertEqual(
-            tracker.resolve_mode(
-                {
-                    "GITHUB_EVENT_NAME": "workflow_dispatch",
-                    "INPUT_ACTION": "summary",
-                    "INPUT_DRY_RUN": "true",
-                }
-            ),
-            "summary-dry-run",
-        )
-        self.assertEqual(
-            tracker.resolve_mode(
-                {
-                    "GITHUB_EVENT_NAME": "repository_dispatch",
-                    "PAYLOAD_ACTION": "summary",
-                    "PAYLOAD_DRY_RUN": "true",
-                }
-            ),
-            "summary-dry-run",
-        )
-        self.assertEqual(
-            tracker.resolve_mode(
-                {
-                    "GITHUB_EVENT_NAME": "workflow_dispatch",
-                    "INPUT_ACTION": "summary",
-                }
-            ),
-            "summary",
-        )
 
     def test_summary_dry_run_leaves_the_parent_description(self):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")

@@ -103,8 +103,42 @@ EOF
     # We change the service configuration so reload and restart
     # the units to get them applied (if requested)
     systemctl daemon-reload
-    if [ "$restart" = true ]
-    then systemctl restart snapd.service
+    if [ "$restart" = true ]; then 
+        systemctl restart snapd.service
+    fi
+}
+
+setup_snapd_pkgproxy() {
+    if [ "${USE_PKGPROXY:-}" != true ] || [ -z "${PKGPROXY_URL:-}" ]; then
+        return
+    fi
+
+    # Make snapd download through pkgproxy, with a drop-in for its service.
+    mkdir -p /etc/systemd/system/snapd.service.d
+    cat <<EOF > /etc/systemd/system/snapd.service.d/pkgproxy.conf
+[Service]
+Environment=SNAPPY_FORCE_API_URL=$PKGPROXY_URL
+EOF
+
+    # Restart snapd to apply it, where snapd is installed.
+    systemctl daemon-reload
+    systemctl restart snapd.service
+}
+
+setup_apt_pkgproxy() {
+    if [ "${USE_PKGPROXY:-}" != true ] || [ -z "${PKGPROXY_URL:-}" ]; then
+        return
+    elif ! command -v apt-get >/dev/null 2>&1; then
+        echo 'pkgproxyctl setup apt: there is no apt on this machine, nothing to do' >&2
+        return
+    else
+        # Only where there is apt: elsewhere there is nothing to set up.
+        [ "$(id -u)" = 0 ] || echo 'pkgproxyctl setup apt: run this as root, e.g. by piping it to sudo sh' >&2
+        # Make apt download packages through pkgproxy.
+        mkdir -p /etc/apt/apt.conf.d &&
+        echo "Acquire::http::Proxy \"$PKGPROXY_URL\";" > /etc/apt/apt.conf.d/99pkgproxy &&
+        # An apt older than 3.1.3 can hang while pkgproxy is offline: make it retry at once.
+        if dpkg --compare-versions "$(dpkg-query -W -f='${Version}' apt)" lt 3.1.3; then echo 'Acquire::Retries::Delay "false";' >> /etc/apt/apt.conf.d/99pkgproxy; fi
     fi
 }
 
@@ -577,6 +611,8 @@ prepare_classic() {
     # The installation of the snap will restart the service, no need to restart
     # it here too. Otherwise we end up hitting systemd restart limit.
     setup_snapd_proxy false
+    setup_snapd_pkgproxy
+    setup_apt_pkgproxy
 
     build_dir="$SNAPD_WORK_DIR/snapd_snap_for_classic"
     rm -rf "$build_dir"
@@ -617,7 +653,7 @@ prepare_classic() {
         # shellcheck disable=SC2086
         cache_snaps core core18 ${PRE_CACHE_SNAPS}
         if os.query is-pc-amd64; then
-            cache_snaps core20
+            cache_snaps core20 core24
         fi
 
         # now use parameterized core channel (defaults to edge) instead
@@ -1542,6 +1578,7 @@ prepare_ubuntu_core() {
     retry -n 10 --wait 1 sh -c 'systemctl is-active snapd snapd.socket'
 
     setup_snapd_proxy true
+    setup_snapd_pkgproxy
 
     disable_journald_rate_limiting
     disable_journald_start_limiting
@@ -1607,7 +1644,7 @@ prepare_ubuntu_core() {
             snap list
             exit 1
         fi
-        cache_snaps core
+        cache_snaps core core24
         if os.query is-core18; then
             cache_snaps test-snapd-sh-core18
         fi

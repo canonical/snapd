@@ -96,13 +96,25 @@ jobs:
     steps:
 
     - name: Verify inputs
+      env:
+        BACKEND: ${{ inputs.backend }}
+        SYSTEMS: ${{ inputs.systems }}
       run: |
-          if [ -z "${{ inputs.backend }}" ]; then
+          if [ -z "$BACKEND" ]; then
             echo "You must specify a backend."
             exit 1
           fi
-          if [ -z "${{ inputs.systems }}" ]; then
+          if [ -z "$SYSTEMS" ]; then
             echo "You must specify a value for systems. If you want to run all, specify ALL. If you want to run none, specify NONE."
+            exit 1
+          fi
+          # Each garden system runs on its own runner, so a garden job must
+          # target exactly one system. ALL and NONE are rejected as well: they
+          # produce backend-only selectors (e.g. garden:tests/...), which would
+          # run every garden system on the same runner. Split multi-system
+          # entries in data-non-fundamental-systems.json instead.
+          if [ "$BACKEND" = "garden" ] && { [ "$SYSTEMS" = "ALL" ] || [ "$SYSTEMS" = "NONE" ] || [ "$(wc -w <<< "$SYSTEMS")" -ne 1 ]; }; then
+            echo "The garden backend requires exactly one system per job (got: '$SYSTEMS'). Split the entry in data-non-fundamental-systems.json."
             exit 1
           fi
 
@@ -129,6 +141,26 @@ jobs:
           for env in ${{ inputs.spread-env }}; do
             echo "$env" >> $GITHUB_ENV
           done
+
+    - name: Set pkgproxy usage
+      run: |
+          # Non-self-hosted runners cannot reach the enterprise store
+          # e.g. gargen executions
+          if [ "${{ runner.environment }}" != "self-hosted" ]; then
+            echo "SPREAD_USE_PKGPROXY=false" >> "$GITHUB_ENV"
+            echo "Not using pkgproxy in the following execution"
+            exit 0
+          fi
+
+          # Determine pkgproxy usage probability from remote file
+          prob=$(curl -sf https://storage.googleapis.com/snapd-spread-tests/snapd-tests/ci/pkgproxy-usage.txt || echo "0")
+          if awk "BEGIN{srand(); exit(rand() < $prob ? 0 : 1)}"; then
+            echo "SPREAD_USE_PKGPROXY=true" >> "$GITHUB_ENV"
+            echo "Using pkgproxy in the following tests execution"
+          else
+            echo "SPREAD_USE_PKGPROXY=false" >> "$GITHUB_ENV"
+            echo "Not using pkgproxy in the following tests execution"
+          fi
 
     - name: Set PR labels as environment variables
       if: ${{ github.event.pull_request.number }}
