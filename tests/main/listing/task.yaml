@@ -52,13 +52,13 @@ execute: |
 
     elif [ "$SPREAD_BACKEND" = "external" ] || [ "$SPREAD_BACKEND" = "testflinger" ]; then
         if os.query is-core16; then
-            echo "On the external/testflinger device the core snap tested could be in any track"
-            TRACKING="(latest/)?(edge|beta|candidate|stable)"
+            echo "On the external/testflinger device the core snap tested could be in any track or branch"
+            TRACKING="(latest/)?(edge|beta|candidate|stable)(/[-[:alnum:]]+)?"
         else
-            echo "On the external/testflinger device the snapd snap tested could be in any track"
+            echo "On the external/testflinger device the snapd snap tested could be in any track or branch"
             NAME=snapd
             VERSION=$SNAPD_GIT_VERSION
-            TRACKING="(latest/)?(edge|beta|candidate|stable)"
+            TRACKING="(latest/)?(edge|beta|candidate|stable)(/[-[:alnum:]]+)?"
             NOTES=snapd
         fi
 
