@@ -7,6 +7,8 @@ details: |
     - installing a snap and some components for another snap (that is already installed)
     - failing to install a snap and some components for another snap (that is not installed)
     - installing multiple components for different snaps
+    - installing multiple components with install hooks for already installed snaps,
+      verifying shared profile setup and retained hook profiles (LP: #2178353)
 
 systems: [ubuntu-16.04-64, ubuntu-18.04-64, ubuntu-2*, ubuntu-core-*, fedora-*]
 
@@ -40,12 +42,23 @@ execute: |
   not snap run test-snap-two comp-three
   not snap run test-snap-two comp-four
 
-  # install only the components
-  snap install --dangerous \
+  # Install only the components, including multiple components for each snap.
+  change_id=$(snap install --no-wait --dangerous \
       ./test-snap-one+comp-one_1.0.comp \
       ./test-snap-one+comp-two_1.0.comp \
       ./test-snap-two+comp-three_1.0.comp \
-      ./test-snap-two+comp-four_1.0.comp
+      ./test-snap-two+comp-four_1.0.comp)
+  snap watch "$change_id"
+
+  # Verify there is one shared profile setup task per snap (LP: #2178353).
+  snap debug api "/v2/changes/$change_id" |
+      gojq -e '[.result.tasks[] | select(.kind == "setup-profiles")] | length == 2'
+  for component in test-snap-one+comp-one test-snap-one+comp-two test-snap-two+comp-three test-snap-two+comp-four; do
+      owner=${component%+*}
+      name=${component#*+}
+      test -f "/var/snap/$owner/current/$name-installed"
+      test -f "/var/lib/snapd/seccomp/bpf/snap.$component.hook.install.bin2"
+  done
   snap run test-snap-one comp-one
   snap run test-snap-one comp-two
   snap run test-snap-two comp-three

@@ -1,0 +1,3 @@
+#!/bin/sh -e
+
+touch "$SNAP_DATA/${SNAP_COMPONENT_NAME#*+}-installed"
