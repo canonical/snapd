@@ -741,15 +741,12 @@ ptrace (read, trace) peer=unconfined,
 # TODO: When we drop support for executing other snaps from devmode snaps (or 
 # when the AppArmor parser bugs are fixed) this can go back to the much simpler
 # rule:
-# /** rwlix,
+# /** rwklix,
 # but until then we need this set of rules to avoid exec transition conflicts.
 # See also the comment above the "change_profile unsafe /** -> docker-default," 
 # rule for more context.
 # below are auto-generated rules using GenerateAAREExclusionPatterns
-###EXCL{<> rwlix,:/snap/snapd/*/usr/lib/snapd/snap-confine,/snap/core/*/usr/lib/snapd/snap-confine}###
-
-# Stacked containers lock files anywhere in their own filesystem.
-/** k,
+###EXCL{<> rwklix,:/snap/snapd/*/usr/lib/snapd/snap-confine,/snap/core/*/usr/lib/snapd/snap-confine}###
 `
 
 const dockerSupportPrivilegedSecComp = `
@@ -846,7 +843,7 @@ func (iface *dockerSupportInterface) AppArmorConnectedPlug(spec *apparmor.Specif
 			},
 			&apparmor_sandbox.AAREExclusionPatternsOptions{
 				Prefix: "",
-				Suffix: " rwlix,",
+				Suffix: " rwklix,",
 			},
 		)
 		if err != nil {
