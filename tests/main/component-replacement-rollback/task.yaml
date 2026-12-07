@@ -1,0 +1,41 @@
+summary: Restore component hook profiles after replacement rollback
+
+details: |
+  Replacing a component unlinks its old revision before generating security
+  profiles. If the replacement fails, profile undo runs before the old revision
+  is relinked. Verify that it restores the old revision's hook profiles even
+  though that component is temporarily absent from installed state.
+
+  The old component has a remove hook, while the replacement has only a failing
+  post-refresh hook. Removing the restored component proves that the old hook
+  can execute under confinement after rollback.
+
+execute: |
+  snap pack snap
+  snap pack old-component
+  snap pack new-component
+  snap install --dangerous ./test-snap-component-rollback_1.0_all.snap
+  tests.cleanup defer snap remove --purge test-snap-component-rollback
+  snap install --dangerous ./test-snap-component-rollback+comp_1.0.comp
+
+  profile=snap.test-snap-component-rollback+comp.hook.remove
+  test -f "/var/lib/snapd/seccomp/bpf/$profile.bin2"
+  if snap debug sandbox-features | MATCH '^apparmor:'; then
+      test -f "/var/lib/snapd/apparmor/profiles/$profile"
+  fi
+
+  change_id=$(snap install --no-wait --dangerous ./test-snap-component-rollback+comp_2.0.comp)
+  not snap watch "$change_id" > failure.log 2>&1
+  MATCH 'intentional component replacement failure' < failure.log
+  snap debug api "/v2/changes/$change_id" |
+      gojq -e '[.result.tasks[] | select(.kind == "setup-profiles")] | length > 0 and all(.status == "Undone")'
+
+  mount_dir=$(os.paths snap-mount-dir)
+  readlink "$mount_dir/test-snap-component-rollback/components/x1/comp" | MATCH '/comp/x1$'
+  test -f "/var/lib/snapd/seccomp/bpf/$profile.bin2"
+  if snap debug sandbox-features | MATCH '^apparmor:'; then
+      test -f "/var/lib/snapd/apparmor/profiles/$profile"
+  fi
+
+  snap remove test-snap-component-rollback+comp
+  MATCH '^x1$' < /var/snap/test-snap-component-rollback/current/remove-hook-ran

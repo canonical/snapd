@@ -763,9 +763,9 @@ func (m *InterfaceManager) undoSetupProfiles(task *state.Task, tomb *tomb.Tomb) 
 			return err
 		}
 
-		// When undoing, ignore any component setup data attached to the task and
-		// regenerate profiles based on the components that are currently installed
-		// for this revision.
+		// Ignore target component setup data when undoing. Use the currently
+		// installed components, supplemented by old components awaiting relink
+		// during a component-only replacement.
 		// TODO: The relevant confinement flags (devmode, jailmode and classic)
 		// should be split out into a separate struct here to avoid passing all
 		// of snapst.Flags.
@@ -780,7 +780,12 @@ func (m *InterfaceManager) undoSetupProfiles(task *state.Task, tomb *tomb.Tomb) 
 		if err := addImplicitInterfaces(st, snapInfo); err != nil {
 			return err
 		}
-		appSet, err := appSetForSnapRevision(st, snapInfo)
+		var appSet *interfaces.SnapAppSet
+		if snapsup.ComponentExclusiveOperation {
+			appSet, err = appSetForUndoComponentProfiles(task, snapInfo)
+		} else {
+			appSet, err = appSetForSnapRevision(st, snapInfo)
+		}
 		if err != nil {
 			return err
 		}

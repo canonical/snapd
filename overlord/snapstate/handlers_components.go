@@ -72,24 +72,14 @@ func TaskComponentSetup(t *state.Task) (*ComponentSetup, *SnapSetup, error) {
 }
 
 func TaskComponentSetups(t *state.Task) ([]*ComponentSetup, error) {
-	snapSetupTask, err := snapSetupTask(t)
+	compSetupTasks, err := componentSetupTasks(t)
 	if err != nil {
 		return nil, err
 	}
 
-	var compsupTaskIDs []string
-	if err := snapSetupTask.Get("component-setup-tasks", &compsupTaskIDs); err != nil && !errors.Is(err, state.ErrNoState) {
-		return nil, err
-	}
-
 	var compsups []*ComponentSetup
-	for _, id := range compsupTaskIDs {
-		ts := t.State().Task(id)
-		if ts == nil {
-			return nil, fmt.Errorf("internal error: unable to find component-setup task %q", id)
-		}
-
-		compsup, _, err := TaskComponentSetup(ts)
+	for _, compSetupTask := range compSetupTasks {
+		compsup, _, err := TaskComponentSetup(compSetupTask)
 		if err != nil {
 			return nil, err
 		}
@@ -110,6 +100,80 @@ func compSetupAndState(t *state.Task) (*ComponentSetup, *SnapSetup, *SnapState, 
 		return nil, nil, nil, err
 	}
 	return csup, ssup, &snapst, nil
+}
+
+// ComponentsAwaitingRelink is used when undoing a setup-profiles task for a
+// component-only operation. It returns old components whose unlink tasks will
+// be undone after that profile task, following its singular or batch component
+// setup references and reading the metadata saved by unlink-current-component.
+// The caller must hold the state lock and call this during profile undo; the
+// component setup and unlink tasks must share the profile task's lane.
+func ComponentsAwaitingRelink(setupProfilesTask *state.Task) ([]*sequence.ComponentState, error) {
+	snapsup, err := TaskSnapSetup(setupProfilesTask)
+	if err != nil {
+		return nil, err
+	}
+	if !snapsup.ComponentExclusiveOperation {
+		return nil, fmt.Errorf("internal error: cannot find components awaiting relink for a non-component-only operation")
+	}
+
+	var compSetupTasks []*state.Task
+	switch {
+	case setupProfilesTask.Has("component-setup") || setupProfilesTask.Has("component-setup-task"):
+		// Resolve the setup-owning task for a singular component operation.
+		compSetupTask, err := componentSetupTask(setupProfilesTask)
+		if err != nil {
+			return nil, err
+		}
+		compSetupTasks = append(compSetupTasks, compSetupTask)
+	default:
+		// Resolve the snap setup-owning task containing the batch references.
+		compSetupTasks, err = componentSetupTasks(setupProfilesTask)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	// The referenced components share the profile task's lane, and their
+	// unlinks complete before profile setup. Reverse dependency ordering means
+	// those unlinks have not yet been undone when profile undo runs, so their
+	// saved old components still await relink. No status lookup is needed.
+	var components []*sequence.ComponentState
+	for _, compSetupTask := range compSetupTasks {
+		var old sequence.ComponentState
+		err := compSetupTask.Get("unlinked-component", &old)
+		if errors.Is(err, state.ErrNoState) {
+			// A newly added component has no old revision to restore.
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		components = append(components, &old)
+	}
+	return components, nil
+}
+
+// componentSetupTasks returns the component setup tasks referenced by t's
+// snap setup-owning task.
+func componentSetupTasks(t *state.Task) ([]*state.Task, error) {
+	snapsupTask, err := snapSetupTask(t)
+	if err != nil {
+		return nil, err
+	}
+	var compSetupTaskIDs []string
+	if err := snapsupTask.Get("component-setup-tasks", &compSetupTaskIDs); err != nil && !errors.Is(err, state.ErrNoState) {
+		return nil, err
+	}
+	var compSetupTasks []*state.Task
+	for _, id := range compSetupTaskIDs {
+		compSetupTask := t.State().Task(id)
+		if compSetupTask == nil {
+			return nil, fmt.Errorf("internal error: unable to find component-setup task %q", id)
+		}
+		compSetupTasks = append(compSetupTasks, compSetupTask)
+	}
+	return compSetupTasks, nil
 }
 
 // componentSetupTask returns the task that contains the ComponentSetup

@@ -66,6 +66,7 @@ import (
 	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/snap/snaptest"
 	"github.com/snapcore/snapd/snapdenv"
+	"github.com/snapcore/snapd/strutil"
 	"github.com/snapcore/snapd/testutil"
 	"github.com/snapcore/snapd/timings"
 )
@@ -2491,6 +2492,58 @@ func (s *interfaceManagerSuite) mockLinkComponent(c *C) {
 		return nil
 	})
 
+}
+
+func (s *interfaceManagerSuite) mockUnlinkCurrentComponent(c *C) {
+	s.o.TaskRunner().AddHandler("unlink-current-component", func(task *state.Task, _ *tomb.Tomb) error {
+		s.state.Lock()
+		defer s.state.Unlock()
+		compsup, snapsup, err := snapstate.TaskComponentSetup(task)
+		if err != nil {
+			return err
+		}
+		var setupID string
+		if err := task.Get("component-setup-task", &setupID); err != nil {
+			return err
+		}
+		setup := s.state.Task(setupID)
+		c.Assert(setup, NotNil)
+		var snapst snapstate.SnapState
+		if err := snapstate.Get(s.state, snapsup.InstanceName(), &snapst); err != nil {
+			return err
+		}
+		old := snapst.Sequence.RemoveComponentForRevision(snapst.Current, compsup.CompSideInfo.Component)
+		c.Assert(old, NotNil)
+		setup.Set("unlinked-component", old)
+		snapstate.Set(s.state, snapsup.InstanceName(), &snapst)
+		return nil
+	}, func(task *state.Task, _ *tomb.Tomb) error {
+		s.state.Lock()
+		defer s.state.Unlock()
+		snapsup, err := snapstate.TaskSnapSetup(task)
+		if err != nil {
+			return err
+		}
+		var setupID string
+		if err := task.Get("component-setup-task", &setupID); err != nil {
+			return err
+		}
+		setup := s.state.Task(setupID)
+		c.Assert(setup, NotNil)
+		var old sequence.ComponentState
+		if err := setup.Get("unlinked-component", &old); err != nil {
+			return err
+		}
+		var snapst snapstate.SnapState
+		if err := snapstate.Get(s.state, snapsup.InstanceName(), &snapst); err != nil {
+			return err
+		}
+		if err := snapst.Sequence.AddComponentForRevision(snapst.Current, &old); err != nil {
+			return err
+		}
+		snapstate.Set(s.state, snapsup.InstanceName(), &snapst)
+		return nil
+	})
 }
 
 func (s *interfaceManagerSuite) addSetupSnapSecurityChangeFromComponent(c *C, snapsup *snapstate.SnapSetup, compsup *snapstate.ComponentSetup) *state.Change {
@@ -6806,6 +6859,207 @@ func (s *interfaceManagerSuite) TestUndoSetupProfilesOnInstall(c *C) {
 	var snapst snapstate.SnapState
 	err := snapstate.Get(s.state, "snap", &snapst)
 	c.Assert(err, testutil.ErrorIs, state.ErrNoState)
+}
+
+func (s *interfaceManagerSuite) TestAppSetForUndoComponentProfilesDeduplicatesSameRevision(c *C) {
+	info := s.mockSnap(c, sampleSnapWithComponentsYaml)
+	s.mockComponentForSnap(c, "comp1", sampleComponentYaml, info)
+
+	s.state.Lock()
+	defer s.state.Unlock()
+	oldRevision := snap.R(1)
+	profiles := s.setupComponentProfilesUndoWithInstalledComponent(info, oldRevision)
+	// The installed and saved old revisions match, so include the component once.
+	appSet, err := ifacestate.AppSetForUndoComponentProfiles(profiles, info)
+	c.Assert(err, IsNil)
+	c.Assert(appSet.Components(), HasLen, 1)
+	c.Check(appSet.Components()[0].Revision, Equals, snap.R(1))
+}
+
+func (s *interfaceManagerSuite) TestAppSetForUndoComponentProfilesRejectsConflictingRevision(c *C) {
+	info := s.mockSnap(c, sampleSnapWithComponentsYaml)
+	s.mockComponentForSnap(c, "comp1", sampleComponentYaml, info)
+
+	s.state.Lock()
+	defer s.state.Unlock()
+	oldRevision := snap.R(3)
+	profiles := s.setupComponentProfilesUndoWithInstalledComponent(info, oldRevision)
+	// Saved revision 3 must not silently override installed revision 1.
+	_, err := ifacestate.AppSetForUndoComponentProfiles(profiles, info)
+	c.Assert(err, ErrorMatches, `internal error: cannot restore profiles for component "snap\+comp1" revision 3 while revision 1 is already included`)
+}
+
+// setupComponentProfilesUndoWithInstalledComponent builds profile undo metadata
+// for a component that is also present in installed state. The state must be locked.
+func (s *interfaceManagerSuite) setupComponentProfilesUndoWithInstalledComponent(info *snap.Info, oldRevision snap.Revision) *state.Task {
+	change := s.state.NewChange("test", "component rollback")
+	profiles := s.state.NewTask("setup-profiles", "profiles")
+	profiles.Set("snap-setup", snapstate.SnapSetup{SideInfo: &info.SideInfo, ComponentExclusiveOperation: true})
+	setup := s.state.NewTask("prepare-component", "setup")
+	ref := naming.NewComponentRef(info.SnapName(), "comp1")
+	setup.Set("component-setup", snapstate.NewComponentSetup(snap.NewComponentSideInfo(ref, snap.R(2)), snap.StandardComponent, ""))
+	profiles.Set("component-setup-task", setup.ID())
+	unlink := s.state.NewTask("unlink-current-component", "unlink")
+	unlink.Set("snap-setup-task", profiles.ID())
+	unlink.Set("component-setup-task", setup.ID())
+	unlink.SetStatus(state.UndoStatus)
+	profiles.WaitFor(unlink)
+	change.AddAll(state.NewTaskSet(setup, unlink, profiles))
+
+	setup.Set("unlinked-component", sequence.NewComponentState(snap.NewComponentSideInfo(ref, oldRevision), snap.StandardComponent))
+	return profiles
+}
+
+func (s *interfaceManagerSuite) TestUndoSetupProfilesOnDiscardedComponent(c *C) {
+	s.MockModel(c, nil)
+	info := s.mockSnap(c, sampleSnapWithComponentsYaml)
+	old := snaptest.MockComponent(c, sampleComponentYaml, info, snap.ComponentSideInfo{
+		Component: naming.NewComponentRef(info.SnapName(), "comp1"),
+		Revision:  snap.R(1),
+	})
+	s.manager(c)
+
+	// Simulate discard removing the old revision's mount before profile undo.
+	mountDir := snap.ComponentMountDir("comp1", old.Revision, info.InstanceName())
+	c.Assert(os.RemoveAll(mountDir), IsNil)
+
+	s.state.Lock()
+	change := s.state.NewChange("test", "undo profiles after component discard")
+	profiles := s.state.NewTask("setup-profiles", "restore component profiles")
+	profiles.Set("snap-setup", snapstate.SnapSetup{SideInfo: &info.SideInfo, ComponentExclusiveOperation: true})
+	profiles.Set("component-setup", snapstate.NewComponentSetup(
+		snap.NewComponentSideInfo(old.Component, snap.R(2)), snap.StandardComponent, ""))
+	profiles.Set("unlinked-component", sequence.NewComponentState(&old.ComponentSideInfo, snap.StandardComponent))
+	profiles.SetStatus(state.UndoStatus)
+	change.AddTask(profiles)
+	s.state.Unlock()
+	s.settle(c)
+
+	s.state.Lock()
+	defer s.state.Unlock()
+	c.Check(profiles.Status(), Equals, state.ErrorStatus)
+	c.Assert(change.Err(), ErrorMatches, `(?s).*`+mountDir+`/meta/component.yaml.*no such file or directory.*`)
+	c.Check(s.secBackend.SetupCalls, HasLen, 0)
+}
+
+func (s *interfaceManagerSuite) TestUndoSetupProfilesOnComponentReplacement(c *C) {
+	// comp1 exists at revision 1 beforehand and is replaced by revision 2.
+	oldComps := []string{"comp1"}
+	setupComps := []string{"comp1"}
+	s.testUndoSetupProfilesOnComponentReplacement(c, oldComps, setupComps)
+}
+
+func (s *interfaceManagerSuite) TestUndoSetupProfilesOnComponentReplacements(c *C) {
+	// Both components exist at revision 1 beforehand and are replaced by revision 2.
+	oldComps := []string{"comp1", "comp2"}
+	setupComps := []string{"comp1", "comp2"}
+	s.testUndoSetupProfilesOnComponentReplacement(c, oldComps, setupComps)
+}
+
+func (s *interfaceManagerSuite) TestUndoSetupProfilesOnComponentReplacementAndAddition(c *C) {
+	// Both components are installed at revision 2, but only comp1 exists at
+	// revision 1 beforehand: comp1 is replaced and comp2 is newly added.
+	oldComps := []string{"comp1"}
+	setupComps := []string{"comp1", "comp2"}
+	s.testUndoSetupProfilesOnComponentReplacement(c, oldComps, setupComps)
+}
+
+// oldComps lists components installed at revision 1; setupComps lists the targets
+// at revision 2. Targets absent from oldComps are new additions. comp3 remains
+// installed at revision 1 throughout the operation.
+func (s *interfaceManagerSuite) testUndoSetupProfilesOnComponentReplacement(c *C, oldComps, setupComps []string) {
+	s.MockModel(c, nil)
+	info := s.mockSnap(c, sampleSnapWithComponentsYaml)
+	s.mockComponentForSnap(c, "comp3", "component: snap+comp3\ntype: standard", info)
+	for _, name := range oldComps {
+		s.mockComponentForSnap(c, name, fmt.Sprintf("component: snap+%s\ntype: standard", name), info)
+	}
+	for _, name := range setupComps {
+		snaptest.MockComponent(c, fmt.Sprintf("component: snap+%s\ntype: standard", name), info,
+			snap.ComponentSideInfo{Revision: snap.R(2)})
+	}
+	s.manager(c)
+	s.mockLinkComponent(c)
+	s.mockUnlinkCurrentComponent(c)
+	runner := s.o.TaskRunner()
+	runner.AddHandler("mock-component-setup", func(_ *state.Task, _ *tomb.Tomb) error { return nil }, nil)
+
+	s.state.Lock()
+	defer s.state.Unlock()
+	change := s.state.NewChange("test", "replace components and undo")
+	profiles := s.state.NewTask("setup-profiles", "set up component profiles")
+	profiles.Set("snap-setup", &snapstate.SnapSetup{SideInfo: &info.SideInfo, ComponentExclusiveOperation: true})
+	change.AddTask(profiles)
+	errorTask := s.state.NewTask("error-trigger", "fail after linking replacements")
+	var setupIDs []string
+	for _, name := range setupComps {
+		setup := s.state.NewTask("mock-component-setup", "component setup")
+		setup.Set("snap-setup-task", profiles.ID())
+		setup.Set("component-setup", &snapstate.ComponentSetup{
+			CompSideInfo: snap.NewComponentSideInfo(naming.NewComponentRef(info.SnapName(), name), snap.R(2)),
+			CompType:     snap.StandardComponent,
+		})
+		change.AddTask(setup)
+		setupIDs = append(setupIDs, setup.ID())
+		beforeProfiles := setup
+		if strutil.ListContains(oldComps, name) {
+			unlink := s.state.NewTask("unlink-current-component", "unlink old component")
+			unlink.Set("snap-setup-task", profiles.ID())
+			unlink.Set("component-setup-task", setup.ID())
+			unlink.WaitFor(setup)
+			change.AddTask(unlink)
+			beforeProfiles = unlink
+		}
+		profiles.WaitFor(beforeProfiles)
+		link := s.state.NewTask("mock-link-component-n-witness", "link replacement")
+		link.Set("snap-setup-task", profiles.ID())
+		link.Set("component-setup-task", setup.ID())
+		link.WaitFor(profiles)
+		change.AddTask(link)
+		errorTask.WaitFor(link)
+	}
+	if len(setupComps) == 1 {
+		// Exercise the metadata layout used by the singular local-install API.
+		profiles.Set("component-setup-task", setupIDs[0])
+	} else {
+		profiles.Set("component-setup-tasks", setupIDs)
+	}
+	change.AddTask(errorTask)
+	func() {
+		s.state.Unlock()
+		defer s.state.Lock()
+		s.settle(c)
+	}()
+
+	c.Assert(change.Err(), ErrorMatches, "(?s).*error out.*")
+	c.Check(profiles.Status(), Equals, state.UndoneStatus)
+	c.Assert(s.secBackend.SetupCalls, HasLen, 2)
+	componentRevisions := func(appSet *interfaces.SnapAppSet) map[string]snap.Revision {
+		revisions := make(map[string]snap.Revision)
+		for _, ci := range appSet.Components() {
+			revisions[ci.Component.ComponentName] = ci.Revision
+		}
+		return revisions
+	}
+	expectedForward := map[string]snap.Revision{"comp3": snap.R(1)}
+	for _, name := range setupComps {
+		expectedForward[name] = snap.R(2)
+	}
+	expectedUndo := map[string]snap.Revision{"comp3": snap.R(1)}
+	for _, name := range oldComps {
+		expectedUndo[name] = snap.R(1)
+	}
+	c.Check(s.secBackend.SetupCalls[0].AppSet.Components(), HasLen, len(expectedForward))
+	c.Check(s.secBackend.SetupCalls[1].AppSet.Components(), HasLen, len(expectedUndo))
+	c.Check(componentRevisions(s.secBackend.SetupCalls[0].AppSet), DeepEquals, expectedForward)
+	c.Check(componentRevisions(s.secBackend.SetupCalls[1].AppSet), DeepEquals, expectedUndo)
+	var snapst snapstate.SnapState
+	c.Assert(snapstate.Get(s.state, info.InstanceName(), &snapst), IsNil)
+	restored := make(map[string]snap.Revision)
+	for _, csi := range snapst.CurrentComponentSideInfos() {
+		restored[csi.Component.ComponentName] = csi.Revision
+	}
+	c.Check(restored, DeepEquals, expectedUndo)
 }
 
 func (s *interfaceManagerSuite) TestUndoSetupProfilesOnComponentInstall(c *C) {
