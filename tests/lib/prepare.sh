@@ -614,6 +614,8 @@ prepare_classic() {
     setup_snapd_pkgproxy
     setup_apt_pkgproxy
 
+    setup_systemd_snapd_overrides
+
     build_dir="$SNAPD_WORK_DIR/snapd_snap_for_classic"
     rm -rf "$build_dir"
     mkdir -p "$build_dir"
@@ -629,8 +631,6 @@ prepare_classic() {
         echo "ensure it has been correctly built (wipe snapcraft containers and rebuild)"
         exit 1
     fi
-
-    setup_systemd_snapd_overrides
 
     if [ "$REMOTE_STORE" = staging ]; then
         # reset seeding data that is likely tainted with production keys
