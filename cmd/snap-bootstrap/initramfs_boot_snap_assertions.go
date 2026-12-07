@@ -47,6 +47,10 @@ func (mst *initramfsMountsState) runBootSnapIntegrity(model *asserts.Model, labe
 			types = append(types, typ)
 		}
 	}
+	// An empty type list would make LoadEssentialMeta load all essentials.
+	if len(types) == 0 {
+		return params, nil
+	}
 	if label != "" {
 		s, err := mst.LoadSeed(label)
 		if err != nil {
@@ -150,7 +154,10 @@ func openBootSnapAssertions(root string, model *asserts.Model) (*bootSnapAsserti
 }
 
 func (a *bootSnapAssertions) integrityFor(model *asserts.Model, ms *asserts.ModelSnap, pi snap.PlaceInfo) (*integrity.IntegrityDataParams, error) {
-	if ms == nil || ms.SnapName().AsInstanceName() != pi.InstanceName() {
+	if ms == nil {
+		return nil, fmt.Errorf("boot model does not specify a corresponding snap for %q", pi.InstanceName())
+	}
+	if ms.SnapName().AsInstanceName() != pi.InstanceName() {
 		return nil, fmt.Errorf("snap %q does not match snap %q specified by the boot model", pi.InstanceName(), ms.SnapName())
 	}
 	rev := pi.SnapRevision()

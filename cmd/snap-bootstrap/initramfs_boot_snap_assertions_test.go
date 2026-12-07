@@ -87,6 +87,20 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityFirstRunMismatch(c *C) {
 	c.Check(err, ErrorMatches, `boot model does not match recovery system .*`)
 }
 
+func (s *initramfsMountsSuite) TestRunBootSnapIntegrityNoSupportedMounts(c *C) {
+	root := c.MkDir()
+	for _, mounts := range []map[snap.Type]snap.PlaceInfo{
+		nil,
+		{snap.TypeKernel: s.kernel, snap.TypeSnapd: s.snapd},
+	} {
+		for _, label := range []string{"", "missing-seed"} {
+			got, err := main.RunBootSnapIntegrity(s.model, label, root, mounts)
+			c.Assert(err, IsNil)
+			c.Check(got, DeepEquals, map[snap.Type]*integrity.IntegrityDataParams{})
+		}
+	}
+}
+
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityPredefinedModelMismatch(c *C) {
 	root := c.MkDir()
 	s.installBootAssertions(c, root)
@@ -95,8 +109,23 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityPredefinedModelMismatch(c
 	h := s.model.Headers()
 	h["revision"] = "1"
 	bootModel := s.Brands.Model(s.model.BrandID(), s.model.Model(), h)
-	_, err := main.RunBootSnapIntegrity(bootModel, "", root, nil)
+	mounts := map[snap.Type]snap.PlaceInfo{snap.TypeBase: s.core20}
+	_, err := main.RunBootSnapIntegrity(bootModel, "", root, mounts)
 	c.Check(err, ErrorMatches, `boot model differs from verified assertion`)
+}
+
+func (s *initramfsMountsSuite) TestRunBootSnapIntegrityMissingModelBase(c *C) {
+	root := c.MkDir()
+	s.installBootAssertions(c, root)
+	// Legacy models can omit the base header.
+	model := s.Brands.Model(s.model.BrandID(), "legacy-model", map[string]any{
+		"architecture": s.model.Architecture(),
+		"kernel":       s.model.Kernel(),
+		"gadget":       s.model.Gadget(),
+	})
+	mounts := map[snap.Type]snap.PlaceInfo{snap.TypeBase: s.core20}
+	_, err := main.RunBootSnapIntegrity(model, "", root, mounts)
+	c.Check(err, ErrorMatches, `cannot verify installed base "core20_1.snap": boot model does not specify a corresponding snap for "core20"`)
 }
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityDelegatedProvenance(c *C) {
