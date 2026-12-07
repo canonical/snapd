@@ -27,7 +27,7 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         # needed for git commit history
         fetch-depth: 0
@@ -44,7 +44,7 @@ jobs:
           sudo apt build-dep -y .
 
     - name: Install the go version
-      uses: actions/setup-go@v7
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
       with:
         go-version: ${{ matrix.gochannel }}
 
