@@ -13,14 +13,14 @@ systems: [ubuntu-22.04-64]
 environment:
     SNAPD_SRC/deb:  "deb"
     SNAPD_SRC/core: "core"
-    # This variant must re-exec into the updated Core snap, even when the
-    # invoking run-spread mode disables re-exec by default.
-    SNAP_REEXEC/core: "1"
-    MODIFY_CORE_SNAP_FOR_REEXEC/core: "1"
 
 skip:
     - reason: This test needs snapd deb built from local
       if: tests.info is-snapd-from-archive
+    # The core variant re-executes into a core snap repacked during project
+    # preparation with the snapd built from the current tree.
+    - reason: The core variant requires re-exec into the modified core snap
+      if: '[ "$SNAPD_SRC" = core ] && { [ "$MODIFY_CORE_SNAP_FOR_REEXEC" != 1 ] || [ "${SNAP_REEXEC:-}" = 0 ]; }'
 
 prepare: |    
     # Expect system preparation stage installed built snapd and core snaps.
@@ -40,6 +40,9 @@ prepare: |
     
     # 'deb' : transition snapd deb to re-exec from snapd snap
     # 'core': transition re-exec from snapd in core snap to re-exec from snapd snap
+    # Reinstall the snapd deb built from the current tree, so that the old
+    # deb does not leak into the following tests.
+    tests.cleanup defer dpkg -i "${GOHOME}"/snapd_*.deb
     if [ "$SNAPD_SRC" = "deb" ]; then
         # core < deb, exec snapd deb
         wget -q -O /tmp/snapd_2.63+22.04ubuntu0.1_amd64.deb \
@@ -83,8 +86,18 @@ execute: |
     # Trigger transition to snapd by installing either deb or core snap that supports snapd auto-install.
     # For both the deb and the core snap, installation of snapd snap is expected to follow after
     # installation of any snap.
-    change_marker=$(snap changes | wc -l)
-    expected_changes_after_mark=""
+    # Only consider changes spawned after this point, identified by change ID.
+    # Older snapd versions print a trailing empty line, only consider lines
+    # starting with a change ID.
+    last_change_id="$(snap changes | awk '$1 ~ /^[0-9]+$/ { id = $1 } END { print id + 0 }')"
+    new_changes() {
+        snap changes | awk -v last="$last_change_id" '$1 ~ /^[0-9]+$/ && $1 + 0 > last + 0'
+    }
+    expected_changes=(
+        'Install "firefox" snap'
+        'Install "modem-manager" snap'
+        'Install "fwupd" snap'
+    )
     expected_snap_with_snapd_prereq=""
     if [ "$SNAPD_SRC" = "deb" ]; then
         echo "Update snapd deb and install snaps to trigger auto-install of snapd"
@@ -94,7 +107,6 @@ execute: |
         # Install snaps after updating snapd deb to exercise the post PR14173 logic for installing snapd snap.
         # The first snap install will trigger the snapd auto-install.
         install_snaps
-        expected_changes_after_mark="4"
         expected_snap_with_snapd_prereq="firefox"
     else
         echo "Install snaps, update core snap and trigger auto-install of snapd with install of hello-world snap"
@@ -111,17 +123,24 @@ execute: |
 
         # snapd auto-install should happen as prerequisite for hello-world
         snap install hello-world
-        expected_changes_after_mark="5"
+        expected_changes+=(
+            'Install "core" snap from file'
+            'Install "hello-world" snap'
+        )
         expected_snap_with_snapd_prereq="hello-world"
     fi
 
-    echo "Ensure no change errors during installation"
-    snap changes | tail -n +"$change_marker" | NOMATCH "Error"
-    test "$(snap changes | tail -n +"$change_marker" | grep -c "Done")" = "$expected_changes_after_mark"
+    echo "Ensure only the expected changes were spawned and all of them are done"
+    new_changes
+    test "$(new_changes | wc -l)" = "${#expected_changes[@]}"
+    for summary in "${expected_changes[@]}"; do
+        test "$(new_changes | grep -c -F "$summary")" = 1
+    done
+    test "$(new_changes | grep -c " Done ")" = "${#expected_changes[@]}"
 
     echo "Ensure snapd snap was successfully automatically installed"
     snap list snapd
-    change=$(snap changes | tail -n +"$change_marker" | grep "Install \"$expected_snap_with_snapd_prereq\"" | awk '{print $1}')
+    change=$(new_changes | grep -F "Install \"$expected_snap_with_snapd_prereq\"" | awk '{print $1}')
     snap change "$change" | NOMATCH "Error"
     snap change "$change" | MATCH "INFO Requested daemon restart \(snapd snap\)."
     snap change "$change" | MATCH "Automatically connect eligible plugs and slots of snap \"snapd\""
