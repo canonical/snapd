@@ -4,6 +4,8 @@
 # Note that "mk-image" is left as a script so that it can also be
 # run outside of spread easily for quick interactive testing
 
+set -e
+
 DEFAULT_BASE_DIR="/tmp/mkimage"
 DEFAULT_BOOT_IMG="boot.img"
 DEFAULT_CACHE_DIR="cache"
@@ -153,7 +155,14 @@ cleanup() {
     IMG="$(readlink -f "$1")"
     MNT="$(readlink -f "$2")"
 
-    retry -n 3 --wait 1 sh -c "umount \"$MNT\"/*"
+    # Unmount only what is still mounted: most of the mount points are
+    # unmounted along the way, and a failure here fails the script.
+    local dir
+    for dir in "$MNT"/*; do
+        if mountpoint -q "$dir"; then
+            retry -n 3 --wait 1 umount "$dir"
+        fi
+    done
     retry -n 3 --wait 1 sh -c "kpartx -d \"$IMG\""
 }
 
