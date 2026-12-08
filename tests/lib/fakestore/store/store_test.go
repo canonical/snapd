@@ -60,6 +60,40 @@ func getSha(fn string) (string, uint64) {
 	return hexify(snapDigest), size
 }
 
+func (s *storeTestSuite) TestFallbackStoreConfig(c *C) {
+	oldURL, wasSet := os.LookupEnv("PKGPROXY_URL")
+	defer func() {
+		if wasSet {
+			os.Setenv("PKGPROXY_URL", oldURL)
+		} else {
+			os.Unsetenv("PKGPROXY_URL")
+		}
+	}()
+
+	// the default store when there is no pkgproxy
+	os.Unsetenv("PKGPROXY_URL")
+	cfg, err := fallbackStoreConfig()
+	c.Assert(err, IsNil)
+	c.Check(cfg, IsNil)
+
+	os.Setenv("PKGPROXY_URL", "")
+	cfg, err = fallbackStoreConfig()
+	c.Assert(err, IsNil)
+	c.Check(cfg, IsNil)
+
+	// the store through pkgproxy
+	os.Setenv("PKGPROXY_URL", "http://pkgproxy.example:3142")
+	cfg, err = fallbackStoreConfig()
+	c.Assert(err, IsNil)
+	c.Assert(cfg, NotNil)
+	c.Check(cfg.StoreBaseURL.String(), Equals, "http://pkgproxy.example:3142")
+
+	os.Setenv("PKGPROXY_URL", "http://pkgproxy.example:port")
+	cfg, err = fallbackStoreConfig()
+	c.Check(err, ErrorMatches, "cannot use PKGPROXY_URL: .*")
+	c.Check(cfg, IsNil)
+}
+
 func (s *storeTestSuite) SetUpTest(c *C) {
 	topdir := c.MkDir()
 	err := os.Mkdir(filepath.Join(topdir, "asserts"), 0755)
