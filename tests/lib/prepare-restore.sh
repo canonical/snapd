@@ -237,6 +237,9 @@ prepare_project() {
     # shellcheck source=tests/lib/prepare.sh
     . "$TESTSLIB"/prepare.sh
 
+    # Do this first, so that all that follows is seen not to need the store.
+    setup_store_outage
+
     # Make apt download through pkgproxy before installing anything via apt,
     # so that build dependencies are covered too. apt is a classic-only thing.
     if os.query is-classic; then
