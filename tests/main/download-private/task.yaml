@@ -11,6 +11,11 @@ details: |
 # no ubuntu-core: we don't have expect available nor can we install snapcraft
 systems: [ubuntu-1*-64, ubuntu-2*-64]
 
+environment:
+    # This test is about what happens between snap and the store itself, so do
+    # not go through pkgproxy.
+    SNAPPY_FORCE_API_URL: ""
+
 skip:
     - reason: "Account store credentials are not available"
       if: |
