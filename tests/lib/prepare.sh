@@ -125,6 +125,9 @@ EOF
     # Restart snapd to apply it, where snapd is installed.
     systemctl daemon-reload
     systemctl restart snapd.service
+
+    # Have the invariants check, around each test, that this stays in place.
+    tests.invariant set pkgproxy-url "$PKGPROXY_URL"
 }
 
 setup_apt_pkgproxy() {

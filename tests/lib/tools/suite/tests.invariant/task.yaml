@@ -70,6 +70,53 @@ execute: |
         tests.invariant check stray-dbus-daemon 2>&1 | MATCH 'tests.invariant: stray-dbus-daemon ok'
     fi
 
+    # The pkgproxy-dropin invariant checks that snapd still uses pkgproxy. Set
+    # aside what the real setup may have left, to test with a made up URL.
+    pkgproxy_expected="$TESTSTMP/tests.invariant.expected-pkgproxy-url"
+    pkgproxy_dropin=/etc/systemd/system/snapd.service.d/00-pkgproxy.conf
+    other_dropin=/etc/systemd/system/snapd.service.d/zz-tests-invariant.conf
+    tests.cleanup defer systemctl daemon-reload
+    if [ -e "$pkgproxy_expected" ]; then
+        mv "$pkgproxy_expected" "$pkgproxy_expected.backup"
+        tests.cleanup defer mv "$pkgproxy_expected.backup" "$pkgproxy_expected"
+    fi
+    if [ -e "$pkgproxy_dropin" ]; then
+        mv "$pkgproxy_dropin" "$pkgproxy_dropin.backup"
+        tests.cleanup defer mv "$pkgproxy_dropin.backup" "$pkgproxy_dropin"
+    fi
+    tests.cleanup defer rm -f "$pkgproxy_expected" "$pkgproxy_dropin" "$other_dropin"
+
+    # There is nothing to check until a URL is expected.
+    USE_PKGPROXY=true tests.invariant check pkgproxy-dropin | MATCH 'tests.invariant: pkgproxy-dropin ok'
+
+    # The invariant detects that the drop-in is not there.
+    tests.invariant set pkgproxy-url http://pkgproxy.example:3142
+    USE_PKGPROXY=true tests.invariant check pkgproxy-dropin 2>&1 | MATCH 'tests.invariant: pkgproxy-dropin not-ok'
+    USE_PKGPROXY=true tests.invariant check pkgproxy-dropin 2>&1 | MATCH 'tests.invariant: snapd does not use pkgproxy anymore'
+    USE_PKGPROXY=true tests.invariant check pkgproxy-dropin 2>&1 | MATCH 'expected the pkgproxy drop-in of snapd.service to set http://pkgproxy.example:3142'
+    not env USE_PKGPROXY=true tests.invariant check pkgproxy-dropin 2>/dev/null
+
+    # There is nothing to check when pkgproxy is not in use.
+    USE_PKGPROXY=false tests.invariant check pkgproxy-dropin | MATCH 'tests.invariant: pkgproxy-dropin ok'
+
+    # The drop-in is the solution.
+    mkdir -p "$(dirname "$pkgproxy_dropin")"
+    printf '[Service]\nEnvironment=SNAPPY_FORCE_API_URL=http://pkgproxy.example:3142\n' > "$pkgproxy_dropin"
+    systemctl daemon-reload
+    USE_PKGPROXY=true tests.invariant check pkgproxy-dropin | MATCH 'tests.invariant: pkgproxy-dropin ok'
+
+    # The invariant detects another drop-in that wins over it, where there is
+    # a snapd service to ask.
+    if systemctl cat snapd.service >/dev/null 2>&1; then
+        printf '[Service]\nEnvironment=SNAPPY_FORCE_API_URL=http://other.example\n' > "$other_dropin"
+        systemctl daemon-reload
+        USE_PKGPROXY=true tests.invariant check pkgproxy-dropin 2>&1 | MATCH 'tests.invariant: pkgproxy-dropin not-ok'
+        USE_PKGPROXY=true tests.invariant check pkgproxy-dropin 2>&1 | MATCH 'expected snapd.service to run with SNAPPY_FORCE_API_URL=http://pkgproxy.example:3142, got "http://other.example"'
+        rm -f "$other_dropin"
+        systemctl daemon-reload
+        USE_PKGPROXY=true tests.invariant check pkgproxy-dropin | MATCH 'tests.invariant: pkgproxy-dropin ok'
+    fi
+
     # Invariant tool detects changes in snap mount directory reported by os.paths
     os_paths_path="$(readlink -f "$(command -v os.paths)")"
     cat <<'EOF' > fake-os.paths

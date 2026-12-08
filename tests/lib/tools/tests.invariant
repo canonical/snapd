@@ -12,9 +12,11 @@ show_help() {
 	echo "    broken-snaps: snaps must not be left around that are in a broken state"
 	echo "    segmentation-violations: snapd must not have segmentation-violation errors in journal logs"
     echo "    snap-mount-dir: assert that reported snap mount directory is the same as at test start"
+    echo "    pkgproxy-dropin: snapd still uses pkgproxy, when it was set up to"
     echo
     echo "Supported invariants for 'set' action:"
     echo "    snap-mount-dir <dir>: set the snap mount directory expected by the invariant check"
+    echo "    pkgproxy-url <url>: set the pkgproxy URL that snapd is expected to use"
 }
 
 if [ $# -eq 0 ]; then
@@ -265,6 +267,50 @@ check_snap_mount_dir() {
 	fi
 }
 
+set_pkgproxy_url() {
+	if test -z "$1" ; then
+		echo "pkgproxy URL cannot be empty"
+		exit 1
+	fi
+	echo "$1" > "$TESTSTMP/tests.invariant.expected-pkgproxy-url"
+}
+
+check_pkgproxy_dropin() {
+	n="$1" # invariant name
+	local expected_url dropin_url effective_url
+
+	# There is nothing to check unless snapd was set up to use pkgproxy.
+	if [ "${USE_PKGPROXY:-}" != true ] || [ ! -f "$TESTSTMP/tests.invariant.expected-pkgproxy-url" ]; then
+		return 0
+	fi
+	expected_url="$(cat "$TESTSTMP/tests.invariant.expected-pkgproxy-url")"
+
+	rm -f "$TESTSTMP/tests.invariant.$n"
+	# The drop-in must be there, as a test may have removed or changed it.
+	dropin_url="$("$TESTSTOOLS"/store-state pkgproxy-url)"
+	if [ "$dropin_url" != "$expected_url" ]; then
+		echo "tests.invariant: expected the pkgproxy drop-in of snapd.service to set $expected_url, got \"$dropin_url\"" \
+			>> "$TESTSTMP/tests.invariant.$n"
+	fi
+	# The drop-in must be in effect, as a test may have left another drop-in
+	# that wins over it, or may not have reloaded systemd.
+	if systemctl cat snapd.service >/dev/null 2>&1; then
+		effective_url="$(systemctl show -p Environment snapd.service | \
+			sed -e 's/^Environment=//' | tr ' ' '\n' | \
+			sed -n -e 's/^SNAPPY_FORCE_API_URL=//p' | tail -n 1)"
+		if [ "$effective_url" != "$expected_url" ]; then
+			echo "tests.invariant: expected snapd.service to run with SNAPPY_FORCE_API_URL=$expected_url, got \"$effective_url\"" \
+				>> "$TESTSTMP/tests.invariant.$n"
+		fi
+	fi
+
+	if [ -s "$TESTSTMP/tests.invariant.$n" ]; then
+		echo "tests.invariant: snapd does not use pkgproxy anymore" >&2
+		cat "$TESTSTMP/tests.invariant.$n" >&2
+		return 1
+	fi
+}
+
 check_invariant() {
 	case "$1" in
 		root-files-in-home)
@@ -300,6 +346,9 @@ check_invariant() {
         snap-mount-dir)
             check_snap_mount_dir "$1"
             ;;
+		pkgproxy-dropin)
+			check_pkgproxy_dropin "$1"
+			;;
 		*)
 			echo "tests.invariant: unknown invariant $1" >&2
 			exit 1
@@ -320,6 +369,7 @@ main() {
 	segmentation-violations
 	check-fakestore-cleaned
     snap-mount-dir
+	pkgproxy-dropin
 	"
 
 	case "$action" in
@@ -348,6 +398,10 @@ main() {
                  snap-mount-dir)
                     shift
                     set_snap_mount_dir "$*"
+                    ;;
+                 pkgproxy-url)
+                    shift
+                    set_pkgproxy_url "$*"
                     ;;
                  *)
                      echo "tests.invariant: unsupported set action"
