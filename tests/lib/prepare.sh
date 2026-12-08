@@ -149,6 +149,25 @@ setup_store_outage() {
     echo '127.0.0.1 api.snapcraft.io # simulated store outage' >> /etc/hosts
 }
 
+# register_device_despite_store_outage lets snapd reach the store for as long
+# as it takes to register the device. Registration cannot go through pkgproxy
+# and without it snapd keeps trying, with a change in progress that gets in
+# the way of other changes, and holds auto-refresh back.
+register_device_despite_store_outage() {
+    if ! grep -q 'simulated store outage' /etc/hosts; then
+        return
+    fi
+    if command -v nft >/dev/null 2>&1; then
+        nft delete table inet store-outage
+    fi
+    sed -i -e '/simulated store outage/d' /etc/hosts
+
+    systemctl restart snapd.service
+    retry -n 60 --wait 2 snap model --serial || echo "the device did not get registered"
+
+    setup_store_outage
+}
+
 setup_snapd_pkgproxy() {
     if [ "${USE_PKGPROXY:-}" != true ] || [ -z "${PKGPROXY_URL:-}" ]; then
         return
@@ -786,6 +805,9 @@ prepare_classic() {
         fi
 
         setup_experimental_features
+
+        # The state that is saved is the state that each test starts from.
+        register_device_despite_store_outage
 
         systemctl stop snapd.{service,socket}
         save_snapd_state
