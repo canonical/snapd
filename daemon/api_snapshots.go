@@ -233,7 +233,7 @@ func doSnapshotImport(c *Command, r *http.Request, user *auth.UserState) Respons
 }
 
 func snapshotMany(_ context.Context, inst *snapInstruction, st *state.State) (*snapInstructionResult, error) {
-	setID, snapshotted, ts, err := snapshotSave(st, inst.Snaps, inst.Users, inst.SnapshotOptions)
+	setID, snapshotted, ts, err := snapshotSave(st, instanceNamesToStringsTODORemove(inst.Snaps), inst.Users, inst.SnapshotOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +248,7 @@ func snapshotMany(_ context.Context, inst *snapInstruction, st *state.State) (*s
 
 	return &snapInstructionResult{
 		Summary:  msg,
-		Affected: snapshotted,
+		Affected: stringsToInstanceNamesTODORemove(snapshotted),
 		Tasksets: []*state.TaskSet{ts},
 		Result:   map[string]any{"set-id": setID},
 	}, nil
