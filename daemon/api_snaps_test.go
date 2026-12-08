@@ -551,9 +551,9 @@ func (s *snapsSuite) TestPostSnapsRemoveWithTerminate(c *check.C) {
 	d := s.daemonWithOverlordMockAndStore()
 
 	var snapstateRemoveCalled int
-	defer daemon.MockSnapstateRemove(func(st *state.State, name string, revision snap.Revision, flags *snapstate.RemoveFlags) (*state.TaskSet, error) {
+	defer daemon.MockSnapstateRemove(func(st *state.State, name naming.InstanceName, revision snap.Revision, flags *snapstate.RemoveFlags) (*state.TaskSet, error) {
 		snapstateRemoveCalled++
-		c.Check(name, check.Equals, "foo")
+		c.Check(name.String(), check.Equals, "foo")
 		c.Check(flags.Terminate, check.Equals, true)
 		t := st.NewTask("fake-remove", "Remove one")
 		return state.NewTaskSet(t), nil
@@ -580,7 +580,7 @@ func (s *snapsSuite) TestPostSnapsRemoveManyWithTerminate(c *check.C) {
 	d := s.daemonWithOverlordMockAndStore()
 
 	var snapstateRemoveManyCalled int
-	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []string, opts *snapstate.RemoveFlags) ([]string, []*state.TaskSet, error) {
+	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []naming.InstanceName, opts *snapstate.RemoveFlags) ([]naming.InstanceName, []*state.TaskSet, error) {
 		snapstateRemoveManyCalled++
 		c.Check(names, check.HasLen, 2)
 		c.Check(opts.Terminate, check.Equals, true)
@@ -608,7 +608,7 @@ func (s *snapsSuite) TestPostSnapsRemoveManyWithTerminate(c *check.C) {
 func (s *snapsSuite) TestPostSnapsRemoveManyWithPurge(c *check.C) {
 	d := s.daemonWithOverlordMockAndStore()
 
-	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []string, opts *snapstate.RemoveFlags) ([]string, []*state.TaskSet, error) {
+	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []naming.InstanceName, opts *snapstate.RemoveFlags) ([]naming.InstanceName, []*state.TaskSet, error) {
 		c.Check(names, check.HasLen, 2)
 		c.Check(opts.Purge, check.Equals, true)
 		t := s.NewTask("fake-remove-2", "Remove two")
@@ -1028,7 +1028,7 @@ func (s *snapsSuite) TestInstallManyEmptyName(c *check.C) {
 }
 
 func (s *snapsSuite) TestRemoveMany(c *check.C) {
-	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []string, opts *snapstate.RemoveFlags) ([]string, []*state.TaskSet, error) {
+	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []naming.InstanceName, opts *snapstate.RemoveFlags) ([]naming.InstanceName, []*state.TaskSet, error) {
 		c.Check(names, check.HasLen, 2)
 		c.Check(opts.Purge, check.Equals, false)
 		t := s.NewTask("fake-remove-2", "Remove two")
@@ -1047,7 +1047,7 @@ func (s *snapsSuite) TestRemoveMany(c *check.C) {
 }
 
 func (s *snapsSuite) TestRemoveManyWithPurge(c *check.C) {
-	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []string, opts *snapstate.RemoveFlags) ([]string, []*state.TaskSet, error) {
+	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []naming.InstanceName, opts *snapstate.RemoveFlags) ([]naming.InstanceName, []*state.TaskSet, error) {
 		c.Check(names, check.HasLen, 2)
 		c.Check(opts.Purge, check.Equals, true)
 		t := s.NewTask("fake-remove-2", "Remove two")
@@ -2264,7 +2264,7 @@ func (s *snapsSuite) TestPostSnapTerminateWrongAction(c *check.C) {
 func (s *snapsSuite) TestPostSnapTerminateWithRevisionSet(c *check.C) {
 	s.daemonWithOverlordMock()
 
-	defer daemon.MockSnapstateRemove(func(st *state.State, name string, revision snap.Revision, flags *snapstate.RemoveFlags) (*state.TaskSet, error) {
+	defer daemon.MockSnapstateRemove(func(st *state.State, name naming.InstanceName, revision snap.Revision, flags *snapstate.RemoveFlags) (*state.TaskSet, error) {
 		c.Check(name, check.Equals, "some-snap")
 		c.Check(flags.Terminate, check.Equals, true)
 		t := st.NewTask("fake-remove", "Remove one")
@@ -3256,12 +3256,12 @@ func (s *snapsSuite) testRevertSnap(inst *daemon.SnapInstruction, c *check.C) {
 	instFlags, err := inst.ModeFlags()
 	c.Assert(err, check.IsNil)
 
-	defer daemon.MockSnapstateRevert(func(s *state.State, name string, flags snapstate.Flags, fromChange string) (*state.TaskSet, error) {
+	defer daemon.MockSnapstateRevert(func(s *state.State, name naming.InstanceName, flags snapstate.Flags, fromChange string) (*state.TaskSet, error) {
 		c.Check(flags, check.Equals, instFlags)
-		queue = append(queue, name)
+		queue = append(queue, name.String())
 		return nil, nil
 	})()
-	defer daemon.MockSnapstateRevertToRevision(func(s *state.State, name string, rev snap.Revision, flags snapstate.Flags, fromChange string) (*state.TaskSet, error) {
+	defer daemon.MockSnapstateRevertToRevision(func(s *state.State, name naming.InstanceName, rev snap.Revision, flags snapstate.Flags, fromChange string) (*state.TaskSet, error) {
 		c.Check(flags, check.Equals, instFlags)
 		queue = append(queue, fmt.Sprintf("%s (%s)", name, rev))
 		return nil, nil
@@ -3832,11 +3832,11 @@ func (s *snapsSuite) TestHoldManyRefreshes(c *check.C) {
 
 	for _, time := range []string{"forever", "0001-02-03T00:00:00Z"} {
 		called := false
-		restore := daemon.MockSnapstateHoldRefreshesBySystem(func(s *state.State, level snapstate.HoldLevel, mockTime string, mockSnaps []string) error {
+		restore := daemon.MockSnapstateHoldRefreshesBySystem(func(s *state.State, level snapstate.HoldLevel, mockTime string, mockSnaps []naming.InstanceName) error {
 			called = true
 			c.Assert(level, check.Equals, snapstate.HoldAutoRefresh)
 			c.Assert(mockTime, check.Equals, time)
-			c.Assert(mockSnaps, check.DeepEquals, daemon.InstanceNamesToStringsTODORemove(snaps))
+			c.Assert(mockSnaps, check.DeepEquals, snaps)
 			return nil
 		})
 
@@ -3865,11 +3865,11 @@ func (s *snapsSuite) TestHoldRefresh(c *check.C) {
 
 	for _, time := range []string{"forever", "0001-02-03T00:00:00Z"} {
 		called := false
-		restore := daemon.MockSnapstateHoldRefreshesBySystem(func(s *state.State, level snapstate.HoldLevel, mockTime string, mockSnaps []string) error {
+		restore := daemon.MockSnapstateHoldRefreshesBySystem(func(s *state.State, level snapstate.HoldLevel, mockTime string, mockSnaps []naming.InstanceName) error {
 			called = true
 			c.Assert(level, check.Equals, snapstate.HoldGeneral)
 			c.Assert(mockTime, check.Equals, time)
-			c.Assert(mockSnaps, check.DeepEquals, []string{"some-snap"})
+			c.Assert(mockSnaps, check.DeepEquals, []naming.InstanceName{"some-snap"})
 			return nil
 		})
 
@@ -3916,8 +3916,8 @@ func (s *snapsSuite) TestUnholdAllRefreshes(c *check.C) {
 func (s *snapsSuite) TestUnholdManyRefreshes(c *check.C) {
 	snaps := []naming.InstanceName{"some-snap", "other-snap"}
 
-	restore := daemon.MockSnapstateProceedWithRefresh(func(s *state.State, gatingSnap string, mockSnaps []string) error {
-		c.Assert(mockSnaps, check.DeepEquals, daemon.InstanceNamesToStringsTODORemove(snaps))
+	restore := daemon.MockSnapstateProceedWithRefresh(func(s *state.State, gatingSnap string, mockSnaps []naming.InstanceName) error {
+		c.Assert(mockSnaps, check.DeepEquals, snaps)
 		c.Assert(gatingSnap, check.Equals, "system")
 		return nil
 	})
@@ -3941,8 +3941,8 @@ func (s *snapsSuite) TestUnholdManyRefreshes(c *check.C) {
 }
 
 func (s *snapsSuite) TestUnholdRefresh(c *check.C) {
-	restore := daemon.MockSnapstateProceedWithRefresh(func(s *state.State, gatingSnap string, mockSnaps []string) error {
-		c.Assert(mockSnaps, check.DeepEquals, []string{"some-snap"})
+	restore := daemon.MockSnapstateProceedWithRefresh(func(s *state.State, gatingSnap string, mockSnaps []naming.InstanceName) error {
+		c.Assert(mockSnaps, check.DeepEquals, []naming.InstanceName{"some-snap"})
 		c.Assert(gatingSnap, check.Equals, "system")
 		return nil
 	})
@@ -3966,8 +3966,8 @@ func (s *snapsSuite) TestUnholdRefresh(c *check.C) {
 }
 
 func (s *snapsSuite) TestUnholEndpoint(c *check.C) {
-	restoreProceedWithRefresh := daemon.MockSnapstateProceedWithRefresh(func(s *state.State, gatingSnap string, mockSnaps []string) error {
-		c.Assert(mockSnaps, check.DeepEquals, []string{"some-snap"})
+	restoreProceedWithRefresh := daemon.MockSnapstateProceedWithRefresh(func(s *state.State, gatingSnap string, mockSnaps []naming.InstanceName) error {
+		c.Assert(mockSnaps, check.DeepEquals, []naming.InstanceName{"some-snap"})
 		c.Assert(gatingSnap, check.Equals, "system")
 		return nil
 	})
@@ -4248,7 +4248,7 @@ func (s *snapsSuite) TestPostComponentsRemoveManyWithSnaps(c *check.C) {
 	d := s.daemonWithOverlordMockAndStore()
 
 	var snapTsk *state.Task
-	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []string, opts *snapstate.RemoveFlags) ([]string, []*state.TaskSet, error) {
+	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []naming.InstanceName, opts *snapstate.RemoveFlags) ([]naming.InstanceName, []*state.TaskSet, error) {
 		c.Check(names, check.HasLen, 2)
 		snapTsk = s.NewTask("fake-remove-2", "Remove two")
 		return names, []*state.TaskSet{state.NewTaskSet(snapTsk)}, nil

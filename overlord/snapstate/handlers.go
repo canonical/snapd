@@ -4952,7 +4952,7 @@ var maybeRestoreValidationSetsAndRevertSnaps = func(st *state.State, refreshedSn
 		if verr.WrongRevisionSnaps[snapName.String()] != nil {
 			// XXX: should we be extra paranoid and use RevertToRevision with
 			// the specific revision from verr.WrongRevisionSnaps?
-			ts, err := Revert(st, snapName.String(), Flags{RevertStatus: NotBlocked}, fromChange)
+			ts, err := Revert(st, snapName, Flags{RevertStatus: NotBlocked}, fromChange)
 			if err != nil {
 				return nil, fmt.Errorf("cannot revert snap %q: %v", snapName, err)
 			}

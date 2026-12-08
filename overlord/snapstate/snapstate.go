@@ -3177,11 +3177,11 @@ func AddGadgetAssetsTasks(st *state.State, ts *state.TaskSet) (*state.TaskSet, e
 }
 
 // Enable sets a snap to the active state
-func Enable(st *state.State, name string) (*state.TaskSet, error) {
+func Enable(st *state.State, name naming.InstanceName) (*state.TaskSet, error) {
 	var snapst SnapState
-	err := Get(st, naming.InstanceName(name), &snapst)
+	err := Get(st, name, &snapst)
 	if errors.Is(err, state.ErrNoState) {
-		return nil, &snap.NotInstalledError{Snap: name}
+		return nil, &snap.NotInstalledError{Snap: name.String()}
 	}
 	if err != nil {
 		return nil, err
@@ -3191,7 +3191,7 @@ func Enable(st *state.State, name string) (*state.TaskSet, error) {
 		return nil, fmt.Errorf("snap %q already enabled", name)
 	}
 
-	if err := CheckChangeConflict(st, naming.InstanceName(name), nil); err != nil {
+	if err := CheckChangeConflict(st, name, nil); err != nil {
 		return nil, err
 	}
 
@@ -3233,11 +3233,11 @@ func Enable(st *state.State, name string) (*state.TaskSet, error) {
 }
 
 // Disable sets a snap to the inactive state
-func Disable(st *state.State, name string) (*state.TaskSet, error) {
+func Disable(st *state.State, name naming.InstanceName) (*state.TaskSet, error) {
 	var snapst SnapState
-	err := Get(st, naming.InstanceName(name), &snapst)
+	err := Get(st, name, &snapst)
 	if errors.Is(err, state.ErrNoState) {
-		return nil, &snap.NotInstalledError{Snap: name}
+		return nil, &snap.NotInstalledError{Snap: name.String()}
 	}
 	if err != nil {
 		return nil, err
@@ -3246,7 +3246,7 @@ func Disable(st *state.State, name string) (*state.TaskSet, error) {
 		return nil, fmt.Errorf("snap %q already disabled", name)
 	}
 
-	info, err := Info(st, name, snapst.Current)
+	info, err := Info(st, name.String(), snapst.Current)
 	if err != nil {
 		return nil, err
 	}
@@ -3254,13 +3254,13 @@ func Disable(st *state.State, name string) (*state.TaskSet, error) {
 		return nil, fmt.Errorf("snap %q cannot be disabled", name)
 	}
 
-	if err := CheckChangeConflict(st, naming.InstanceName(name), nil); err != nil {
+	if err := CheckChangeConflict(st, name, nil); err != nil {
 		return nil, err
 	}
 
 	snapsup := &SnapSetup{
 		SideInfo: &snap.SideInfo{
-			RealName: snap.InstanceSnap(name),
+			RealName: snap.InstanceSnap(name.String()),
 			Revision: snapst.Current,
 		},
 		Type:        info.Type(),
@@ -3364,7 +3364,7 @@ type RemoveFlags struct {
 
 // Remove returns a set of tasks for removing snap.
 // Note that the state must be locked by the caller.
-func Remove(st *state.State, name string, revision snap.Revision, flags *RemoveFlags) (*state.TaskSet, error) {
+func Remove(st *state.State, name naming.InstanceName, revision snap.Revision, flags *RemoveFlags) (*state.TaskSet, error) {
 	if flags == nil {
 		flags = &RemoveFlags{}
 	}
@@ -3374,12 +3374,12 @@ func Remove(st *state.State, name string, revision snap.Revision, flags *RemoveF
 	}
 
 	var snapst SnapState
-	if err := Get(st, naming.InstanceName(name), &snapst); err != nil && !errors.Is(err, state.ErrNoState) {
+	if err := Get(st, name, &snapst); err != nil && !errors.Is(err, state.ErrNoState) {
 		return nil, err
 	}
 
 	if !snapst.IsInstalled() {
-		return nil, &snap.NotInstalledError{Snap: name, Rev: snap.R(0)}
+		return nil, &snap.NotInstalledError{Snap: name.String(), Rev: snap.R(0)}
 	}
 
 	removals := map[string]bool{snapst.InstanceName().String(): true}
@@ -3395,15 +3395,13 @@ func Remove(st *state.State, name string, revision snap.Revision, flags *RemoveF
 			return ts, nil
 		}
 
-		var instanceName naming.InstanceName
-		if err = naming.ValidateInstance(name); err != nil {
+		if err = naming.ValidateInstance(name.String()); err != nil {
 			return nil, err
 		}
-		instanceName = naming.NewInstanceName(naming.SnapName(name), "")
 
 		path := dirs.SnapdStateDir(dirs.GlobalRootDir)
 		messagePrefix := "cannot create automatic snapshot when removing last revision of the snap"
-		if err := checkForAvailableSpace(snapshotSize, reservation, []naming.InstanceName{instanceName}, "remove", path, messagePrefix); err != nil {
+		if err := checkForAvailableSpace(snapshotSize, reservation, []naming.InstanceName{name}, "remove", path, messagePrefix); err != nil {
 			return nil, err
 		}
 	}
@@ -3753,7 +3751,7 @@ func basesInUseForSequence(st *state.State, snapst *SnapState) ([]string, error)
 
 // RemoveMany removes everything from the given list of names.
 // Note that the state must be locked by the caller.
-func RemoveMany(st *state.State, names []string, flags *RemoveFlags) ([]string, []*state.TaskSet, error) {
+func RemoveMany(st *state.State, names []naming.InstanceName, flags *RemoveFlags) ([]naming.InstanceName, []*state.TaskSet, error) {
 	if flags == nil {
 		flags = &RemoveFlags{}
 	}
@@ -3772,7 +3770,7 @@ func RemoveMany(st *state.State, names []string, flags *RemoveFlags) ([]string, 
 	snapsts := make([]SnapState, 0, len(names))
 	for _, name := range names {
 		var snapst SnapState
-		if err := Get(st, naming.InstanceName(name), &snapst); err != nil && !errors.Is(err, state.ErrNoState) {
+		if err := Get(st, name, &snapst); err != nil && !errors.Is(err, state.ErrNoState) {
 			return nil, nil, err
 		}
 
@@ -3781,7 +3779,7 @@ func RemoveMany(st *state.State, names []string, flags *RemoveFlags) ([]string, 
 		}
 
 		snapsts = append(snapsts, snapst)
-		removals[name] = true
+		removals[name.String()] = true
 	}
 
 	// first snapd, core, kernel, bases, gadget, then app
@@ -3793,7 +3791,7 @@ func RemoveMany(st *state.State, names []string, flags *RemoveFlags) ([]string, 
 		return typeI.SortsBefore(typeJ)
 	})
 
-	removed := make([]string, 0, len(snapsts))
+	removed := make([]naming.InstanceName, 0, len(snapsts))
 	tasksets := make([]*state.TaskSet, 0, len(snapsts))
 	// keeps track of the taskset created to remove a snap
 	snapToTaskSet := make(map[string]*state.TaskSet)
@@ -3821,7 +3819,7 @@ func RemoveMany(st *state.State, names []string, flags *RemoveFlags) ([]string, 
 		}
 
 		totalSnapshotsSize += snapshotSize
-		removed = append(removed, instanceName.String())
+		removed = append(removed, instanceName)
 		snapToTaskSet[instanceName.String()] = ts
 
 		ts.JoinLane(st.NewLane())
@@ -3838,15 +3836,13 @@ func RemoveMany(st *state.State, names []string, flags *RemoveFlags) ([]string, 
 			return removed, tasksets, nil
 		}
 
-		instanceNames := make([]naming.InstanceName, len(names))
-		for i, name := range names {
-			if err := naming.ValidateInstance(name); err != nil {
+		for _, name := range names {
+			if err := naming.ValidateInstance(name.String()); err != nil {
 				return nil, nil, err
 			}
-			instanceNames[i] = naming.NewInstanceName(naming.SnapName(name), "")
 		}
 
-		if err := checkForAvailableSpace(totalSnapshotsSize, reservation, instanceNames, "remove", path, ""); err != nil {
+		if err := checkForAvailableSpace(totalSnapshotsSize, reservation, names, "remove", path, ""); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -3854,12 +3850,12 @@ func RemoveMany(st *state.State, names []string, flags *RemoveFlags) ([]string, 
 	return removed, tasksets, nil
 }
 
-func validateSnapNames(names []string) error {
+func validateSnapNames(names []naming.InstanceName) error {
 	var invalidNames []string
 
 	for _, name := range names {
-		if err := snap.ValidateInstanceName(name); err != nil {
-			invalidNames = append(invalidNames, name)
+		if err := snap.ValidateInstanceName(name.String()); err != nil {
+			invalidNames = append(invalidNames, name.String())
 		}
 	}
 
@@ -3872,9 +3868,9 @@ func validateSnapNames(names []string) error {
 
 // Revert returns a set of tasks for reverting to the previous version of the snap.
 // Note that the state must be locked by the caller.
-func Revert(st *state.State, name string, flags Flags, fromChange string) (*state.TaskSet, error) {
+func Revert(st *state.State, name naming.InstanceName, flags Flags, fromChange string) (*state.TaskSet, error) {
 	var snapst SnapState
-	err := Get(st, naming.InstanceName(name), &snapst)
+	err := Get(st, name, &snapst)
 	if err != nil && !errors.Is(err, state.ErrNoState) {
 		return nil, err
 	}
@@ -3887,7 +3883,7 @@ func Revert(st *state.State, name string, flags Flags, fromChange string) (*stat
 	return RevertToRevision(st, name, pi.Revision, flags, fromChange)
 }
 
-func RevertToRevision(st *state.State, name string, rev snap.Revision, flags Flags, fromChange string) (*state.TaskSet, error) {
+func RevertToRevision(st *state.State, name naming.InstanceName, rev snap.Revision, flags Flags, fromChange string) (*state.TaskSet, error) {
 	seedRefresh, err := seedRefreshEnabled(st)
 	if err != nil {
 		return nil, err
@@ -3937,9 +3933,9 @@ func RevertToRevision(st *state.State, name string, rev snap.Revision, flags Fla
 	return installTS.ts, nil
 }
 
-func revertToRevisionTaskSet(st *state.State, name string, rev snap.Revision, flags Flags, fromChange string, noRestartBoundaries bool) (snapInstallTaskSet, error) {
+func revertToRevisionTaskSet(st *state.State, name naming.InstanceName, rev snap.Revision, flags Flags, fromChange string, noRestartBoundaries bool) (snapInstallTaskSet, error) {
 	var snapst SnapState
-	err := Get(st, naming.InstanceName(name), &snapst)
+	err := Get(st, name, &snapst)
 	if err != nil && !errors.Is(err, state.ErrNoState) {
 		return snapInstallTaskSet{}, err
 	}
@@ -3971,7 +3967,7 @@ func revertToRevisionTaskSet(st *state.State, name string, rev snap.Revision, fl
 		}
 	}
 
-	info, err := Info(st, name, rev)
+	info, err := Info(st, name.String(), rev)
 	if err != nil {
 		return snapInstallTaskSet{}, err
 	}
@@ -4084,7 +4080,7 @@ func TransitionCore(st *state.State, oldName, newName string) ([]*state.TaskSet,
 	})
 
 	// then remove the old snap
-	tsRm, err := Remove(st, oldName, snap.R(0), nil)
+	tsRm, err := Remove(st, naming.InstanceName(oldName), snap.R(0), nil)
 	if err != nil {
 		return nil, err
 	}
