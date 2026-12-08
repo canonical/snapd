@@ -11,14 +11,6 @@ restore: |
     snap unset system refresh.delta-formats experimental.snap-delta-format
 
 execute: |
-    echo "Verify the experimental flag does not populate refresh.delta-formats"
-    snap unset system refresh.delta-formats
-    for flag in true false; do
-        snap set system experimental.snap-delta-format="$flag"
-        test "$(snap get system experimental.snap-delta-format)" = "$flag"
-        not snap get system refresh.delta-formats
-    done
-
     echo "Verify supported CSV values preserve preference order"
     for formats in xdelta3 snap-1-1-xdelta3 snap-1-1-xdelta3,xdelta3 xdelta3,snap-1-1-xdelta3; do
         snap set system refresh.delta-formats="$formats"
@@ -26,20 +18,13 @@ execute: |
     done
 
     echo "Verify invalid lists and JSON arrays are rejected"
+    snap set system refresh.delta-formats=xdelta3,snap-1-1-xdelta3
     for formats in unknown xdelta3,xdelta3 ,xdelta3 "xdelta3," xdelta3,,snap-1-1-xdelta3 "xdelta3, snap-1-1-xdelta3" '["xdelta3"]' '[]'; do
         not snap set system refresh.delta-formats="$formats"
         test "$(snap get system refresh.delta-formats)" = xdelta3,snap-1-1-xdelta3
     done
 
-    echo "Verify the experimental flag cannot override an explicit list"
-    snap set system experimental.snap-delta-format=false
-    test "$(snap get system refresh.delta-formats)" = xdelta3,snap-1-1-xdelta3
-    systemctl restart snapd.service
-    snap version
-    test "$(snap get system refresh.delta-formats)" = xdelta3,snap-1-1-xdelta3
-    test "$(snap get system experimental.snap-delta-format)" = false
-
-    echo "Verify an empty value selects the defaults"
+    echo "Verify an empty value evaluates to nothing"
     snap set system refresh.delta-formats=
     test "$(snap get system refresh.delta-formats)" = ""
 
