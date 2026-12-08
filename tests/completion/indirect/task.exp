@@ -8,6 +8,17 @@ if {$::env(_COMPLETE_SH)} {
     send "source $::env(SPREAD_PATH)/data/completion/bash/complete.sh\n"
     next
 }
+# Keep snap run's stderr out of the completion protocol, but capture it for failures.
+send {snap() {
+    command snap "$@" 2> >(logger -t snap-completion)
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        logger -t snap-completion "command=$3 status=$status"
+    fi
+    return "$status"
+}
+}
+next
 chat "$::env(CMD) \t\t" $::env(_OUT0)
 cancel
 # completion when the cursor is not at the end of the line:
