@@ -323,7 +323,9 @@ prepare_project() {
             # qemu images may be built with pre-baked proxy settings that can be wrong
             rm -f /etc/apt/apt.conf.d/90cloud-init-aptproxy
             rm -f /etc/apt/apt.conf.d/99proxy
-            if [ -n "${HTTP_PROXY:-}" ]; then
+            # This file is read after the one that makes apt use pkgproxy and
+            # wins over it, so leave plain HTTP to pkgproxy when it is in use.
+            if [ -n "${HTTP_PROXY:-}" ] && [ "${USE_PKGPROXY:-}" != true ]; then
                 printf 'Acquire::http::Proxy "%s";\n' "$HTTP_PROXY" >> /etc/apt/apt.conf.d/99proxy
             fi
             if [ -n "${HTTPS_PROXY:-}" ]; then
