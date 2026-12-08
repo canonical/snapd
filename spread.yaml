@@ -127,6 +127,12 @@ environment:
     # Whether to use the package proxy for fetching snaps
     USE_PKGPROXY: '$(HOST: echo "${SPREAD_USE_PKGPROXY:-false}")'
     PKGPROXY_URL: '$(HOST: echo "${SPREAD_PKGPROXY_URL:-http://pkgproxy.snapd.canonical.com:3142}")'
+    # Commands that talk to the store themselves, such as "snap download",
+    # "snap prepare-image" or ubuntu-image, do not see the environment of the
+    # snapd service, where pkgproxy is set up for snapd. Give them pkgproxy
+    # as well. A test that exports another URL, such as that of the fake
+    # store, has its way, and an empty value is the same as an unset one.
+    SNAPPY_FORCE_API_URL: '$(HOST: if [ "${SPREAD_USE_PKGPROXY:-false}" = true ]; then echo "${SPREAD_PKGPROXY_URL:-http://pkgproxy.snapd.canonical.com:3142}"; fi)'
 
     # Whether we should use pre-built packages in the ./built-pkgs/ directory
     USE_PREBUILT_PACKAGES: '$(HOST: echo "${SPREAD_USE_PREBUILT_PACKAGES:-false}")'

@@ -18,6 +18,11 @@ skip:
     - reason: "Core is not supported"
       if: os.query is-core
 
+environment:
+    # This test is about what happens between snap and the store itself, so do
+    # not go through pkgproxy.
+    SNAPPY_FORCE_API_URL: ""
+
 prepare: |
     echo "Install snapcraft from latest/candidate"
     snap install snapcraft --channel=latest/candidate --classic
