@@ -6,16 +6,31 @@ details: |
   general refreshes (i.e., refreshes triggered by a `snap refresh` without
   specifying arguments). Check that holding refreshes for specific snaps
   prevents general refreshes as well as auto-refreshes but not specific snap
-  refreshes.
+  refreshes. Check that holding a snap whose auto-refresh was inhibited by a
+  running app stops reporting it as inhibited (also to clients of the
+  snap-refresh-observe interface) and that it isn't refreshed once closed.
+
+environment:
+  # not all terminals support UTF-8, but Python tries to be smart and attempts
+  # to guess the encoding as if the output would go to the terminal, but in
+  # fact all the test does is pipe the output to gojq
+  PYTHONIOENCODING: utf-8
 
 prepare: |
   snap install test-snapd-tools
   snap install test-snapd-tools_instance
+  snap install test-snapd-sh
+  "$TESTSTOOLS"/snaps-state install-local api-client
+  snap connect api-client:snap-refresh-observe
 
 restore: |
   snap refresh --unhold || true
   snap refresh --unhold test-snapd-tools || true
+  snap refresh --unhold test-snapd-sh || true
   snap remove --purge test-snapd-tools || true
+  snap remove --purge test-snapd-sh || true
+  snap remove --purge api-client || true
+  rm -f stamp
 
 debug: |
   snap changes
@@ -93,3 +108,53 @@ execute: |
   systemctl start snapd.{socket,service}
 
   snap refresh 2>&1 | MATCH "test-snapd-tools .* refreshed"
+
+  # Ubuntu 14.04's special version of systemd doesn't have the
+  # StartTransientUnit API needed by refresh-app-awareness
+  if os.query is-trusty; then
+    exit 0
+  fi
+
+  echo "Holding a snap with an inhibited auto-refresh stops reporting it as inhibited"
+  reset
+
+  inhibited_snaps() {
+    api-client --socket /run/snapd-snap.socket "/v2/snaps?select=refresh-inhibited" | gojq -r '.result[].name'
+  }
+  inhibit_notices() {
+    api-client --socket /run/snapd-snap.socket "/v2/notices?types=refresh-inhibit" | gojq '.result[0].occurrences // 0'
+  }
+
+  test-snapd-sh.sh -c "while [ ! -e stamp ]; do sleep 1; done" &
+  APP_PID="$!"
+  tests.cleanup defer "kill \"$APP_PID\" || true"
+
+  systemctl stop snapd.{service,socket}
+  "$TESTSTOOLS"/snapd-state change-snap-channel test-snapd-sh edge
+  "$TESTSTOOLS"/snapd-state force-autorefresh
+  systemctl start snapd.{socket,service}
+
+  echo "The running app inhibits the auto-refresh"
+  retry -n 30 sh -c 'snap changes | tail -n 2 | grep "Done.*Pre-download \"test-snapd-sh\" for auto-refresh"'
+  retry -n 20 sh -c 'api-client --socket /run/snapd-snap.socket "/v2/snaps?select=refresh-inhibited" | gojq -r ".result[].name" | MATCH "^test-snapd-sh$"'
+  NOTICES=$(inhibit_notices)
+  test "$NOTICES" -ge 1
+
+  snap refresh --hold test-snapd-sh
+
+  echo "The held snap is no longer reported as inhibited"
+  inhibited_snaps | NOMATCH "^test-snapd-sh$"
+  test "$(inhibit_notices)" -gt "$NOTICES"
+
+  echo "And it isn't refreshed once the app is closed"
+  REV=$(snap list test-snapd-sh | awk 'NR == 2 {print $3}')
+  touch stamp
+  wait "$APP_PID" || true
+  CHANGE_ID=$(snap changes | tail -n 2 | head -n 1 | awk '{print $1}')
+  for _ in $(seq 10); do
+    snap debug ensure-state-soon
+    sleep 1
+  done
+  snap changes | awk -v id="$CHANGE_ID" '$1 > id' | NOMATCH 'Auto-refresh'
+  snap list test-snapd-sh | awk 'NR == 2 {print $3}' | MATCH "^$REV$"
+  rm -f stamp
