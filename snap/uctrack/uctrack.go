@@ -54,11 +54,12 @@ var (
 // Resolve remaps the planned store channel for model, keeping its risk and
 // dropping any branch. A classic model returns [ErrNotApplicable]. A channel
 // without a track means latest, as in the store. tracks is normally
-// [snap.Info.UbuntuCoreTracks] of the snapd snap being planned; an empty or
-// nil map is valid.
+// [snap.Info.UbuntuCoreTracks] of the snapd snap being planned. An empty or
+// nil map is valid and does not transition: the channel is returned unchanged.
 //
 // It fails with [ErrNotApplicable], [ErrBootBaseNotCovered] or [ErrNoTrack]
-// when policy cannot be applied.
+// when policy cannot be applied. [ErrBootBaseNotCovered] is only for a
+// non-empty map that has no entry for the model's boot base.
 func Resolve(model *asserts.Model, channel string, tracks snap.UbuntuCoreTracks) (string, error) {
 	if model == nil {
 		return "", errors.New("internal error: cannot use nil model")
@@ -76,6 +77,9 @@ func Resolve(model *asserts.Model, channel string, tracks snap.UbuntuCoreTracks)
 	bootBase, err := systemBootBaseApplicable(model)
 	if err != nil {
 		return "", err
+	}
+	if len(tracks) == 0 {
+		return channel, nil
 	}
 
 	ucTrack, err := resolveUCTrack(tracks, bootBase, inputTrack)
@@ -103,16 +107,13 @@ func resolveUCTrack(tracks snap.UbuntuCoreTracks, bootBase int, inputTrack strin
 	return ucTrack, nil
 }
 
-// lookupUCTrack returns the target track for inputTrack, and whether one was
-// found. Keys describe a transition, such as latest to 18. An input that
-// already matches a target, such as "18" after an earlier jump, is kept as
-// is. An explicit key wins over that, so a later onboard can remap onward by
-// declaring "18": "24".
+// lookupUCTrack applies one boot base's pairs to inputTrack.
+// A map key is the track that moves, so latest moves to 18. A name that is
+// already a target stays, so a later refresh does not move again.
 func lookupUCTrack(baseTrackMap map[string]string, inputTrack string) (string, bool) {
 	if ucTrack, ok := baseTrackMap[inputTrack]; ok && ucTrack != "" {
 		return ucTrack, true
 	}
-	// Already on a target track (e.g. "18" after a previous jump): keep it.
 	for _, target := range baseTrackMap {
 		if target != "" && target == inputTrack {
 			return inputTrack, true

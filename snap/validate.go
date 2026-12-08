@@ -559,20 +559,41 @@ func Validate(info *Info) error {
 }
 
 // validateUbuntuCoreTracks checks track maps. A non-empty map is only valid on the
-// snapd snap; an empty or nil map is valid on any type.
+// snapd snap; an empty or nil map is valid on any type. Boot bases are sorted so
+// the joined error does not depend on map iteration.
 func validateUbuntuCoreTracks(tracks UbuntuCoreTracks, typ Type) error {
 	if len(tracks) != 0 && typ != TypeSnapd {
 		return errSnapdInfoNotSnapd
 	}
-	for bootBase, redirects := range tracks {
+	bootBases := make([]string, 0, len(tracks))
+	for bootBase := range tracks {
+		bootBases = append(bootBases, bootBase)
+	}
+	sort.Strings(bootBases)
+
+	var errs []error
+	for _, bootBase := range bootBases {
 		if err := checkBootBaseKey(bootBase); err != nil {
-			return fmt.Errorf("invalid ubuntu-core-tracks: %v", err)
+			errs = append(errs, err)
+			continue
 		}
-		if err := checkUbuntuCoreTrackRedirects(bootBase, redirects); err != nil {
-			return fmt.Errorf("invalid ubuntu-core-tracks: %v", err)
+		if err := checkUbuntuCoreTrackRedirects(bootBase, tracks[bootBase]); err != nil {
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	switch len(errs) {
+	case 0:
+		return nil
+	case 1:
+		return fmt.Errorf("invalid ubuntu-core-tracks: %v", errs[0])
+	default:
+		var b strings.Builder
+		b.WriteString("invalid ubuntu-core-tracks:")
+		for _, err := range errs {
+			fmt.Fprintf(&b, "\n- %v", err)
+		}
+		return errors.New(b.String())
+	}
 }
 
 // checkBootBaseKey checks that bootBase is a plain Ubuntu Core version
@@ -592,18 +613,66 @@ func checkBootBaseKey(bootBase string) error {
 	return nil
 }
 
-// checkUbuntuCoreTrackRedirects checks the from-and-to track pairs of a single boot base.
+// checkUbuntuCoreTrackRedirects checks the pairs for one boot base.
+// A repeated input keeps the last value, as elsewhere in snap.yaml.
+// Overlap is reported before shape, so a linked pair is named as an overlap.
 func checkUbuntuCoreTrackRedirects(bootBase string, redirects map[string]string) error {
 	if len(redirects) == 0 {
 		return fmt.Errorf("empty track map for boot base %s", bootBase)
 	}
-	for input, target := range redirects {
+	inputs := make([]string, 0, len(redirects))
+	for input := range redirects {
+		inputs = append(inputs, input)
+	}
+	sort.Strings(inputs)
+	for _, input := range inputs {
+		target := redirects[input]
 		if !channel.IsVerbatimTrackOnly(input) {
 			return fmt.Errorf("input track %q for boot base %s is not a track-only channel", input, bootBase)
 		}
 		if !channel.IsVerbatimTrackOnly(target) {
 			return fmt.Errorf("target track %q for boot base %s is not a track-only channel", target, bootBase)
 		}
+	}
+
+	targets := make(map[string]bool, len(redirects))
+	for _, target := range redirects {
+		targets[target] = true
+	}
+	for _, input := range inputs {
+		if targets[input] {
+			return fmt.Errorf("track %q for boot base %s is both an input and a target", input, bootBase)
+		}
+	}
+	seenTargets := make(map[string]bool, len(inputs))
+	for _, input := range inputs {
+		target := redirects[input]
+		if seenTargets[target] {
+			return fmt.Errorf("target track %q for boot base %s is used more than once", target, bootBase)
+		}
+		seenTargets[target] = true
+	}
+	for _, input := range inputs {
+		// "118" does not start with "18", but it still contains the boot base.
+		if strings.Contains(input, bootBase) {
+			return fmt.Errorf("input track %q for boot base %s must not contain %s", input, bootBase, bootBase)
+		}
+	}
+	prefix := bootBase + "-"
+
+	targetNames := make([]string, 0, len(targets))
+	for target := range targets {
+		targetNames = append(targetNames, target)
+	}
+	sort.Strings(targetNames)
+	for _, target := range targetNames {
+		if target == bootBase {
+			continue
+		}
+		if strings.HasPrefix(target, prefix) && len(target) > len(prefix) {
+			continue
+		}
+		return fmt.Errorf("target track %q for boot base %s must be %s or %s- followed by a non-empty suffix", target, bootBase, bootBase, bootBase)
 	}
 	return nil
 }
