@@ -78,7 +78,7 @@ func patch5(st *state.State) error {
 			return err
 		}
 
-		err = wrappers.StartServices(svcs, nil, nil, log, tm)
+		err = wrappers.StartServices(svcs, nil, nil, nil, log, tm)
 		if err != nil {
 			return err
 		}

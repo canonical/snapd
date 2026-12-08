@@ -1251,23 +1251,35 @@ func (s *linkSuite) TestKillSnapApps(c *C) {
 
 func (s *linkSuite) TestStartServices(c *C) {
 	var called int
-	restore := backend.MockWrappersStartServices(func(apps []*snap.AppInfo, disabledSvcs *wrappers.DisabledServices, opts *wrappers.StartServicesOptions, inter wrappers.Interacter, tm timings.Measurer) error {
+	disabledSvcs := &wrappers.DisabledServices{
+		SystemServices:     []string{"sys"},
+		GlobalUserServices: []string{"user"},
+	}
+	userServiceEnablement := &wrappers.UserServiceEnablement{}
+	restore := backend.MockWrappersStartServices(func(apps []*snap.AppInfo, disabledSvcs *wrappers.DisabledServices, userServiceEnablement *wrappers.UserServiceEnablement, opts *wrappers.StartServicesOptions, inter wrappers.Interacter, tm timings.Measurer) error {
 		called++
 		c.Assert(apps, HasLen, 1)
 		c.Check(apps[0].Name, Equals, "svc")
+		c.Check(disabledSvcs, DeepEquals, &wrappers.DisabledServices{
+			SystemServices:     []string{"sys"},
+			GlobalUserServices: []string{"user"},
+		})
+		c.Check(userServiceEnablement, DeepEquals, &wrappers.UserServiceEnablement{})
+		c.Assert(opts, NotNil)
+		c.Check(opts.Enable, Equals, true)
 		return nil
 	})
 	defer restore()
 
 	apps := []*snap.AppInfo{{Name: "svc"}}
-	err := s.be.StartServices(apps, nil, progress.Null, s.perfTimings)
+	err := s.be.StartServices(apps, disabledSvcs, userServiceEnablement, progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 	c.Assert(called, Equals, 1)
 }
 
 func (s *linkSuite) TestStartServicesSortsServices(c *C) {
 	var sortedNames []string
-	restore := backend.MockWrappersStartServices(func(apps []*snap.AppInfo, disabledSvcs *wrappers.DisabledServices, opts *wrappers.StartServicesOptions, inter wrappers.Interacter, tm timings.Measurer) error {
+	restore := backend.MockWrappersStartServices(func(apps []*snap.AppInfo, disabledSvcs *wrappers.DisabledServices, userServiceEnablement *wrappers.UserServiceEnablement, opts *wrappers.StartServicesOptions, inter wrappers.Interacter, tm timings.Measurer) error {
 		sortedNames = make([]string, len(apps))
 		for i, app := range apps {
 			sortedNames[i] = app.Name
@@ -1282,14 +1294,14 @@ func (s *linkSuite) TestStartServicesSortsServices(c *C) {
 
 	// pass in unsorted order
 	apps := []*snap.AppInfo{svc1, svc2, svc3}
-	err := s.be.StartServices(apps, nil, progress.Null, s.perfTimings)
+	err := s.be.StartServices(apps, nil, nil, progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 	// wrappers.StartServices should receive them sorted
 	c.Check(sortedNames, DeepEquals, []string{"svc1", "svc3", "svc2"})
 }
 
 func (s *linkSuite) TestStartServicesFailsOnCycle(c *C) {
-	restore := backend.MockWrappersStartServices(func(apps []*snap.AppInfo, disabledSvcs *wrappers.DisabledServices, opts *wrappers.StartServicesOptions, inter wrappers.Interacter, tm timings.Measurer) error {
+	restore := backend.MockWrappersStartServices(func(apps []*snap.AppInfo, disabledSvcs *wrappers.DisabledServices, userServiceEnablement *wrappers.UserServiceEnablement, opts *wrappers.StartServicesOptions, inter wrappers.Interacter, tm timings.Measurer) error {
 		c.Fatal("wrappers.StartServices should not be called when sorting fails")
 		return nil
 	})
@@ -1299,7 +1311,7 @@ func (s *linkSuite) TestStartServicesFailsOnCycle(c *C) {
 	svc2 := &snap.AppInfo{Name: "svc2", After: []string{"svc1"}}
 
 	apps := []*snap.AppInfo{svc1, svc2}
-	err := s.be.StartServices(apps, nil, progress.Null, s.perfTimings)
+	err := s.be.StartServices(apps, nil, nil, progress.Null, s.perfTimings)
 	c.Assert(err, ErrorMatches, "applications are part of a before/after cycle: .*")
 }
 
@@ -1318,7 +1330,7 @@ func (s *linkSuite) TestStopServices(c *C) {
 	defer restore()
 
 	apps := []*snap.AppInfo{{Name: "svc"}}
-	err := s.be.StopServices(apps, nil, nil, snap.StopReasonRefresh, &nullUndoer{}, progress.Null, s.perfTimings)
+	err := s.be.StopServices(apps, nil, nil, nil, snap.StopReasonRefresh, &nullUndoer{}, progress.Null, s.perfTimings)
 	c.Assert(err, IsNil)
 	c.Assert(called, Equals, 1)
 }
@@ -1332,18 +1344,30 @@ func (u *fakeUndoer) AddUndo(f func() error) {
 }
 
 func (s *linkSuite) TestStopServicesWithNotNilUndoerRegistersUndo(c *C) {
+	disabledSvcs := &wrappers.DisabledServices{GlobalUserServices: []string{"user"}}
+	userServiceEnablement := &wrappers.UserServiceEnablement{
+		EnabledUnits: map[int][]string{1000: {"snap.foo.user.service"}},
+		MaskedUnits:  map[int][]string{1001: {"snap.foo.user.service"}},
+	}
 	restore := backend.MockWrappersStopServices(func(svcs []*snap.AppInfo, removedSvcs map[string]*snap.AppInfo, opts *wrappers.StopServicesOptions, reason snap.ServiceStopReason, inter wrappers.Interacter, tm timings.Measurer) error {
 		c.Assert(svcs, HasLen, 1)
 		c.Check(svcs[0].Name, Equals, "svc")
 		return errors.New("mock StopServices error")
 	})
 	defer restore()
+	restore = backend.MockWrappersStartServices(func(apps []*snap.AppInfo, gotDisabledSvcs *wrappers.DisabledServices, gotEnablement *wrappers.UserServiceEnablement, opts *wrappers.StartServicesOptions, inter wrappers.Interacter, tm timings.Measurer) error {
+		c.Check(gotDisabledSvcs, DeepEquals, disabledSvcs)
+		c.Check(gotEnablement, DeepEquals, userServiceEnablement)
+		return nil
+	})
+	defer restore()
 
 	undoer := &fakeUndoer{}
 	apps := []*snap.AppInfo{{Name: "svc"}}
-	err := s.be.StopServices(apps, nil, nil, snap.StopReasonRefresh, undoer, progress.Null, s.perfTimings)
+	err := s.be.StopServices(apps, nil, disabledSvcs, userServiceEnablement, snap.StopReasonRefresh, undoer, progress.Null, s.perfTimings)
 	c.Assert(err, ErrorMatches, "mock StopServices error")
 	c.Assert(undoer.undoFuncs, HasLen, 1)
+	c.Check(undoer.undoFuncs[0](), IsNil)
 }
 
 func (s *linkSuite) TestLinkSnapNilStateUnlockerError(c *C) {

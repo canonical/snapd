@@ -73,6 +73,7 @@ import (
 	"github.com/snapcore/snapd/snap/snaptest"
 	"github.com/snapcore/snapd/store"
 	"github.com/snapcore/snapd/testutil"
+	"github.com/snapcore/snapd/wrappers"
 )
 
 func verifyUpdateTasks(c *C, typ snap.Type, opts, discards int, ts *state.TaskSet) {
@@ -6913,7 +6914,7 @@ func (s *snapmgrTestSuite) TestUpdateManyDiskSpaceFailInstallSize(c *C) {
 	c.Assert(err, ErrorMatches, "boom")
 }
 
-func (s *snapmgrTestSuite) TestUnlinkCurrentSnapLastActiveDisabledServicesSet(c *C) {
+func (s *snapmgrTestSuite) TestUnlinkCurrentSnapDoesNotWriteLegacyDisabledUserServices(c *C) {
 	si := snap.SideInfo{
 		RealName: "services-snap",
 		Revision: snap.R(-42),
@@ -6921,30 +6922,30 @@ func (s *snapmgrTestSuite) TestUnlinkCurrentSnapLastActiveDisabledServicesSet(c 
 	snaptest.MockSnap(c, `name: services-snap`, &si)
 
 	prevCurrentlyDisabled := s.fakeBackend.servicesCurrentlyDisabled
-	prevUserCurrentDisabled := s.fakeBackend.userServicesCurrentlyDisabled
+	prevUserCurrentDisabled := s.fakeBackend.legacyUserServicesCurrentlyDisabled
 
 	s.fakeBackend.servicesCurrentlyDisabled = []string{"svc1", "svc2"}
-	s.fakeBackend.userServicesCurrentlyDisabled = map[int][]string{
+	s.fakeBackend.legacyUserServicesCurrentlyDisabled = map[int][]string{
 		1000: {"svc3"},
 	}
 
 	// reset the services to what they were before after the test is done
 	defer func() {
 		s.fakeBackend.servicesCurrentlyDisabled = prevCurrentlyDisabled
-		s.fakeBackend.userServicesCurrentlyDisabled = prevUserCurrentDisabled
+		s.fakeBackend.legacyUserServicesCurrentlyDisabled = prevUserCurrentDisabled
 	}()
 
 	s.state.Lock()
 	defer s.state.Unlock()
 
 	snapstate.Set(s.state, "services-snap", &snapstate.SnapState{
-		Active:                         true,
-		Sequence:                       snapstatetest.NewSequenceFromSnapSideInfos([]*snap.SideInfo{&si}),
-		Current:                        si.Revision,
-		SnapType:                       "app",
-		TrackingChannel:                "stable",
-		LastActiveDisabledServices:     []string{},
-		LastActiveDisabledUserServices: map[int][]string{},
+		Active:                               true,
+		Sequence:                             snapstatetest.NewSequenceFromSnapSideInfos([]*snap.SideInfo{&si}),
+		Current:                              si.Revision,
+		SnapType:                             "app",
+		TrackingChannel:                      "stable",
+		LastActiveDisabledServices:           []string{},
+		LegacyLastActiveDisabledUserServices: map[int][]string{},
 	})
 
 	chg := s.state.NewChange("refresh", "refresh a snap")
@@ -6974,12 +6975,10 @@ func (s *snapmgrTestSuite) TestUnlinkCurrentSnapLastActiveDisabledServicesSet(c 
 	// provided
 	sort.Strings(snapst.LastActiveDisabledServices)
 	c.Assert(snapst.LastActiveDisabledServices, DeepEquals, []string{"svc1", "svc2"})
-	c.Assert(snapst.LastActiveDisabledUserServices, testutil.DeepUnsortedMatches, map[int][]string{
-		1000: {"svc3"},
-	})
+	c.Assert(snapst.LegacyLastActiveDisabledUserServices, HasLen, 0)
 }
 
-func (s *snapmgrTestSuite) TestUnlinkCurrentSnapMergedLastActiveDisabledServicesSet(c *C) {
+func (s *snapmgrTestSuite) TestUnlinkCurrentSnapPreservesLegacyDisabledUserServices(c *C) {
 	si := snap.SideInfo{
 		RealName: "services-snap",
 		Revision: snap.R(-42),
@@ -6987,17 +6986,17 @@ func (s *snapmgrTestSuite) TestUnlinkCurrentSnapMergedLastActiveDisabledServices
 	snaptest.MockSnap(c, `name: services-snap`, &si)
 
 	prevCurrentlyDisabled := s.fakeBackend.servicesCurrentlyDisabled
-	prevUserCurrentDisabled := s.fakeBackend.userServicesCurrentlyDisabled
+	prevUserCurrentDisabled := s.fakeBackend.legacyUserServicesCurrentlyDisabled
 
 	s.fakeBackend.servicesCurrentlyDisabled = []string{"svc1", "svc2"}
-	s.fakeBackend.userServicesCurrentlyDisabled = map[int][]string{
+	s.fakeBackend.legacyUserServicesCurrentlyDisabled = map[int][]string{
 		1000: {"svc3"},
 	}
 
 	// reset the services to what they were before after the test is done
 	defer func() {
 		s.fakeBackend.servicesCurrentlyDisabled = prevCurrentlyDisabled
-		s.fakeBackend.userServicesCurrentlyDisabled = prevUserCurrentDisabled
+		s.fakeBackend.legacyUserServicesCurrentlyDisabled = prevUserCurrentDisabled
 	}()
 
 	s.state.Lock()
@@ -7010,7 +7009,7 @@ func (s *snapmgrTestSuite) TestUnlinkCurrentSnapMergedLastActiveDisabledServices
 		SnapType:                   "app",
 		TrackingChannel:            "stable",
 		LastActiveDisabledServices: []string{"missing-svc3"},
-		LastActiveDisabledUserServices: map[int][]string{
+		LegacyLastActiveDisabledUserServices: map[int][]string{
 			1000: {"svc4-missing"},
 		},
 	})
@@ -7042,8 +7041,8 @@ func (s *snapmgrTestSuite) TestUnlinkCurrentSnapMergedLastActiveDisabledServices
 	// provided
 	sort.Strings(snapst.LastActiveDisabledServices)
 	c.Assert(snapst.LastActiveDisabledServices, DeepEquals, []string{"missing-svc3", "svc1", "svc2"})
-	c.Assert(snapst.LastActiveDisabledUserServices, testutil.DeepUnsortedMatches, map[int][]string{
-		1000: {"svc4-missing", "svc3"},
+	c.Assert(snapst.LegacyLastActiveDisabledUserServices, testutil.DeepUnsortedMatches, map[int][]string{
+		1000: {"svc4-missing"},
 	})
 }
 
@@ -7055,29 +7054,34 @@ func (s *snapmgrTestSuite) TestUnlinkCurrentSnapPassthroughLastActiveDisabledSer
 	snaptest.MockSnap(c, `name: services-snap`, &si)
 
 	prevCurrentlyDisabled := s.fakeBackend.servicesCurrentlyDisabled
-	prevUserCurrentDisabled := s.fakeBackend.userServicesCurrentlyDisabled
+	prevGlobalUserDisabled := s.fakeBackend.globalUserServicesCurrentlyDisabled
+	prevUserServiceEnablement := s.fakeBackend.userServiceEnablement
 
 	s.fakeBackend.servicesCurrentlyDisabled = []string{}
-	s.fakeBackend.userServicesCurrentlyDisabled = map[int][]string{}
+	s.fakeBackend.globalUserServicesCurrentlyDisabled = []string{}
+	s.fakeBackend.userServiceEnablement = &wrappers.UserServiceEnablement{}
 
 	// reset the services to what they were before after the test is done
 	defer func() {
 		s.fakeBackend.servicesCurrentlyDisabled = prevCurrentlyDisabled
-		s.fakeBackend.userServicesCurrentlyDisabled = prevUserCurrentDisabled
+		s.fakeBackend.globalUserServicesCurrentlyDisabled = prevGlobalUserDisabled
+		s.fakeBackend.userServiceEnablement = prevUserServiceEnablement
 	}()
 
 	s.state.Lock()
 	defer s.state.Unlock()
 
 	snapstate.Set(s.state, "services-snap", &snapstate.SnapState{
-		Active:                     true,
-		Sequence:                   snapstatetest.NewSequenceFromSnapSideInfos([]*snap.SideInfo{&si}),
-		Current:                    si.Revision,
-		SnapType:                   "app",
-		TrackingChannel:            "stable",
-		LastActiveDisabledServices: []string{"missing-svc3"},
-		LastActiveDisabledUserServices: map[int][]string{
-			1000: {"svc4-missing"},
+		Active:                               true,
+		Sequence:                             snapstatetest.NewSequenceFromSnapSideInfos([]*snap.SideInfo{&si}),
+		Current:                              si.Revision,
+		SnapType:                             "app",
+		TrackingChannel:                      "stable",
+		LastActiveDisabledServices:           []string{"missing-svc3"},
+		LastActiveDisabledGlobalUserServices: []string{"missing-user-svc"},
+		LastActiveUserServiceEnablement: &wrappers.UserServiceEnablement{
+			EnabledUnits: map[int][]string{1000: {"snap.services-snap.missing.service"}},
+			MaskedUnits:  map[int][]string{1001: {"snap.services-snap.missing.service"}},
 		},
 	})
 
@@ -7108,27 +7112,42 @@ func (s *snapmgrTestSuite) TestUnlinkCurrentSnapPassthroughLastActiveDisabledSer
 	// provided
 	sort.Strings(snapst.LastActiveDisabledServices)
 	c.Assert(snapst.LastActiveDisabledServices, DeepEquals, []string{"missing-svc3"})
-	c.Assert(snapst.LastActiveDisabledUserServices, testutil.DeepUnsortedMatches, map[int][]string{
-		1000: {"svc4-missing"},
+	c.Assert(snapst.LastActiveDisabledGlobalUserServices, DeepEquals, []string{"missing-user-svc"})
+	c.Assert(snapst.LastActiveUserServiceEnablement, DeepEquals, &wrappers.UserServiceEnablement{
+		EnabledUnits: map[int][]string{1000: {"snap.services-snap.missing.service"}},
+		MaskedUnits:  map[int][]string{1001: {"snap.services-snap.missing.service"}},
 	})
+	c.Assert(snapst.LegacyLastActiveDisabledUserServices, HasLen, 0)
 }
 
 func (s *snapmgrTestSuite) TestStopSnapServicesSavesSnapSetupLastActiveDisabledServices(c *C) {
 	s.state.Lock()
 	defer s.state.Unlock()
 
+	oldServicesSnapYaml := servicesSnapYaml
+	servicesSnapYaml += `
+  user-svc:
+    daemon: simple
+    daemon-scope: user
+`
+	defer func() { servicesSnapYaml = oldServicesSnapYaml }()
+
 	prevCurrentlyDisabled := s.fakeBackend.servicesCurrentlyDisabled
-	prevUserCurrentDisabled := s.fakeBackend.userServicesCurrentlyDisabled
+	prevGlobalUserDisabled := s.fakeBackend.globalUserServicesCurrentlyDisabled
+	prevUserServiceEnablement := s.fakeBackend.userServiceEnablement
 
 	s.fakeBackend.servicesCurrentlyDisabled = []string{"svc1", "svc2"}
-	s.fakeBackend.userServicesCurrentlyDisabled = map[int][]string{
-		1000: {"svc3"},
+	s.fakeBackend.globalUserServicesCurrentlyDisabled = []string{"user-svc"}
+	s.fakeBackend.userServiceEnablement = &wrappers.UserServiceEnablement{
+		EnabledUnits: map[int][]string{1000: {"snap.services-snap.user-svc.service"}},
+		MaskedUnits:  map[int][]string{1001: {"snap.services-snap.user-svc.service"}},
 	}
 
 	// reset the services to what they were before after the test is done
 	defer func() {
 		s.fakeBackend.servicesCurrentlyDisabled = prevCurrentlyDisabled
-		s.fakeBackend.userServicesCurrentlyDisabled = prevUserCurrentDisabled
+		s.fakeBackend.globalUserServicesCurrentlyDisabled = prevGlobalUserDisabled
+		s.fakeBackend.userServiceEnablement = prevUserServiceEnablement
 	}()
 
 	snapstate.Set(s.state, "services-snap", &snapstate.SnapState{
@@ -7170,9 +7189,9 @@ func (s *snapmgrTestSuite) TestStopSnapServicesSavesSnapSetupLastActiveDisabledS
 	// provided
 	sort.Strings(snapst.LastActiveDisabledServices)
 	c.Assert(snapst.LastActiveDisabledServices, DeepEquals, []string{"svc1", "svc2"})
-	c.Assert(snapst.LastActiveDisabledUserServices, testutil.DeepUnsortedMatches, map[int][]string{
-		1000: {"svc3"},
-	})
+	c.Assert(snapst.LastActiveDisabledGlobalUserServices, DeepEquals, []string{"user-svc"})
+	c.Assert(snapst.LastActiveUserServiceEnablement, DeepEquals, s.fakeBackend.userServiceEnablement)
+	c.Assert(snapst.LegacyLastActiveDisabledUserServices, HasLen, 0)
 }
 
 func (s *snapmgrTestSuite) TestStartSnapServicesCorrectlyKeepsDisabledByHooks(c *C) {
@@ -7218,11 +7237,11 @@ func (s *snapmgrTestSuite) TestStartSnapServicesCorrectlyKeepsDisabledByHooks(c 
 	// verify correct call was made
 	c.Check(s.fakeBackend.ops, DeepEquals, fakeOps{
 		fakeOp{
-			op:                   "start-snap-services",
-			path:                 filepath.Join(dirs.SnapMountDir, "services-snap/11"),
-			services:             []string{"svc1", "svc3", "svc2"},
-			disabledServices:     []string{"svc1"},
-			disabledUserServices: map[int][]string{1000: {"svc3"}},
+			op:                         "start-snap-services",
+			path:                       filepath.Join(dirs.SnapMountDir, "services-snap/11"),
+			services:                   []string{"svc1", "svc3", "svc2"},
+			disabledServices:           []string{"svc1"},
+			disabledGlobalUserServices: []string{"svc3"},
 		},
 	})
 }
@@ -7231,18 +7250,30 @@ func (s *snapmgrTestSuite) TestStopSnapServicesFirstSavesSnapSetupLastActiveDisa
 	s.state.Lock()
 	defer s.state.Unlock()
 
+	oldServicesSnapYaml := servicesSnapYaml
+	servicesSnapYaml += `
+  user-svc:
+    daemon: simple
+    daemon-scope: user
+`
+	defer func() { servicesSnapYaml = oldServicesSnapYaml }()
+
 	prevCurrentlyDisabled := s.fakeBackend.servicesCurrentlyDisabled
-	prevUserCurrentDisabled := s.fakeBackend.userServicesCurrentlyDisabled
+	prevGlobalUserDisabled := s.fakeBackend.globalUserServicesCurrentlyDisabled
+	prevUserServiceEnablement := s.fakeBackend.userServiceEnablement
 
 	s.fakeBackend.servicesCurrentlyDisabled = []string{"svc1"}
-	s.fakeBackend.userServicesCurrentlyDisabled = map[int][]string{
-		1000: {"svc3"},
+	s.fakeBackend.globalUserServicesCurrentlyDisabled = []string{"user-svc"}
+	s.fakeBackend.userServiceEnablement = &wrappers.UserServiceEnablement{
+		EnabledUnits: map[int][]string{1000: {"snap.services-snap.user-svc.service"}},
+		MaskedUnits:  map[int][]string{1001: {"snap.services-snap.user-svc.service"}},
 	}
 
 	// reset the services to what they were before after the test is done
 	defer func() {
 		s.fakeBackend.servicesCurrentlyDisabled = prevCurrentlyDisabled
-		s.fakeBackend.userServicesCurrentlyDisabled = prevUserCurrentDisabled
+		s.fakeBackend.globalUserServicesCurrentlyDisabled = prevGlobalUserDisabled
+		s.fakeBackend.userServiceEnablement = prevUserServiceEnablement
 	}()
 
 	snapstate.Set(s.state, "services-snap", &snapstate.SnapState{
@@ -7252,8 +7283,13 @@ func (s *snapmgrTestSuite) TestStopSnapServicesFirstSavesSnapSetupLastActiveDisa
 		Current: snap.R(11),
 		Active:  true,
 		// leave this line to keep gofmt 1.10 happy
-		LastActiveDisabledServices: []string{"svc2"},
-		LastActiveDisabledUserServices: map[int][]string{
+		LastActiveDisabledServices:           []string{"svc2"},
+		LastActiveDisabledGlobalUserServices: []string{"missing-user-svc"},
+		LastActiveUserServiceEnablement: &wrappers.UserServiceEnablement{
+			EnabledUnits: map[int][]string{2000: {"snap.services-snap.missing.service"}},
+			MaskedUnits:  map[int][]string{2001: {"snap.services-snap.missing.service"}},
+		},
+		LegacyLastActiveDisabledUserServices: map[int][]string{
 			1000: {"svc4"},
 		},
 	})
@@ -7285,8 +7321,19 @@ func (s *snapmgrTestSuite) TestStopSnapServicesFirstSavesSnapSetupLastActiveDisa
 	// provided
 	sort.Strings(snapst.LastActiveDisabledServices)
 	c.Assert(snapst.LastActiveDisabledServices, DeepEquals, []string{"svc1", "svc2"})
-	c.Assert(snapst.LastActiveDisabledUserServices, testutil.DeepUnsortedMatches, map[int][]string{
-		1000: {"svc4", "svc3"},
+	c.Assert(snapst.LastActiveDisabledGlobalUserServices, DeepEquals, []string{"missing-user-svc", "user-svc"})
+	c.Assert(snapst.LastActiveUserServiceEnablement, DeepEquals, &wrappers.UserServiceEnablement{
+		EnabledUnits: map[int][]string{
+			1000: {"snap.services-snap.user-svc.service"},
+			2000: {"snap.services-snap.missing.service"},
+		},
+		MaskedUnits: map[int][]string{
+			1001: {"snap.services-snap.user-svc.service"},
+			2001: {"snap.services-snap.missing.service"},
+		},
+	})
+	c.Assert(snapst.LegacyLastActiveDisabledUserServices, testutil.DeepUnsortedMatches, map[int][]string{
+		1000: {"svc4"},
 	})
 }
 

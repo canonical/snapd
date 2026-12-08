@@ -35,7 +35,9 @@ import (
 	"github.com/snapcore/snapd/overlord/snapstate/snapstatetest"
 	"github.com/snapcore/snapd/overlord/state"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/snaptest"
 	"github.com/snapcore/snapd/testutil"
+	"github.com/snapcore/snapd/wrappers"
 )
 
 type handlersSuite struct {
@@ -221,11 +223,11 @@ func (s *handlersSuite) TestComputeMissingDisabledServices(c *C) {
 	} {
 		info := &snap.Info{Apps: tt.apps}
 
-		overview, err := snapstate.MissingDisabledServices(tt.stDisabledSvcsList, nil, info)
+		overview, err := snapstate.MissingDisabledServices(tt.stDisabledSvcsList, nil, nil, nil, info)
 		c.Assert(overview.MissingSystemServices, DeepEquals, tt.missing, Commentf(tt.comment))
 		c.Assert(overview.FoundSystemServices, DeepEquals, tt.found, Commentf(tt.comment))
-		c.Assert(overview.MissingUserServices, HasLen, 0)
-		c.Assert(overview.FoundUserServices, HasLen, 0)
+		c.Assert(overview.LegacyMissingDisabledUserServices, HasLen, 0)
+		c.Assert(overview.LegacyFoundDisabledUserServices, HasLen, 0)
 		c.Assert(err, Equals, tt.err, Commentf(tt.comment))
 	}
 }
@@ -358,13 +360,55 @@ func (s *handlersSuite) TestComputeMissingDisabledUserServices(c *C) {
 	} {
 		info := &snap.Info{Apps: tt.apps}
 
-		overview, err := snapstate.MissingDisabledServices(nil, tt.stDisabledSvcsList, info)
-		c.Assert(overview.MissingUserServices, DeepEquals, tt.missing, Commentf(tt.comment))
-		c.Assert(overview.FoundUserServices, DeepEquals, tt.found, Commentf(tt.comment))
+		overview, err := snapstate.MissingDisabledServices(nil, nil, tt.stDisabledSvcsList, nil, info)
+		c.Assert(overview.LegacyMissingDisabledUserServices, DeepEquals, tt.missing, Commentf(tt.comment))
+		c.Assert(overview.LegacyFoundDisabledUserServices, DeepEquals, tt.found, Commentf(tt.comment))
 		c.Assert(overview.MissingSystemServices, HasLen, 0)
 		c.Assert(overview.FoundSystemServices, HasLen, 0)
 		c.Assert(err, Equals, tt.err, Commentf(tt.comment))
 	}
+}
+
+func (s *handlersSuite) TestComputeMissingCurrentUserServiceState(c *C) {
+	info := snaptest.MockInfo(c, `name: test-snap
+version: 1
+apps:
+  sys:
+    daemon: simple
+  user:
+    daemon: simple
+    daemon-scope: user
+    plugs: [network-bind]
+    sockets:
+      sock:
+        listen-stream: $SNAP_USER_DATA/sock
+`, &snap.SideInfo{Revision: snap.R(1)})
+	service, activators := wrappers.SnapServiceUnits(info.Apps["user"])
+	c.Assert(activators, HasLen, 1)
+
+	overview, err := snapstate.MissingDisabledServices(
+		[]string{"sys", "user", "missing-system"},
+		[]string{"user", "sys", "missing-user"},
+		map[int][]string{1000: {"user", "sys", "legacy-missing"}},
+		&wrappers.UserServiceEnablement{
+			EnabledUnits: map[int][]string{1000: {service, "missing.service"}},
+			MaskedUnits:  map[int][]string{1001: {activators[0], "missing.socket"}},
+		}, info)
+	c.Assert(err, IsNil)
+	c.Check(overview.FoundSystemServices, DeepEquals, []string{"sys"})
+	c.Check(overview.MissingSystemServices, DeepEquals, []string{"missing-system", "user"})
+	c.Check(overview.FoundGlobalUserServices, DeepEquals, []string{"user"})
+	c.Check(overview.MissingGlobalUserServices, DeepEquals, []string{"missing-user", "sys"})
+	c.Check(overview.LegacyFoundDisabledUserServices, DeepEquals, map[int][]string{1000: {"user"}})
+	c.Check(overview.LegacyMissingDisabledUserServices, DeepEquals, map[int][]string{1000: {"legacy-missing", "sys"}})
+	c.Check(overview.FoundUserServiceEnablement, DeepEquals, &wrappers.UserServiceEnablement{
+		EnabledUnits: map[int][]string{1000: {service}},
+		MaskedUnits:  map[int][]string{1001: {activators[0]}},
+	})
+	c.Check(overview.MissingUserServiceEnablement, DeepEquals, &wrappers.UserServiceEnablement{
+		EnabledUnits: map[int][]string{1000: {"missing.service"}},
+		MaskedUnits:  map[int][]string{1001: {"missing.socket"}},
+	})
 }
 
 type testLinkParticipant struct {

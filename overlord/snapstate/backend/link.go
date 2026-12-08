@@ -245,7 +245,7 @@ func (b Backend) LinkComponent(cpi snap.ContainerPlaceInfo, snapRev snap.Revisio
 	return osutil.AtomicSymlink(linkTarget, linkPath)
 }
 
-func (b Backend) StartServices(apps []*snap.AppInfo, disabledSvcs *wrappers.DisabledServices, meter progress.Meter, tm timings.Measurer) error {
+func (b Backend) StartServices(apps []*snap.AppInfo, disabledSvcs *wrappers.DisabledServices, userServiceEnablement *wrappers.UserServiceEnablement, meter progress.Meter, tm timings.Measurer) error {
 	// Services need to be sorted according to their Before
 	// and After requirements
 	startupOrdered, err := snap.SortServices(apps)
@@ -253,17 +253,17 @@ func (b Backend) StartServices(apps []*snap.AppInfo, disabledSvcs *wrappers.Disa
 		return err
 	}
 	opts := &wrappers.StartServicesOptions{Enable: true}
-	return wrappersStartServices(startupOrdered, disabledSvcs, opts, meter, tm)
+	return wrappersStartServices(startupOrdered, disabledSvcs, userServiceEnablement, opts, meter, tm)
 }
 
-func (b Backend) StopServices(apps []*snap.AppInfo, removedSvcs map[string]*snap.AppInfo, disabledSvcs *wrappers.DisabledServices, reason snap.ServiceStopReason, undoer Undoer, meter progress.Meter, tm timings.Measurer) error {
+func (b Backend) StopServices(apps []*snap.AppInfo, removedSvcs map[string]*snap.AppInfo, disabledSvcs *wrappers.DisabledServices, userServiceEnablement *wrappers.UserServiceEnablement, reason snap.ServiceStopReason, undoer Undoer, meter progress.Meter, tm timings.Measurer) error {
 	// Register the undo before stopping so that services are
 	// started again even when StopServices fails partway through
 	// (some services stopped, then an error on a later one).
 	undoer.AddUndo(func() error {
 		// StartServices filters out disabled services, so only
 		// previously enabled services will be started again.
-		return b.StartServices(apps, disabledSvcs, meter, tm)
+		return b.StartServices(apps, disabledSvcs, userServiceEnablement, meter, tm)
 	})
 	return wrappersStopServices(apps, removedSvcs, nil, reason, meter, tm)
 }
@@ -417,6 +417,10 @@ func (b Backend) UnlinkSnap(info *snap.Info, linkCtx LinkContext, meter progress
 
 func (b Backend) QueryDisabledServices(info *snap.Info, pb progress.Meter) (*wrappers.DisabledServices, error) {
 	return wrappers.QueryDisabledServices(info, pb)
+}
+
+func (b Backend) QueryUserServiceEnablement(info *snap.Info, globallyDisabled []string) (*wrappers.UserServiceEnablement, error) {
+	return wrappers.QueryUserServiceEnablement(info, globallyDisabled)
 }
 
 func removeCurrentSymlinks(info snap.PlaceInfo) error {

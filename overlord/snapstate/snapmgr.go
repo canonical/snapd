@@ -373,9 +373,16 @@ type SnapState struct {
 	// remember services that were disabled in another revision and then renamed
 	// or otherwise removed from the snap in a future refresh.
 	LastActiveDisabledServices []string `json:"last-active-disabled-services,omitempty"`
-	// LastActiveDisabledUserServices, like LastActiveDisabledServices is a map of user-services
-	// that were disabled in the snap when it was last active. The same rules apply.
-	LastActiveDisabledUserServices map[int][]string `json:"last-active-disabled-user-services,omitempty"`
+	// LastActiveDisabledGlobalUserServices contains globally disabled user
+	// services from the last active revision.
+	LastActiveDisabledGlobalUserServices []string `json:"last-active-disabled-global-user-services,omitempty"`
+	// LastActiveUserServiceEnablement contains explicit per-user enablement and
+	// masks from the last active revision.
+	LastActiveUserServiceEnablement *wrappers.UserServiceEnablement `json:"last-active-user-service-enablement,omitempty"`
+	// Deprecated: LegacyLastActiveDisabledUserServices is retained only for
+	// compatibility with state written by older snapd versions. New code must
+	// use LastActiveDisabledGlobalUserServices and LastActiveUserServiceEnablement.
+	LegacyLastActiveDisabledUserServices map[int][]string `json:"last-active-disabled-user-services,omitempty"`
 
 	// tracking services enabled and disabled by hooks
 	ServicesEnabledByHooks      []string         `json:"services-enabled-by-hooks,omitempty"`

@@ -364,7 +364,7 @@ func restartServicesKilledInSnapdSnapRefresh(modified map[*snap.Info][]*snap.App
 
 		// TODO: what to do about timings here?
 		nullPerfTimings := &timings.Timings{}
-		if err := wrappers.StartServices(startupOrdered, disabledSvcs, nil, progress.Null, nullPerfTimings); err != nil {
+		if err := wrappers.StartServices(startupOrdered, disabledSvcs, nil, nil, progress.Null, nullPerfTimings); err != nil {
 			return err
 		}
 	}
