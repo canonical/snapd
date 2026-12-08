@@ -391,7 +391,12 @@ func WriteConfdbFromSnap(hookCtx *hookstate.Context, view *confdb.View, values m
 			return fmt.Errorf("cannot write confdb view %s: ongoing transaction for %s/%s", view.ID(), tx.ConfdbAccount, tx.ConfdbName)
 		}
 
-		return setViaView(tx, view, values)
+		tx.Checkpoint()
+		if err := setViaView(tx, view, values); err != nil {
+			tx.Restore()
+			return err
+		}
+		return nil
 	}
 
 	var timeout *time.Duration

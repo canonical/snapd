@@ -81,6 +81,30 @@ func (s *transactionTestSuite) TestSet(c *C) {
 	c.Assert(err, testutil.ErrorIs, &confdb.NoDataError{})
 }
 
+func (s *transactionTestSuite) TestRestoreCheckpoint(c *C) {
+	tx, err := confdbstate.NewTransaction(s.state, "my-account", "my-confdb")
+	c.Assert(err, IsNil)
+	tx.Checkpoint()
+	c.Assert(tx.Set(parsePath(c, "foo"), "original"), IsNil)
+	tx.Checkpoint()
+
+	c.Assert(tx.Set(parsePath(c, "foo"), "changed"), IsNil)
+	c.Assert(tx.Set(parsePath(c, "temporary.child"), "value"), IsNil)
+	c.Assert(tx.Unset(parsePath(c, "temporary.child")), IsNil)
+	c.Assert(tx.PruneEmpty(), IsNil)
+	c.Assert(txData(c, tx), Equals, `{"foo":"changed"}`)
+
+	tx.Restore()
+	c.Assert(txData(c, tx), Equals, `{"foo":"original"}`)
+	c.Assert(tx.Set(parsePath(c, "bar"), "later"), IsNil)
+	c.Assert(tx.Commit(s.state, confdb.NewJSONSchema()), IsNil)
+	bag, err := confdbstate.ReadDatabag(s.state, "my-account", "my-confdb")
+	c.Assert(err, IsNil)
+	data, err := bag.Data()
+	c.Assert(err, IsNil)
+	c.Assert(string(data), Equals, `{"bar":"later","foo":"original"}`)
+}
+
 func (s *transactionTestSuite) TestCommit(c *C) {
 	tx, err := confdbstate.NewTransaction(s.state, "my-account", "my-confdb")
 	c.Assert(err, IsNil)

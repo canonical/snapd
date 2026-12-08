@@ -3835,3 +3835,42 @@ func (s *confdbTestSuite) TestMultipleHookWritesArePersisted(c *C) {
 	c.Assert(err, IsNil)
 	c.Assert(wifi, DeepEquals, map[string]any{"ssid": "foo", "psk": "bar"})
 }
+
+func (s *confdbTestSuite) TestHookWriteValidationErrorRestoresTransaction(c *C) {
+	s.state.Lock()
+	tx, err := confdbstate.NewTransaction(s.state, s.devAccID, "network")
+	c.Assert(err, IsNil)
+	chg := s.state.NewChange("test", "")
+	commitTask := s.state.NewTask("commit-confdb-tx", "")
+	commitTask.Set("confdb-transaction", tx)
+	chg.AddTask(commitTask)
+	hookTask := s.state.NewTask("run-hook", "")
+	hookTask.Set("tx-task", commitTask.ID())
+	chg.AddTask(hookTask)
+	s.state.Unlock()
+
+	setup := &hookstate.HookSetup{Snap: "test-snap", Revision: snap.R(1), Hook: "change-view-setup"}
+	ctx, err := hookstate.NewContext(hookTask, s.state, setup, hooktest.NewMockHandler(), "")
+	c.Assert(err, IsNil)
+	ctx.Lock()
+	defer ctx.Unlock()
+
+	view := s.dbSchema.View("setup-wifi")
+	c.Assert(confdbstate.WriteConfdbFromSnap(ctx, view, map[string]any{"ssid": "original"}, nil), IsNil)
+	err = confdbstate.WriteConfdbFromSnap(ctx, view, map[string]any{"ssid": 42}, nil)
+	c.Assert(err, ErrorMatches, `cannot write data: .*`)
+
+	tx, err = confdbstate.ReadConfdbFromSnap(ctx, view, []string{"ssid"}, nil, nil)
+	c.Assert(err, IsNil)
+	ssid, err := tx.Get(parsePath(c, "wifi.ssid"), nil)
+	c.Assert(err, IsNil)
+	c.Assert(ssid, Equals, "original")
+	c.Assert(confdbstate.WriteConfdbFromSnap(ctx, view, map[string]any{"password": "later"}, nil), IsNil)
+	c.Assert(ctx.Done(), IsNil)
+
+	tx, _, _, err = confdbstate.GetStoredTransaction(hookTask)
+	c.Assert(err, IsNil)
+	wifi, err := tx.Get(parsePath(c, "wifi"), nil)
+	c.Assert(err, IsNil)
+	c.Assert(wifi, DeepEquals, map[string]any{"ssid": "original", "psk": "later"})
+}
