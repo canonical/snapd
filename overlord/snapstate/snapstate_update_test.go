@@ -13608,6 +13608,17 @@ func (s *snapmgrTestSuite) TestHoldClearsRefreshInhibition(c *C) {
 	err = snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldGeneral, "forever", []string{"some-snap"})
 	c.Assert(err, IsNil)
 	checkRefreshInhibitNotice(c, s.state, 3)
+
+	// stop the monitoring goroutines left running by the holds
+	aborts, _ := s.state.Cached("monitored-snaps").(map[string]context.CancelFunc)
+	for _, abort := range aborts {
+		abort()
+	}
+	s.state.Unlock()
+	waitFor(s.state, c, func() bool {
+		return s.state.Cached("monitored-snaps") == nil
+	})
+	s.state.Lock()
 }
 
 func (s *snapmgrTestSuite) TestUnlinkMonitorSnapOnHardCheckFailure(c *C) {
