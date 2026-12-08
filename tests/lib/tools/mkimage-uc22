@@ -62,13 +62,21 @@ get_assets() {
     # shellcheck disable=SC2086
     cp $SNAPS "$CACHE"
 
+    # Download through pkgproxy when snapd uses it, as "snap download" does
+    # not see the environment of the snapd service. This script can also run
+    # outside of spread, where there are no test tools.
+    local api_url="${SNAPPY_FORCE_API_URL:-}"
+    if [ -z "$api_url" ] && [ -n "${TESTSTOOLS:-}" ]; then
+        api_url="$("$TESTSTOOLS"/store-state pkgproxy-url)"
+    fi
+
     # get the snaps
     local NAME
     for snap in pc-kernel pc; do        
         NAME="$(find_snap "$CACHE" "$snap")"
         if [ -z "$NAME" ]; then
             echo "mkimage-uc22: downloading snap $snap"
-            snap download --channel=22 --target-directory="$CACHE" "$snap"
+            SNAPPY_FORCE_API_URL="$api_url" snap download --channel=22 --target-directory="$CACHE" "$snap"
         else
             echo "mkimage-uc22: using provided snap $NAME"
         fi
@@ -78,7 +86,7 @@ get_assets() {
         NAME="$(find_snap "$CACHE" "$snap")"
         if [ -z "$NAME" ]; then
             echo "mkimage-uc22: downloading snap $snap"
-            snap download --target-directory="$CACHE" "$snap"
+            SNAPPY_FORCE_API_URL="$api_url" snap download --target-directory="$CACHE" "$snap"
         else
             echo "mkimage-uc22: using provided snap $NAME"
         fi
