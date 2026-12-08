@@ -241,7 +241,10 @@ setup_fake_store(){
     local https_proxy=${https_proxy:-}
     local http_proxy=${http_proxy:-}
     local port="11028"
-    systemd-run --unit fakestore --setenv SNAPD_DEBUG=1 --setenv SNAPD_DEBUG_HTTP=7 --setenv SNAPPY_TESTING=1 --setenv SNAPPY_USE_STAGING_STORE="$SNAPPY_USE_STAGING_STORE" fakestore run --dir "$top_dir" --addr "localhost:$port" --https-proxy="${https_proxy}" --http-proxy="${http_proxy}" --assert-fallback
+    # The fake store looks up missing assertions in the online store, which it
+    # reaches through pkgproxy when it is given the URL. pkgproxy may be among
+    # the hosts that are not to be reached through the proxy.
+    systemd-run --unit fakestore --setenv SNAPD_DEBUG=1 --setenv SNAPD_DEBUG_HTTP=7 --setenv SNAPPY_TESTING=1 --setenv SNAPPY_USE_STAGING_STORE="$SNAPPY_USE_STAGING_STORE" --setenv PKGPROXY_URL="$(pkgproxy_url)" --setenv no_proxy="${no_proxy:-}" --setenv NO_PROXY="${NO_PROXY:-}" fakestore run --dir "$top_dir" --addr "localhost:$port" --https-proxy="${https_proxy}" --http-proxy="${http_proxy}" --assert-fallback
 
     # Configure snapd to use the controlled store
     _configure_store_backends "SNAPPY_FORCE_API_URL=http://localhost:$port" "SNAPPY_USE_STAGING_STORE=$SNAPPY_USE_STAGING_STORE"
