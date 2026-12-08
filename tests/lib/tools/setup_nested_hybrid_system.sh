@@ -397,7 +397,8 @@ main() {
         # if a gadget wasn't provided, download one we know should work for hybrid
         # systems
         if [ -z "${gadget_snap}" ]; then
-            snap download --channel="classic-23.10/stable" --basename=pc pc
+            SNAPPY_FORCE_API_URL="${SNAPPY_FORCE_API_URL:-$("$TESTSTOOLS"/store-state pkgproxy-url)}" \
+                snap download --channel="classic-23.10/stable" --basename=pc pc
             gadget_snap="${PWD}/pc.snap"
             gadget_assertion="${PWD}/pc.assert"
         fi
