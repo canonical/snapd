@@ -13,10 +13,14 @@ show_help() {
 	echo "    segmentation-violations: snapd must not have segmentation-violation errors in journal logs"
     echo "    snap-mount-dir: assert that reported snap mount directory is the same as at test start"
     echo "    pkgproxy-dropin: snapd still uses pkgproxy, when it was set up to"
+    echo "    pkgproxy-apt: apt still uses pkgproxy, when it was set up to"
+    echo "    snapd-proxy: snapd still uses the HTTP proxy, when it was set up to"
     echo
     echo "Supported invariants for 'set' action:"
     echo "    snap-mount-dir <dir>: set the snap mount directory expected by the invariant check"
     echo "    pkgproxy-url <url>: set the pkgproxy URL that snapd is expected to use"
+    echo "    apt-pkgproxy-url <url>: set the pkgproxy URL that apt is expected to use"
+    echo "    snapd-proxy-url <url>: set the HTTPS proxy URL that snapd is expected to use"
 }
 
 if [ $# -eq 0 ]; then
@@ -275,6 +279,86 @@ set_pkgproxy_url() {
 	echo "$1" > "$TESTSTMP/tests.invariant.expected-pkgproxy-url"
 }
 
+set_apt_pkgproxy_url() {
+	if test -z "$1" ; then
+		echo "pkgproxy URL cannot be empty"
+		exit 1
+	fi
+	echo "$1" > "$TESTSTMP/tests.invariant.expected-apt-pkgproxy-url"
+}
+
+set_snapd_proxy_url() {
+	if test -z "$1" ; then
+		echo "proxy URL cannot be empty"
+		exit 1
+	fi
+	echo "$1" > "$TESTSTMP/tests.invariant.expected-snapd-proxy-url"
+}
+
+# snapd_service_env prints the value that the given variable has in the
+# environment that systemd gives to snapd.service.
+snapd_service_env() {
+	systemctl show -p Environment snapd.service | \
+		sed -e 's/^Environment=//' | tr ' ' '\n' | \
+		sed -n -e "s/^$1=//p" | tail -n 1
+}
+
+check_pkgproxy_apt() {
+	n="$1" # invariant name
+	local expected_url effective_url
+
+	# There is nothing to check unless apt was set up to use pkgproxy.
+	if [ "${USE_PKGPROXY:-}" != true ] || [ ! -f "$TESTSTMP/tests.invariant.expected-apt-pkgproxy-url" ]; then
+		return 0
+	fi
+	if ! command -v apt-config >/dev/null 2>&1; then
+		return 0
+	fi
+	expected_url="$(cat "$TESTSTMP/tests.invariant.expected-apt-pkgproxy-url")"
+
+	# Ask apt, as a test may have removed the configuration file or left
+	# another one that wins over it.
+	effective_url="$(apt-config dump Acquire::http::Proxy | \
+		sed -n -e 's/^Acquire::http::Proxy "\(.*\)";$/\1/p' | tail -n 1)"
+	if [ "$effective_url" != "$expected_url" ]; then
+		echo "tests.invariant: apt does not use pkgproxy anymore" >&2
+		echo "tests.invariant: expected apt to use the HTTP proxy $expected_url, got \"$effective_url\"" >&2
+		return 1
+	fi
+}
+
+check_snapd_proxy() {
+	n="$1" # invariant name
+	local expected_url effective_url
+
+	# There is nothing to check unless snapd was set up to use a proxy.
+	if [ "${SNAPD_USE_PROXY:-}" != true ] || [ ! -f "$TESTSTMP/tests.invariant.expected-snapd-proxy-url" ]; then
+		return 0
+	fi
+	expected_url="$(cat "$TESTSTMP/tests.invariant.expected-snapd-proxy-url")"
+
+	rm -f "$TESTSTMP/tests.invariant.$n"
+	if [ ! -f /etc/systemd/system/snapd.service.d/proxy.conf ]; then
+		echo "tests.invariant: the proxy drop-in of snapd.service is not there" \
+			>> "$TESTSTMP/tests.invariant.$n"
+	fi
+	# The drop-in must be in effect, as a test may have left another drop-in
+	# that wins over it, or may not have reloaded systemd.
+	if systemctl cat snapd.service >/dev/null 2>&1; then
+		effective_url="$(snapd_service_env HTTPS_PROXY)"
+		if [ "$effective_url" != "$expected_url" ]; then
+			echo "tests.invariant: expected snapd.service to run with HTTPS_PROXY=$expected_url, got \"$effective_url\"" \
+				>> "$TESTSTMP/tests.invariant.$n"
+		fi
+	fi
+
+	if [ -s "$TESTSTMP/tests.invariant.$n" ]; then
+		echo "tests.invariant: snapd does not use the proxy anymore" >&2
+		cat "$TESTSTMP/tests.invariant.$n" >&2
+		return 1
+	fi
+}
+
 check_pkgproxy_dropin() {
 	n="$1" # invariant name
 	local expected_url dropin_url effective_url
@@ -295,9 +379,7 @@ check_pkgproxy_dropin() {
 	# The drop-in must be in effect, as a test may have left another drop-in
 	# that wins over it, or may not have reloaded systemd.
 	if systemctl cat snapd.service >/dev/null 2>&1; then
-		effective_url="$(systemctl show -p Environment snapd.service | \
-			sed -e 's/^Environment=//' | tr ' ' '\n' | \
-			sed -n -e 's/^SNAPPY_FORCE_API_URL=//p' | tail -n 1)"
+		effective_url="$(snapd_service_env SNAPPY_FORCE_API_URL)"
 		if [ "$effective_url" != "$expected_url" ]; then
 			echo "tests.invariant: expected snapd.service to run with SNAPPY_FORCE_API_URL=$expected_url, got \"$effective_url\"" \
 				>> "$TESTSTMP/tests.invariant.$n"
@@ -349,6 +431,12 @@ check_invariant() {
 		pkgproxy-dropin)
 			check_pkgproxy_dropin "$1"
 			;;
+		pkgproxy-apt)
+			check_pkgproxy_apt "$1"
+			;;
+		snapd-proxy)
+			check_snapd_proxy "$1"
+			;;
 		*)
 			echo "tests.invariant: unknown invariant $1" >&2
 			exit 1
@@ -370,6 +458,8 @@ main() {
 	check-fakestore-cleaned
     snap-mount-dir
 	pkgproxy-dropin
+	pkgproxy-apt
+	snapd-proxy
 	"
 
 	case "$action" in
@@ -402,6 +492,14 @@ main() {
                  pkgproxy-url)
                     shift
                     set_pkgproxy_url "$*"
+                    ;;
+                 apt-pkgproxy-url)
+                    shift
+                    set_apt_pkgproxy_url "$*"
+                    ;;
+                 snapd-proxy-url)
+                    shift
+                    set_snapd_proxy_url "$*"
                     ;;
                  *)
                      echo "tests.invariant: unsupported set action"
