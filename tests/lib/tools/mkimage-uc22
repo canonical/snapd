@@ -11,7 +11,6 @@ DEFAULT_MNT_DIR="mnt"
 DEFAULT_SNAPD_BINPATH="/usr/lib/snapd"
 DEFAULT_BASE_IMAGE_URL="http://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/ubuntu-base-22.04-base-amd64.tar.gz"
 DEFAULT_BASE_IMAGE_SHA256="df6fe77cee11bd216ac532f0ee082bdc4da3c0cc1f1d9cb20f3f743196bc4b07"
-DEFAULT_SNAPD_DEB_URL=https://storage.googleapis.com/snapd-spread-tests/snapd-tests/packages/ubuntu-22.04-64.tar 
 # The EFI stub used to rebuild kernel.efi comes from this package, from the
 # snappy-dev/image PPA. It is named by URL and checksum so that pkgproxy can
 # cache it.
@@ -462,18 +461,15 @@ replace_images_files() {
     # TODO we should also repack kernel snap and replace the one in the rootfs too, and also re-sign
     cp -a "$CACHE"/snap-pc-kernel/kernel.efi "$MNT"/ubuntu-boot/EFI/ubuntu/"$subpath"
 
-    # when no snapd deb package provided, the prebuilt one from master is used
-    if [ -z "$SNAPD_DEB" ]; then
-        wget -q -c -P "$CACHE" "$DEFAULT_SNAPD_DEB_URL"
-        tar -xvf "$CACHE"/"$(basename "$DEFAULT_SNAPD_DEB_URL")" -C "$CACHE"
-        SNAPD_DEB="$CACHE"/"$(find "$CACHE" -maxdepth 1 -name "snapd_*.deb" -printf "%f\n")"
-    fi
-    # replace snapd in data partition with the one passed as parameter
     local data_mnt="$loop"p5
     sudo mount /dev/mapper/"$data_mnt" "$MNT"/data
-    sudo cp "$SNAPD_DEB" "$MNT"/data/snapd.deb
-    sudo chroot "$MNT"/data apt install -qq -y --no-install-recommends ./snapd.deb < /dev/null > /dev/null
-    sudo rm "$MNT"/data/snapd.deb
+    # replace snapd in data partition with the one passed as parameter, when
+    # there is one, or else keep the one from the archive
+    if [ -n "$SNAPD_DEB" ]; then
+        sudo cp "$SNAPD_DEB" "$MNT"/data/snapd.deb
+        sudo chroot "$MNT"/data apt install -qq -y --no-install-recommends ./snapd.deb < /dev/null > /dev/null
+        sudo rm "$MNT"/data/snapd.deb
+    fi
     # enable debug traces
     sudo mkdir -p "$MNT"/data/etc/systemd/system/snapd.service.d/
     sudo tee "$MNT"/data/etc/systemd/system/snapd.service.d/override.conf <<'EOF'
