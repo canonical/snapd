@@ -793,6 +793,22 @@ func inhibitRefresh(st *state.State, snapst *SnapState, snapsup *SnapSetup, info
 	now := time.Now()
 	// cannot inhibit refreshes for more than maxInhibitionDuration
 	maxInhibitionDurationValue := maxInhibitionDuration(st)
+
+	// a held snap is not refreshed once closed, so don't record it as
+	// inhibited (which would notify clients that it will be) nor force the
+	// refresh once the inhibition window is over
+	held, err := isHeldForAutoRefresh(st, info.InstanceName().String())
+	if err != nil {
+		return false, err
+	}
+	if held {
+		busyErr.timeRemaining = maxInhibitionDurationValue.Truncate(time.Second)
+		if snapst.RefreshInhibitedTime != nil {
+			busyErr.timeRemaining = (maxInhibitionDurationValue - now.Sub(*snapst.RefreshInhibitedTime)).Truncate(time.Second)
+		}
+		return false, busyErr
+	}
+
 	switch {
 	case snapst.RefreshInhibitedTime == nil:
 		// If the snap did not have inhibited refresh yet then commence a new
