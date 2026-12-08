@@ -1,7 +1,7 @@
-summary: Verify that snapd-control allows a confined client to read snap-health notices
+summary: Verify that snapd-control allows a confined client to read snap-health-update notices
 
 details: |
-    A snap with a connected snapd-control plug can read snap-health notices
+    A snap with a connected snapd-control plug can read snap-health-update notices
     through snapd.socket, both by type and by ID. Disconnecting the plug
     prevents access to that socket under full confinement.
 
@@ -19,7 +19,7 @@ execute: |
     test-snapd-health error "Something went wrong"
 
     echo "Read the health notice through snapd.socket"
-    api-client "/v2/notices?types=snap-health&keys=test-snapd-health" > notices.json
+    api-client "/v2/notices?types=snap-health-update&keys=test-snapd-health" > notices.json
     gojq '."status-code"' < notices.json | MATCH '^200$'
     gojq '.result | length' < notices.json | MATCH '^1$'
     gojq -r '.result[0]["last-data"].status' < notices.json | MATCH '^error$'
@@ -28,7 +28,7 @@ execute: |
     api-client "/v2/notices" | gojq '."status-code"' | MATCH '^200$'
 
     echo "snapd-control also permits other notice types through snapd.socket"
-    api-client "/v2/notices?types=snap-health,warning" | gojq '."status-code"' | MATCH '^200$'
+    api-client "/v2/notices?types=snap-health-update,warning" | gojq '."status-code"' | MATCH '^200$'
 
     snap disconnect api-client:snapd-control
     if [ "$(snap debug confinement)" = partial ]; then
@@ -36,7 +36,7 @@ execute: |
     fi
 
     echo "The disconnected client cannot access snapd.socket"
-    if api-client "/v2/notices?types=snap-health" > disconnected.out 2>&1; then
+    if api-client "/v2/notices?types=snap-health-update" > disconnected.out 2>&1; then
         echo "Expected socket access to be denied"
         exit 1
     fi

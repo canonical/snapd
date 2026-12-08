@@ -623,7 +623,7 @@ func (s *noticesSuite) TestNoticesFilterType(c *C) {
 	time.Sleep(time.Microsecond)
 	addNotice(c, st, nil, state.SnapRunInhibitNotice, "snap-name", nil)
 	time.Sleep(time.Microsecond)
-	addNotice(c, st, nil, state.SnapHealthNotice, "myapp", nil)
+	addNotice(c, st, nil, state.SnapHealthUpdateNotice, "myapp", nil)
 	st.Unlock()
 
 	// No filter
@@ -663,11 +663,11 @@ func (s *noticesSuite) TestNoticesFilterType(c *C) {
 	c.Check(n["key"], Equals, "snap-name")
 
 	// Another type
-	notices = st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.SnapHealthNotice}})
+	notices = st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.SnapHealthUpdateNotice}})
 	c.Assert(notices, HasLen, 1)
 	n = noticeToMap(c, notices[0])
 	c.Check(n["user-id"], Equals, nil)
-	c.Check(n["type"], Equals, "snap-health")
+	c.Check(n["type"], Equals, "snap-health-update")
 	c.Check(n["key"], Equals, "myapp")
 
 	// Multiple types

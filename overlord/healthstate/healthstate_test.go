@@ -270,9 +270,15 @@ func (s *healthSuite) TestHealthNoticeEmittedOnUnhealthyChange(c *check.C) {
 	err = healthstate.SetFromHookContext(ctx)
 	c.Assert(err, check.IsNil)
 
-	notices := s.state.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.SnapHealthNotice}})
+	notices := s.state.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.SnapHealthUpdateNotice}})
 	c.Assert(notices, check.HasLen, 1)
 	c.Check(notices[0].Key(), check.Equals, "foo")
+	c.Check(notices[0].LastData(), check.DeepEquals, map[string]string{
+		"status":   "blocked",
+		"message":  "needs config",
+		"code":     "needs-config",
+		"revision": snap.R(0).String(),
+	})
 	initialNoticeTime := notices[0].LastRepeated()
 
 	// Second call: same state -> notice is not repeated
@@ -285,7 +291,7 @@ func (s *healthSuite) TestHealthNoticeEmittedOnUnhealthyChange(c *check.C) {
 	c.Assert(err, check.IsNil)
 
 	notices = s.state.Notices(&state.NoticeFilter{
-		Types: []state.NoticeType{state.SnapHealthNotice},
+		Types: []state.NoticeType{state.SnapHealthUpdateNotice},
 		After: initialNoticeTime,
 	})
 	c.Assert(notices, check.HasLen, 0)
@@ -300,7 +306,7 @@ func (s *healthSuite) TestHealthNoticeEmittedOnUnhealthyChange(c *check.C) {
 	c.Assert(err, check.IsNil)
 
 	notices = s.state.Notices(&state.NoticeFilter{
-		Types: []state.NoticeType{state.SnapHealthNotice},
+		Types: []state.NoticeType{state.SnapHealthUpdateNotice},
 		After: initialNoticeTime,
 	})
 	c.Assert(notices, check.HasLen, 1)
@@ -321,7 +327,7 @@ func (s *healthSuite) TestHealthNoticeEmittedOnUnhealthyChange(c *check.C) {
 	c.Assert(err, check.IsNil)
 
 	notices = s.state.Notices(&state.NoticeFilter{
-		Types: []state.NoticeType{state.SnapHealthNotice},
+		Types: []state.NoticeType{state.SnapHealthUpdateNotice},
 		After: statusChangeNoticeTime,
 	})
 	c.Assert(notices, check.HasLen, 1)
@@ -338,7 +344,7 @@ func (s *healthSuite) TestHealthNoticeEmittedOnUnhealthyChange(c *check.C) {
 	c.Assert(err, check.IsNil)
 
 	notices = s.state.Notices(&state.NoticeFilter{
-		Types: []state.NoticeType{state.SnapHealthNotice},
+		Types: []state.NoticeType{state.SnapHealthUpdateNotice},
 		After: payloadChangeNoticeTime,
 	})
 	c.Assert(notices, check.HasLen, 1)
@@ -359,7 +365,7 @@ func (s *healthSuite) TestHealthNoticeNotEmittedForOkay(c *check.C) {
 	err = healthstate.SetFromHookContext(ctx)
 	c.Assert(err, check.IsNil)
 
-	notices := s.state.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.SnapHealthNotice}})
+	notices := s.state.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.SnapHealthUpdateNotice}})
 	c.Assert(notices, check.HasLen, 0)
 }
 

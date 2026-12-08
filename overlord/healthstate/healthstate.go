@@ -188,16 +188,15 @@ func appendHealth(ctx *hookstate.Context, health *HealthState) error {
 	newUnhealthy := health.Status != OkayStatus
 	if healthStateChanged(prev, health) && (newUnhealthy || prevUnhealthy) {
 		data := map[string]string{
-			"status":    health.Status.String(),
-			"message":   health.Message,
-			"code":      health.Code,
-			"revision":  health.Revision.String(),
-			"timestamp": health.Timestamp.UTC().Format(time.RFC3339Nano),
+			"status":   health.Status.String(),
+			"message":  health.Message,
+			"code":     health.Code,
+			"revision": health.Revision.String(),
 		}
-		if _, err := st.AddNotice(nil, state.SnapHealthNotice, ctx.InstanceName().String(), &state.AddNoticeOptions{
+		if _, err := st.AddNotice(nil, state.SnapHealthUpdateNotice, ctx.InstanceName().String(), &state.AddNoticeOptions{
 			Data: data,
 		}); err != nil {
-			logger.Noticef("cannot add snap-health notice for snap %q: %v", ctx.InstanceName(), err)
+			logger.Noticef("cannot add snap-health-update notice for snap %q: %v", ctx.InstanceName(), err)
 		}
 	}
 
