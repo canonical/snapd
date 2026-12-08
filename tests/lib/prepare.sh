@@ -1381,8 +1381,7 @@ EOF
             fi
             "$TESTSTOOLS"/repack-base "${repack_base_args[@]}"
         else
-            SNAPPY_FORCE_API_URL="$("$TESTSTOOLS"/store-state pkgproxy-url)" \
-                snap download "${core_name}" --channel="$BASE_CHANNEL" --basename="${core_name}"
+            snap download "${core_name}" --channel="$BASE_CHANNEL" --basename="${core_name}"
             mv "${core_name}.snap" "${IMAGE_HOME}/${core_name}.snap"
         fi
 
@@ -1706,11 +1705,6 @@ cache_snaps(){
     # This relies on a behavior of snapd which snaps installed are
     # cached and then used when need to the installed again
 
-    # Download through pkgproxy when snapd uses it, as "snap download" does
-    # not see the environment of the snapd service.
-    local api_url
-    api_url="$("$TESTSTOOLS"/store-state pkgproxy-url)"
-
     # Download each of the snaps we want to pre-cache. Note that `snap download`
     # a quick no-op if the file is complete.
     for snap_name in "$@"; do
@@ -1719,10 +1713,10 @@ cache_snaps(){
             # core26 base yet, which means cannot be promoted. Which
             # means it has to be edge.
             test-snapd-sh-core26)
-                SNAPPY_FORCE_API_URL="$api_url" snap download --edge "$snap_name"
+                snap download --edge "$snap_name"
                 ;;
             *)
-                SNAPPY_FORCE_API_URL="$api_url" snap download "$snap_name"
+                snap download "$snap_name"
                 ;;
         esac
 
