@@ -117,6 +117,74 @@ execute: |
         USE_PKGPROXY=true tests.invariant check pkgproxy-dropin | MATCH 'tests.invariant: pkgproxy-dropin ok'
     fi
 
+    # The pkgproxy-apt invariant checks that apt still uses pkgproxy.
+    if command -v apt-config >/dev/null; then
+        apt_expected="$TESTSTMP/tests.invariant.expected-apt-pkgproxy-url"
+        apt_conf=/etc/apt/apt.conf.d/99pkgproxy
+        other_apt_conf=/etc/apt/apt.conf.d/zz-tests-invariant
+        if [ -e "$apt_expected" ]; then
+            mv "$apt_expected" "$apt_expected.backup"
+            tests.cleanup defer mv "$apt_expected.backup" "$apt_expected"
+        fi
+        if [ -e "$apt_conf" ]; then
+            mv "$apt_conf" "$apt_conf.backup"
+            tests.cleanup defer mv "$apt_conf.backup" "$apt_conf"
+        fi
+        tests.cleanup defer rm -f "$apt_expected" "$apt_conf" "$other_apt_conf"
+
+        # There is nothing to check until a URL is expected.
+        USE_PKGPROXY=true tests.invariant check pkgproxy-apt | MATCH 'tests.invariant: pkgproxy-apt ok'
+
+        # The invariant detects that the configuration is not there.
+        tests.invariant set apt-pkgproxy-url http://pkgproxy.example:3142
+        USE_PKGPROXY=true tests.invariant check pkgproxy-apt 2>&1 | MATCH 'tests.invariant: pkgproxy-apt not-ok'
+        USE_PKGPROXY=true tests.invariant check pkgproxy-apt 2>&1 | MATCH 'tests.invariant: apt does not use pkgproxy anymore'
+        not env USE_PKGPROXY=true tests.invariant check pkgproxy-apt 2>/dev/null
+        USE_PKGPROXY=false tests.invariant check pkgproxy-apt | MATCH 'tests.invariant: pkgproxy-apt ok'
+
+        # The configuration is the solution.
+        echo 'Acquire::http::Proxy "http://pkgproxy.example:3142";' > "$apt_conf"
+        USE_PKGPROXY=true tests.invariant check pkgproxy-apt | MATCH 'tests.invariant: pkgproxy-apt ok'
+
+        # The invariant detects another file that wins over it.
+        echo 'Acquire::http::Proxy "http://other.example";' > "$other_apt_conf"
+        USE_PKGPROXY=true tests.invariant check pkgproxy-apt 2>&1 | MATCH 'expected apt to use the HTTP proxy http://pkgproxy.example:3142, got "http://other.example"'
+        rm -f "$other_apt_conf"
+        USE_PKGPROXY=true tests.invariant check pkgproxy-apt | MATCH 'tests.invariant: pkgproxy-apt ok'
+    fi
+
+    # The snapd-proxy invariant checks that snapd still uses the HTTP proxy.
+    proxy_expected="$TESTSTMP/tests.invariant.expected-snapd-proxy-url"
+    proxy_dropin=/etc/systemd/system/snapd.service.d/proxy.conf
+    if [ -e "$proxy_expected" ]; then
+        mv "$proxy_expected" "$proxy_expected.backup"
+        tests.cleanup defer mv "$proxy_expected.backup" "$proxy_expected"
+    fi
+    if [ -e "$proxy_dropin" ]; then
+        mv "$proxy_dropin" "$proxy_dropin.backup"
+        tests.cleanup defer mv "$proxy_dropin.backup" "$proxy_dropin"
+    fi
+    tests.cleanup defer rm -f "$proxy_expected" "$proxy_dropin"
+    systemctl daemon-reload
+
+    # There is nothing to check until a URL is expected.
+    SNAPD_USE_PROXY=true tests.invariant check snapd-proxy | MATCH 'tests.invariant: snapd-proxy ok'
+
+    # The invariant detects that the drop-in is not there.
+    tests.invariant set snapd-proxy-url http://proxy.example:3128
+    SNAPD_USE_PROXY=true tests.invariant check snapd-proxy 2>&1 | MATCH 'tests.invariant: snapd-proxy not-ok'
+    SNAPD_USE_PROXY=true tests.invariant check snapd-proxy 2>&1 | MATCH 'tests.invariant: snapd does not use the proxy anymore'
+    SNAPD_USE_PROXY=true tests.invariant check snapd-proxy 2>&1 | MATCH 'the proxy drop-in of snapd.service is not there'
+    not env SNAPD_USE_PROXY=true tests.invariant check snapd-proxy 2>/dev/null
+    SNAPD_USE_PROXY=false tests.invariant check snapd-proxy | MATCH 'tests.invariant: snapd-proxy ok'
+
+    # The drop-in is the solution.
+    printf '[Service]\nEnvironment=HTTPS_PROXY=http://proxy.example:3128 HTTP_PROXY=http://proxy.example:3128\n' > "$proxy_dropin"
+    systemctl daemon-reload
+    SNAPD_USE_PROXY=true tests.invariant check snapd-proxy | MATCH 'tests.invariant: snapd-proxy ok'
+    rm -f "$proxy_dropin"
+    systemctl daemon-reload
+
     # Invariant tool detects changes in snap mount directory reported by os.paths
     os_paths_path="$(readlink -f "$(command -v os.paths)")"
     cat <<'EOF' > fake-os.paths

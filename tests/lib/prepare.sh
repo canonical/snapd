@@ -106,6 +106,9 @@ EOF
     if [ "$restart" = true ]; then 
         systemctl restart snapd.service
     fi
+
+    # Have the invariants check, around each test, that this stays in place.
+    tests.invariant set snapd-proxy-url "$HTTPS_PROXY"
 }
 
 setup_snapd_pkgproxy() {
@@ -145,6 +148,9 @@ setup_apt_pkgproxy() {
         # An apt older than 3.1.3 can hang while pkgproxy is offline: make it retry at once.
         if dpkg --compare-versions "$(dpkg-query -W -f='${Version}' apt)" lt 3.1.3; then echo 'Acquire::Retries::Delay "false";' >> /etc/apt/apt.conf.d/99pkgproxy; fi
     fi
+
+    # Have the invariants check, around each test, that this stays in place.
+    tests.invariant set apt-pkgproxy-url "$PKGPROXY_URL"
 }
 
 setup_system_proxy() {
