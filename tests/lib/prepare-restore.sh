@@ -234,6 +234,12 @@ install_dependencies_gce_bucket(){
 ###
 
 prepare_project() {
+    # Do this first, so that all that follows is seen not to need the store.
+    (
+        # shellcheck source=tests/lib/prepare.sh
+        . "$TESTSLIB"/prepare.sh
+        setup_store_outage
+    )
     if os.query is-classic && [ -n "$TAG_FEATURES" ]; then
         # shellcheck source=tests/lib/prepare.sh
         . "$TESTSLIB"/prepare.sh

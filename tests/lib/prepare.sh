@@ -111,10 +111,49 @@ EOF
     tests.invariant set snapd-proxy-url "$HTTPS_PROXY"
 }
 
+# setup_store_outage cuts the machine off from the store, when asked to, so
+# that anything that does not go through pkgproxy fails right away.
+setup_store_outage() {
+    if [ "${SIMULATE_STORE_OUTAGE:-}" != true ] || [ "${USE_PKGPROXY:-}" != true ]; then
+        return
+    fi
+    if grep -q 'simulated store outage' /etc/hosts; then
+        return
+    fi
+
+    # Reject connections to the addresses of the store, where nftables is
+    # there to do it. Nested machines connect to the network through qemu
+    # on this machine, so this cuts them off as well, whatever they install
+    # or reset in the course of a test.
+    if command -v nft >/dev/null 2>&1; then
+        local addr v4="" v6=""
+        for addr in $(getent ahosts api.snapcraft.io | cut -d ' ' -f 1 | sort -u); do
+            case "$addr" in
+                *:*) v6="${v6:+$v6, }$addr" ;;
+                *) v4="${v4:+$v4, }$addr" ;;
+            esac
+        done
+        nft add table inet store-outage
+        nft add chain inet store-outage output '{ type filter hook output priority 0; }'
+        if [ -n "$v4" ]; then
+            nft add rule inet store-outage output ip daddr "{ $v4 }" tcp dport '{ 80, 443 }' reject with tcp reset
+        fi
+        if [ -n "$v6" ]; then
+            nft add rule inet store-outage output ip6 daddr "{ $v6 }" tcp dport '{ 80, 443 }' reject with tcp reset
+        fi
+    fi
+
+    # Make the name of the store resolve to this machine, where nothing
+    # listens for it. This works without nftables, and when the addresses
+    # of the store change.
+    echo '127.0.0.1 api.snapcraft.io # simulated store outage' >> /etc/hosts
+}
+
 setup_snapd_pkgproxy() {
     if [ "${USE_PKGPROXY:-}" != true ] || [ -z "${PKGPROXY_URL:-}" ]; then
         return
     fi
+    setup_store_outage
 
     # Make snapd download through pkgproxy, with a drop-in for its service.
     # The 00- prefix makes this drop-in sort first, so that any other drop-in
