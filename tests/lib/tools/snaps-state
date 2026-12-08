@@ -148,8 +148,7 @@ repack_snapd_deb_into_snap() {
         core)
             # use snapd from edge as a recent snap that should be close to what we will
             # have in the snapd deb
-            SNAPPY_FORCE_API_URL="${SNAPPY_FORCE_API_URL:-$("$TESTSTOOLS"/store-state pkgproxy-url)}" \
-                snap download core --basename=core --edge
+            snap download core --basename=core --edge
             unsquashfs -d ./core-unpacked core.snap
             rm core.snap
 
@@ -198,8 +197,7 @@ repack_core_snap_into_snapd_snap() {
         fi
     fi
 
-    SNAPPY_FORCE_API_URL="${SNAPPY_FORCE_API_URL:-$("$TESTSTOOLS"/store-state pkgproxy-url)}" \
-        snap download snapd --basename=snapd-upstream --edge
+    snap download snapd --basename=snapd-upstream --edge
     unsquashfs -d ./snapd-upstream snapd-upstream.snap
     rm snapd-upstream.snap
     (

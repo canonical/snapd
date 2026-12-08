@@ -2,10 +2,6 @@
 
 set -eu
 
-# Download through pkgproxy when snapd uses it, as "snap download" does not
-# see the environment of the snapd service. A value set by the caller wins.
-export SNAPPY_FORCE_API_URL="${SNAPPY_FORCE_API_URL:-$("$TESTSTOOLS"/store-state pkgproxy-url)}"
-
 show_help() {
     cat <<'EOF'
 usage:

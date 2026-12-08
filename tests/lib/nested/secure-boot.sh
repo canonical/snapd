@@ -61,8 +61,7 @@ nested_ensure_ovmf() {
         return
     fi
     if ! [ -f "${NESTED_ASSETS_DIR}/test-snapd-ovmf.snap" ]; then
-        SNAPPY_FORCE_API_URL="$("$TESTSTOOLS"/store-state pkgproxy-url)" \
-            snap download --channel=latest/edge test-snapd-ovmf --basename=test-snapd-ovmf --target-directory="${NESTED_ASSETS_DIR}"
+        snap download --channel=latest/edge test-snapd-ovmf --basename=test-snapd-ovmf --target-directory="${NESTED_ASSETS_DIR}"
     fi
     unsquashfs -d "${NESTED_ASSETS_DIR}/ovmf" "${NESTED_ASSETS_DIR}/test-snapd-ovmf.snap"
     
