@@ -33,6 +33,18 @@ prepare: |
     systemctl stop snapd.socket snapd.service
     rm -rf /var/lib/snapd/state.json
 
+    # Move the pkgproxy drop-in aside, as it gives snapd a way to reach the
+    # store that goes around the proxy that this test is checking.
+    if [ -f /etc/systemd/system/snapd.service.d/00-pkgproxy.conf ]; then
+        mv /etc/systemd/system/snapd.service.d/00-pkgproxy.conf pkgproxy.conf
+        systemctl daemon-reload
+
+        # Deferred commands run in the reverse order.
+        tests.cleanup defer systemctl restart snapd.service
+        tests.cleanup defer systemctl daemon-reload
+        tests.cleanup defer mv pkgproxy.conf /etc/systemd/system/snapd.service.d/00-pkgproxy.conf
+    fi
+
     # Unset snapd proxy configuration when it is required
     if [ "${SNAPD_USE_PROXY:-}" = true ]; then
         mv /etc/systemd/system/snapd.service.d/proxy.conf proxy.conf
