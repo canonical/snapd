@@ -32,6 +32,7 @@ import (
 	"github.com/snapcore/snapd/overlord/snapstate"
 	"github.com/snapcore/snapd/overlord/state"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/strutil"
 )
 
@@ -167,15 +168,15 @@ func (h *healthHandler) appendHealth(health *HealthState) error {
 func appendHealth(ctx *hookstate.Context, health *HealthState) error {
 	st := ctx.State()
 
-	var hs map[string]*HealthState
+	var hs map[naming.InstanceName]*HealthState
 	if err := st.Get("health", &hs); err != nil {
 		if !errors.Is(err, state.ErrNoState) {
 			return err
 		}
-		hs = map[string]*HealthState{}
+		hs = map[naming.InstanceName]*HealthState{}
 	}
-	prev := hs[ctx.InstanceName().String()]
-	hs[ctx.InstanceName().String()] = health
+	prev := hs[ctx.InstanceName()]
+	hs[ctx.InstanceName()] = health
 	st.Set("health", hs)
 
 	// Emit a notice whenever the health state changes and the transition
