@@ -142,6 +142,27 @@ func (w *Warning) String() string {
 	return w.notice.key
 }
 
+func (w *Warning) MarshalJSON() ([]byte, error) {
+	jw := jsonWarning{
+		Message:     w.String(),
+		FirstAdded:  w.firstAdded(),
+		LastAdded:   w.lastAdded(),
+		ExpireAfter: w.expireAfter().String(),
+	}
+	// Safe to use lastShown and showAfter since warning notices
+	// are validated on creation and state load.
+	if lastShown, _ := w.lastShown(); !lastShown.IsZero() {
+		jw.LastShown = &lastShown
+	}
+	// The "omitempty" directive in the jsonWarning was and remains always
+	// unused. RepeatAfter is always set with an absent show-after rendered
+	// as "0s".
+	showAfter, _ := w.showAfter()
+	jw.RepeatAfter = showAfter.String()
+
+	return json.Marshal(jw)
+}
+
 func (w *Warning) firstAdded() time.Time {
 	return w.notice.firstOccurred
 }
@@ -185,27 +206,6 @@ func (w *Warning) showAfter() (time.Duration, error) {
 		return 0, fmt.Errorf("cannot parse show-after duration from string: %w", err)
 	}
 	return showAfter, nil
-}
-
-func (w *Warning) MarshalJSON() ([]byte, error) {
-	jw := jsonWarning{
-		Message:     w.String(),
-		FirstAdded:  w.firstAdded(),
-		LastAdded:   w.lastAdded(),
-		ExpireAfter: w.expireAfter().String(),
-	}
-	// Safe to use lastShown and showAfter since warning notices
-	// are validated on creation and state load.
-	if lastShown, _ := w.lastShown(); !lastShown.IsZero() {
-		jw.LastShown = &lastShown
-	}
-	// The "omitempty" directive in the jsonWarning was and remains always
-	// unused. RepeatAfter is always set with an absent show-after rendered
-	// as "0s".
-	showAfter, _ := w.showAfter()
-	jw.RepeatAfter = showAfter.String()
-
-	return json.Marshal(jw)
 }
 
 func (w *Warning) Expired(now time.Time) bool {
