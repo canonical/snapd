@@ -184,6 +184,8 @@ Prerequisites
 
 Create a branch named `release/<version-number>` from the master branch on [github.com/canonical/snapd](https://github.com/canonical/snapd). If you are creating a patch release, do not create a new branch; use the corresponding `release/2.XX` branch instead.
 
+Also create a `release/<version-number>-fips` branch after ensuring the fips branch is up to date with master.
+
 #### 2. Create a new SRU tracking bug in Launchpad
 
 Create the bug under https://bugs.launchpad.net/ubuntu/+source/snapd (and not https://bugs.launchpad.net/snapd)
@@ -363,11 +365,15 @@ Push the version tag to the canonical/snapd repo by following the steps:
 	2. You should use a regular merge commit to merge it (not squash and merge, not rebase and merge)
 4. Once merged, the tag's commit should be found on the master branch `git branch --contains <tag/tag-commit>`
 
-#### 4. Create snapd snap builds on Launchpad
+#### 4. Create fips branch and tag
+
+Cherry pick the release content that was merged from the `release/<version>` branch to the `release/<version>-fips` branch. Push a `<version>+fips` signed tag to that branch.
+
+#### 5. Create snapd snap builds on Launchpad
 
 **IMPORTANT: Only trigger the snapd snap builds once you see the tag has been imported to Launchpad. The version is derived from the tag, so its absence will incorrectly produce `<version>+git`**
 
-##### 4.1 Regular builds (`latest/beta/<version>`)
+##### 5.1 Regular builds (`latest/beta/<version>`)
 
 The following steps document how to build a snapd snap artifact which will be published to `latest/beta/<version>` branch.
 
@@ -379,7 +385,9 @@ The following steps document how to build a snapd snap artifact which will be pu
 6. Once you are done setting it up, save, click on the package (https://launchpad.net/~snappy-dev/+snap/snapd-2.XX), and request builds.
 7. Once the builds have completed, ensure the versions are correct by checking `snapcraft status snapd | grep beta/<version>`
 
-##### 4.2 FIPS builds (`fips-updates/beta/<version>`)
+##### 5.2 FIPS builds (`fips-updates/beta/<version>`)
+
+**NOTE: You must setup the builds from the `release/2.XX-fips` branch NOT from `release/2.XX`**
 
 The following steps document how to build the FIPS-enabled snapd artifact which will be published to `fips-updates/beta/<version>` branch.
 
@@ -387,7 +395,7 @@ Prerequisites:
 - You are a member of [Ubuntu Core/Snapd FIPS team](https://launchpad.net/~uc-snapd-fips) - if not, ask for an invite.
 - You have access to a FIPS enabled Ubuntu 24.04 or 22.04 system. An LXD VM which you can set up by running `pro attach <my-token> && pro enable fips-updates` is sufficient.
 
-Repeat steps 1-4 from section 4.1, then:
+Repeat steps 1-4 from section 4.1 except for replace `release/2.XX` with `release/2.XX-fips`, then:
 5. In yet another window open the [snapd-fips package edit page](https://launchpad.net/~ubuntu-advantage/fips-cc-stig/+snap/snapd-fips/+edit) for reference.
 6. Set `snapd-fips-<2.XX>` as the recipe name. The recipe **MUST** be owned by `ubuntu-advantage` and associated with `fips-cc-stig` project. The build **MUST** be done using `~ubuntu-advantage/ubuntu/pro-fips-updates` PPA for FIPS modules to be automatically located at build time. Use the same branch as for the non-FIPS build. Configure automatic store upload to `fips-updates/beta/<version>` branch. Only select `amd64` and `arm64` architectures. Save the package and request builds, double check that the right PPA is used for the builds.
 7. Once the builds have completed, ensure the versions are correct by checking `snapcraft status snapd | grep fips-updates/beta/<version>`. The snap version should be `2.XX+fips`.
@@ -408,14 +416,14 @@ Post-build verification steps:
    0000791b76af5000      4K rw--- /snap/snapd/26976/usr/lib/x86_64-linux-gnu/ossl-modules-3/fips.so
    ```
 
-#### 5. Release to beta
+#### 6. Release to beta
 
 Prerequisites:
 - You have the necessary snapcraft permissions to promote the snapd snap
 - You have permission from the snapd manager to promote to latest/beta
 - Builds on all architectures have succeeded
 
-##### 5.1 Release to `latest/beta`
+##### 6.1 Release to `latest/beta`
 
 Steps:
 1. Sync with the QA person on the team in charge of beta testing to make sure we can go to beta. For example, if a previous release has not yet made it to candidate, we would need to hold off on promoting.
@@ -424,19 +432,19 @@ Steps:
 4. Update internal roadmap tracking, for example by marking Jira epics and releases as completed.
 5. Update GitHub milestones to close the released milestone
 
-##### 5.2 Release to `fips-updates/beta` (FIPS)
+##### 6.2 Release to `fips-updates/beta` (FIPS)
 
 1. Find the revisions for the snap in `fips-updates/beta/<version>` branch.
 2. For each architecture build (`amd64` and `arm64`), release it to `fips-updates` track by running `snapcraft release snapd <revision-number> fips-updates/beta`.
 
-#### 6. Post-beta steps
+#### 7. Post-beta steps
 
 1. Let snapd QA know that snapd was promoted to beta so they can verify that testing has started.
 2. Contact the assigned tester from cert, clarify timeline and priority, and ask them to contact us immediately for any unexpected issues.
 3. Update https://forum.snapcraft.io/t/the-snapd-roadmap/1973 with release notes content, the correct date, and a green checkbox for beta.
 4. Once snapd beta testing and certification testing have concluded, sync with snapd QA and promote to candidate.
 
-#### 7. Build snapd debs and tarballs
+#### 8. Build snapd debs and tarballs
 
 *Note: It may sometimes be necessary to add content to the debs that is not in the snap (e.g. to fix an autopkgtest). The preferred way of doing so is to open a PR against the release branch with the cherry-picked changes.*
 
@@ -465,7 +473,7 @@ sudo apt build-dep .
 	3. Build the package from the directory `build-area/snapd-<version>` (`dpkg-buildpackage -S`)
 6. Create the source tarballs from the `build-area` directory: `../snapd/release-tools/repack-debian-tarball.sh ./snapd_<version>.tar.xz`
 
-#### 8. Upload tarballs to GitHub release
+#### 9. Upload tarballs to GitHub release
 
 From the previous step, the `repack-debian-tarball.sh` script will have created the following files:
 - `snapd_<version>.no-vendor.tar.xz`
@@ -476,7 +484,7 @@ From the previous step, the `repack-debian-tarball.sh` script will have created 
 2. Upload the three above-mentioned artifacts to that release
 3. Save it as a draft. It should only be published when beta testing has completed. Leave "Set as a pre-release" unchecked.
 
-#### 9. Use a testing PPA to test builds and autopkgtests
+#### 10. Use a testing PPA to test builds and autopkgtests
 
 ##### Why do this step?
 
@@ -493,7 +501,7 @@ Prerequisites:
 6. If you have never run autopkgtests, follow instructions in https://documentation.ubuntu.com/project/contributors/bug-fix/run-package-tests/index.html to set up your environment
 7. Use `ppa tests --show-url ppa:<launchpad-name>/<ppa-name> --release <distro code name>` to trigger tests and see results
 
-#### 10. Upload to snappy-dev/image PPA
+#### 11. Upload to snappy-dev/image PPA
 
 1. For each package created (found in `build-area`), upload it to snappy-dev PPA (`dput ppa:snappy-dev/image snapd_<version>+ubuntu<target-version>_source.changes`)
 2. Ensure all the builds succeed by watching https://launchpad.net/~snappy-dev/+archive/ubuntu/image/+packages?field.name_filter=snapd&field.status_filter=published
