@@ -3024,6 +3024,18 @@ version: 1.0
 		c.Check(Validate(info), ErrorMatches, `invalid ubuntu-core-tracks: target track "`+target+`" for boot base version 18 must be 18 or 18- followed by a non-empty suffix`, Commentf("target %q", target))
 	}
 
+	// Sorted inputs decide which bad target is named. fips-updates is before latest.
+	info.UbuntuCoreTracks = UbuntuCoreTracks{
+		"18": {"fips-updates": "24", "latest": "18-"},
+	}
+	c.Check(Validate(info), ErrorMatches, `invalid ubuntu-core-tracks: target track "24" for boot base version 18 must be 18 or 18- followed by a non-empty suffix`)
+
+	// A target with the wrong form is reported before a repeated valid target.
+	info.UbuntuCoreTracks = UbuntuCoreTracks{
+		"18": {"aaa": "18", "bbb": "18", "ccc": "24"},
+	}
+	c.Check(Validate(info), ErrorMatches, `invalid ubuntu-core-tracks: target track "24" for boot base version 18 must be 18 or 18- followed by a non-empty suffix`)
+
 	info.UbuntuCoreTracks = UbuntuCoreTracks{
 		"20": {"latest": "20"},
 		"18": {"latest": "24"},

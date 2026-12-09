@@ -40,7 +40,7 @@ import (
 var (
 	// ErrNotApplicable indicates that track policy does not apply to the
 	// model. [Resolve] returns it for classic and hybrid classic models, for
-	// a boot base that is not a coreXX snap, and for Ubuntu Core 16.
+	// a boot base snap that is not coreXX, and for Ubuntu Core 16.
 	ErrNotApplicable = errors.New("cannot use Ubuntu Core tracks")
 	// ErrBootBaseVersionNotCovered indicates that the model's boot base
 	// version has no entry in the map yet. Callers pass the channel through
@@ -134,8 +134,8 @@ func lookupUCTrack(baseTrackMap map[string]string, inputTrack string) (string, b
 
 // systemBootBaseVersion returns the boot base version to consult for
 // track policy, as reported by [asserts.Model.BaseCoreVersion]. It fails with
-// [ErrNotApplicable] when the model's system type or boot base puts it out of
-// scope.
+// [ErrNotApplicable] when the model's system type or boot base snap puts it
+// out of scope.
 func systemBootBaseVersion(model *asserts.Model) (int, error) {
 	if model.Classic() {
 		if model.HybridClassic() {
