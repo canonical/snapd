@@ -340,7 +340,7 @@ func doReseal(manager FDEStateManager, rootdir string, hintExpectFDEHook bool, i
 		resealedKeys, err := secbootResealKey(key, rkp)
 		if err != nil {
 			revokeOldKeys = false
-			return err
+			return fmt.Errorf("cannot reseal key in slot %q for %s: %w", key.SlotName, role, err)
 		}
 
 		for _, policyCounter := range secbootPCRPolicyCounterHandles(resealedKeys) {
