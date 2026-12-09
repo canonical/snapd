@@ -49,7 +49,7 @@ func (a *androidboot) dir() string {
 	return filepath.Join(a.rootdir, "/boot/androidboot")
 }
 
-func (a *androidboot) InstallBootConfig(gadgetDir string, opts *Options) error {
+func (a *androidboot) InstallBootConfig(gadgetDir string) error {
 	gadgetFile := filepath.Join(gadgetDir, a.Name()+".conf")
 	systemFile := a.configFile()
 	return genericInstallBootConfig(gadgetFile, systemFile)

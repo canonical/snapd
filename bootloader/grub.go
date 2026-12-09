@@ -51,6 +51,8 @@ type grub struct {
 	recovery                bool
 	nativePartitionLayout   bool
 	prepareImageTime        bool
+	hybrid                  bool
+	role                    Role
 }
 
 // newGrub create a new Grub bootloader object
@@ -63,8 +65,12 @@ func newGrub(rootdir string, opts *Options) Bootloader {
 		// the kernel directly from snaps.
 		g.uefiRunKernelExtraction = opts.Role == RoleRunMode
 		g.recovery = opts.Role == RoleRecovery
+		g.role = opts.Role
 		g.nativePartitionLayout = opts.NoSlashBoot || g.recovery
 		g.prepareImageTime = opts.PrepareImageTime
+		g.hybrid = opts.HybridSystem
+	} else {
+		g.role = RoleSole
 	}
 	if g.nativePartitionLayout {
 		g.basedir = "EFI/ubuntu"
@@ -86,9 +92,9 @@ func (g *grub) dir() string {
 	return filepath.Join(g.rootdir, g.basedir)
 }
 
-func (g *grub) installManagedRecoveryBootConfig(opts *Options) error {
+func (g *grub) installManagedRecoveryBootConfig() error {
 	assetName := g.Name() + "-recovery.cfg"
-	if opts.HybridSystem {
+	if g.hybrid {
 		assetName = g.Name() + "-recovery-hybrid.cfg"
 	}
 	systemFile := filepath.Join(g.rootdir, "/EFI/ubuntu/grub.cfg")
@@ -101,12 +107,12 @@ func (g *grub) installManagedBootConfig() error {
 	return genericSetBootConfigFromAsset(systemFile, assetName)
 }
 
-func (g *grub) InstallBootConfig(gadgetDir string, opts *Options) error {
-	if opts != nil && opts.Role == RoleRecovery {
+func (g *grub) InstallBootConfig(gadgetDir string) error {
+	if g.role == RoleRecovery {
 		// install managed config for the recovery partition
-		return g.installManagedRecoveryBootConfig(opts)
+		return g.installManagedRecoveryBootConfig()
 	}
-	if opts != nil && opts.Role == RoleRunMode {
+	if g.role == RoleRunMode {
 		// install managed boot config that can handle kernel.efi
 		return g.installManagedBootConfig()
 	}

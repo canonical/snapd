@@ -248,11 +248,9 @@ func checkGadgetEnvSize(gadgetDir string) error {
 	return nil
 }
 
-func (u *ubootpart) InstallBootConfig(gadgetDir string, blOpts *Options) error {
+func (u *ubootpart) InstallBootConfig(gadgetDir string) error {
 	// InstallBootConfig gets called on a uboot that does not come from newUboot
 	// so we need to apply the defaults here
-	u.setDefaults()
-	u.processBlOpts(blOpts)
 
 	if err := checkGadgetEnvSize(gadgetDir); err != nil {
 		return err
