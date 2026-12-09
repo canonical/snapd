@@ -21,10 +21,10 @@
 package configcore_test
 
 import (
+	"regexp"
 	"time"
 
 	. "gopkg.in/check.v1"
-	"regexp"
 
 	"github.com/snapcore/snapd/overlord/configstate/config"
 	"github.com/snapcore/snapd/overlord/configstate/configcore"
@@ -44,6 +44,13 @@ func (s *refreshSuite) TestConfigureRefreshDeltaFormats(c *C) {
 		want  string
 		err   string
 	}{
+		// happy cases
+		{"xdelta3", "xdelta3", ""},
+		{"snap-1-1-xdelta3,xdelta3", "snap-1-1-xdelta3,xdelta3", ""},
+
+		// unset (must run after a set case)
+		{nil, "", ""},
+
 		{"unknown", "", `unsupported format "unknown" in refresh.delta-formats` + supportedSuffix},
 		{"xdelta3,xdelta3", "", `duplicate delta format "xdelta3" in refresh.delta-formats`},
 		{",xdelta3", "", `unsupported format "" in refresh.delta-formats` + supportedSuffix},
@@ -104,25 +111,6 @@ func (s *refreshSuite) TestExperimentalSnapDeltaFormatDoesNotMigrate(c *C) {
 		c.Assert(tr.Get("core", "experimental.snap-delta-format", &flag), IsNil)
 		c.Check(flag, Equals, tc.flag)
 	}
-}
-
-func (s *refreshSuite) TestConfigureRefreshDeltaFormatsUnset(c *C) {
-	s.state.Lock()
-	defer s.state.Unlock()
-	setupTr := config.NewTransaction(s.state)
-	c.Assert(setupTr.Set("core", "refresh.delta-formats", "xdelta3"), IsNil)
-	setupTr.Commit()
-	tr := configcore.NewRunTransaction(config.NewTransaction(s.state), nil)
-	c.Assert(tr.Set("core", "refresh.delta-formats", nil), IsNil)
-	s.state.Unlock()
-	err := configcore.Run(classicDev, tr)
-	s.state.Lock()
-	c.Assert(err, IsNil)
-	tr.Commit()
-
-	var formats any
-	readTr := config.NewTransaction(s.state)
-	c.Check(config.IsNoOption(readTr.Get("core", "refresh.delta-formats", &formats)), Equals, true)
 }
 
 func (s *refreshSuite) TestConfigureRefreshDeltaFormatsIgnoresStoredInvalidValue(c *C) {
