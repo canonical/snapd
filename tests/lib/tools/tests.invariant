@@ -267,7 +267,11 @@ check_snap_mount_dir() {
 }
 
 set_snapd_version() {
-    echo "$1" > "$TESTSTMP/tests.invariant.snapd-version"
+	if [ -z "$1" ]; then
+		echo "tests.invariant: refusing to set an empty snapd-version" >&2
+		exit 1
+	fi
+	echo "$1" > "$TESTSTMP/tests.invariant.snapd-version"
 }
 
 check_snapd_version() {
@@ -279,10 +283,21 @@ check_snapd_version() {
 			# re-exec may be explicitly disabled in the test variant, in which case the version will not match
 			return 0
 		fi
-		snap version | grep snapd | grep -qF "$(cat "${TESTSTMP}"/tests.invariant.snapd-version)" || {
-			echo "tests.invariant: snapd version mismatch, expected $(cat "${TESTSTMP}"/tests.invariant.snapd-version) but got $(snap version | grep snapd | awk '{print $2}')" >&2
+		# Only suites prepared via prepare-restore.sh --prepare-suite opt in
+		# to this invariant; skip it where the baseline was never configured.
+		if [ ! -f "$TESTSTMP/tests.invariant.snapd-version" ]; then
+			return 0
+		fi
+		expected_version="$(cat "$TESTSTMP/tests.invariant.snapd-version")"
+		if [ -z "$expected_version" ]; then
+			echo "tests.invariant: snapd version baseline is empty, run 'set snapd-version' with a valid version" >&2
 			return 1
-		}
+		fi
+		current_version="$(snap version | grep '^snapd' | awk '{print $2}')"
+		if [ "$current_version" != "$expected_version" ]; then
+			echo "tests.invariant: snapd version mismatch, expected $expected_version but got $current_version" >&2
+			return 1
+		fi
 	fi
 }
 
