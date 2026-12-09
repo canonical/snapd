@@ -145,6 +145,36 @@ func (s *snapassertsSuite) TestCrossCheckHappy(c *C) {
 	c.Check(err, IsNil)
 }
 
+func (s *snapassertsSuite) TestCheckRevisionIdentityHappy(c *C) {
+	digest := makeDigest(12)
+	headers := map[string]any{
+		"snap-id":       "snap-id-1",
+		"snap-sha3-384": digest,
+		"snap-size":     fmt.Sprintf("%d", len(fakeSnap(12))),
+		"snap-revision": "12",
+		"developer-id":  s.dev1Acct.AccountID(),
+		"timestamp":     time.Now().Format(time.RFC3339),
+	}
+	snapRevAssertion, err := s.storeSigning.Sign(asserts.SnapRevisionType, headers, nil, "")
+	c.Assert(err, IsNil)
+	err = s.localDB.Add(snapRevAssertion)
+	c.Assert(err, IsNil)
+	snapRev := snapRevAssertion.(*asserts.SnapRevision)
+
+	si := &snap.SideInfo{
+		SnapID:   "snap-id-1",
+		Revision: snap.R(12),
+	}
+
+	// everything checks out, with the regular snap name
+	err = snapasserts.CheckRevisionIdentity("foo", si, snapRev, nil, s.localDB)
+	c.Assert(err, IsNil)
+
+	// and a snap instance name
+	err = snapasserts.CheckRevisionIdentity("foo_instance", si, snapRev, nil, s.localDB)
+	c.Check(err, IsNil)
+}
+
 func (s *snapassertsSuite) TestCrossCheckErrors(c *C) {
 	digest := makeDigest(12)
 	size := uint64(len(fakeSnap(12)))
