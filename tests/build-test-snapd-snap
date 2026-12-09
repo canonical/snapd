@@ -49,8 +49,7 @@ fi
 # Clean the snaps created in previous runs
 rm -rfv built-snap
 
-find . -name 'snapd_1337.*.snap' -delete -print
-find . -name 'snapd_1337.*.snap.keep' -delete -print
+rm -fv snapd_1337.*.snap
 
 touch test-build
 mkdir -p built-snap

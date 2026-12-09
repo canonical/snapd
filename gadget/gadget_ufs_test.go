@@ -28,6 +28,7 @@ import (
 
 	"github.com/snapcore/snapd/dirs"
 	"github.com/snapcore/snapd/gadget"
+	"github.com/snapcore/snapd/gadget/quantity"
 	"github.com/snapcore/snapd/testutil"
 )
 
@@ -91,6 +92,49 @@ func (s *gadgetYamlUFSSuite) SetUpTest(c *C) {
 	s.dir = c.MkDir()
 	c.Assert(os.MkdirAll(filepath.Join(s.dir, "meta"), 0755), IsNil)
 	s.gadgetYamlPath = filepath.Join(s.dir, "meta", "gadget.yaml")
+}
+
+// a structure of a UFS boot logical unit starts where the gadget says in it,
+// as one of an eMMC boot partition does, and at 0 unless it says otherwise
+func (s *gadgetYamlUFSSuite) TestReadGadgetYamlUFSOffset(c *C) {
+	err := os.WriteFile(s.gadgetYamlPath, []byte(`
+volumes:
+  volumename:
+    schema: mbr
+    bootloader: u-boot
+  my-ufs:
+    schema: ufs
+    structure:
+      - name: boot-lu-a
+        offset: 33792
+        content:
+          - image: boot-a-filename
+      - name: boot-lu-b
+        content:
+          - image: boot-b-filename
+`+ufsVolumeAssignments), 0644)
+	c.Assert(err, IsNil)
+
+	info, err := gadget.ReadInfo(s.dir, coreMod)
+	c.Assert(err, IsNil)
+	c.Assert(gadget.Validate(info, nil, nil), IsNil)
+	vol := info.Volumes["my-ufs"]
+	c.Assert(vol.Structure, HasLen, 2)
+	// in the order of gadget.yaml, not of their offsets
+	c.Check(vol.Structure[0].Name, Equals, "boot-lu-a")
+	c.Check(*vol.Structure[0].Offset, Equals, quantity.Offset(33792))
+	c.Check(*vol.Structure[1].Offset, Equals, quantity.Offset(0))
+
+	onDisk := gadget.OnDiskStructsFromGadget(vol)
+	c.Check(onDisk[0].StartOffset, Equals, quantity.Offset(33792))
+	c.Assert(os.WriteFile(filepath.Join(s.dir, "boot-a-filename"), make([]byte, 4096), 0644), IsNil)
+	los, err := gadget.LayoutVolumeStructure(&gadget.OnDiskAndGadgetStructurePair{
+		DiskStructure:   onDisk[0],
+		GadgetStructure: &vol.Structure[0],
+	}, nil, &gadget.LayoutOptions{GadgetRootDir: s.dir})
+	c.Assert(err, IsNil)
+	c.Assert(los.LaidOutContent, HasLen, 1)
+	c.Check(los.LaidOutContent[0].StartOffset, Equals, quantity.Offset(33792))
 }
 
 func (s *gadgetYamlUFSSuite) TestReadGadgetYamlUFSNoID(c *C) {
