@@ -117,7 +117,7 @@ jobs:
           # need to run mkversion.sh.
           for f in *.tar*; do
               echo "checking $f"
-              if ! tar -tf "$f" | grep -q 'snapdtool/version_generated.go'; then
+              if ! tar -tf "$f" | grep 'snapdtool/version_generated.go' >/dev/null; then
                   # the only-vendor tarball carries no snapd sources
                   case "$f" in
                       *.only-vendor.tar*) echo "skipping vendor-only tarball"; continue;;
