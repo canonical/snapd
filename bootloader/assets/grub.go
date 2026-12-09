@@ -40,7 +40,7 @@ var cmdlineForArch = map[string][]ForEditions{
 func registerGrubSnippets() {
 	snippets := cmdlineForArch[arch.DpkgArchitecture()]
 	registerSnippetForEditions("grub.cfg:static-cmdline", snippets)
-	// Only the run GRUB switched serial console settings in edition 3.
+	// Only the run GRUB has switched serial console settings in edition 3.
 	if len(snippets) != 0 {
 		registerSnippetForEditions("grub-recovery.cfg:static-cmdline", snippets[:1])
 	}
