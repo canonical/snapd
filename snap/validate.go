@@ -613,66 +613,67 @@ func checkBootBaseKey(bootBase string) error {
 	return nil
 }
 
-// checkUbuntuCoreTrackRedirects checks the pairs for one boot base.
-// A repeated input keeps the last value, as elsewhere in snap.yaml.
-// Overlap is reported before shape, so a linked pair is named as an overlap.
+// checkUbuntuCoreTrackRedirects checks one boot base's pairs. Each pair redirects
+// an input track to a target track, such as latest to 18.
+//
+// Per-pair rules are checked first. A rule that relates pairs, a repeated
+// target, is reported only once those targets are valid destinations.
 func checkUbuntuCoreTrackRedirects(bootBase string, redirects map[string]string) error {
+	// A boot base that is present has at least one pair.
 	if len(redirects) == 0 {
 		return fmt.Errorf("empty track map for boot base %s", bootBase)
 	}
+
 	inputs := make([]string, 0, len(redirects))
-	for input := range redirects {
+	targets := make(map[string]bool, len(redirects))
+	for input, target := range redirects {
 		inputs = append(inputs, input)
+		targets[target] = true
 	}
 	sort.Strings(inputs)
+
+	// Per-pair rules.
+	prefix := bootBase + "-"
 	for _, input := range inputs {
 		target := redirects[input]
+		// The input is a track-only name: a track with no risk and no branch,
+		// so 18/stable, stable, and edge are rejected.
 		if !channel.IsVerbatimTrackOnly(input) {
 			return fmt.Errorf("input track %q for boot base %s is not a track-only channel", input, bootBase)
 		}
+
+		// The target is a track-only name, so 18/stable, stable, and edge are rejected.
 		if !channel.IsVerbatimTrackOnly(target) {
 			return fmt.Errorf("target track %q for boot base %s is not a track-only channel", target, bootBase)
 		}
-	}
 
-	targets := make(map[string]bool, len(redirects))
-	for _, target := range redirects {
-		targets[target] = true
-	}
-	for _, input := range inputs {
+		// No input may also be a target, such as latest to 18 and 18 to 18-updates.
 		if targets[input] {
 			return fmt.Errorf("track %q for boot base %s is both an input and a target", input, bootBase)
 		}
+
+		// An input must not contain the boot base version. 118 contains 18
+		// without starting with it.
+		if strings.Contains(input, bootBase) {
+			return fmt.Errorf("input track %q for boot base %s must not contain %s", input, bootBase, bootBase)
+		}
+
+		// A target must be the boot base version, or that version, a hyphen, and a
+		// non-empty suffix, such as 18 or 18-fips.
+		if target != bootBase && !(strings.HasPrefix(target, prefix) && len(target) > len(prefix)) {
+			return fmt.Errorf("target track %q for boot base %s must be %s or %s- followed by a non-empty suffix", target, bootBase, bootBase, bootBase)
+		}
 	}
+
 	seenTargets := make(map[string]bool, len(inputs))
 	for _, input := range inputs {
 		target := redirects[input]
+		// The same target cannot be used by more than one input. This relates two
+		// pairs, so it is reported only once the targets are valid destinations.
 		if seenTargets[target] {
 			return fmt.Errorf("target track %q for boot base %s is used more than once", target, bootBase)
 		}
 		seenTargets[target] = true
-	}
-	for _, input := range inputs {
-		// "118" does not start with "18", but it still contains the boot base.
-		if strings.Contains(input, bootBase) {
-			return fmt.Errorf("input track %q for boot base %s must not contain %s", input, bootBase, bootBase)
-		}
-	}
-	prefix := bootBase + "-"
-
-	targetNames := make([]string, 0, len(targets))
-	for target := range targets {
-		targetNames = append(targetNames, target)
-	}
-	sort.Strings(targetNames)
-	for _, target := range targetNames {
-		if target == bootBase {
-			continue
-		}
-		if strings.HasPrefix(target, prefix) && len(target) > len(prefix) {
-			continue
-		}
-		return fmt.Errorf("target track %q for boot base %s must be %s or %s- followed by a non-empty suffix", target, bootBase, bootBase, bootBase)
 	}
 	return nil
 }
