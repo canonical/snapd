@@ -656,14 +656,13 @@ func checkUbuntuCoreTrackRedirects(bootBaseVersion string, redirects map[string]
 		// base version. A valid target does: 18 or 18-fips. 118 contains 18
 		// without starting with it.
 		if strings.Contains(input, bootBaseVersion) {
-			return fmt.Errorf("input track %q for boot base version %s must not contain %s", input, bootBaseVersion, bootBaseVersion)
+			return fmt.Errorf("input track %[1]q for boot base version %[2]s must not contain %[2]s", input, bootBaseVersion)
 		}
 
 		// A target must be the boot base version, or that version, a hyphen, and a
 		// non-empty suffix, such as 18 or 18-fips.
 		if target != bootBaseVersion && !(strings.HasPrefix(target, prefix) && len(target) > len(prefix)) {
-			return fmt.Errorf("target track %q for boot base version %s must be %s or %s- followed by a non-empty suffix",
-				target, bootBaseVersion, bootBaseVersion, bootBaseVersion)
+			return fmt.Errorf("target track %[1]q for boot base version %[2]s must be %[2]s or %[2]s- followed by a non-empty suffix", target, bootBaseVersion)
 		}
 	}
 
