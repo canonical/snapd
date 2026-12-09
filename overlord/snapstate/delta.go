@@ -20,14 +20,7 @@
 package snapstate
 
 import (
-	"fmt"
-	"os"
-	"path/filepath"
-	"strconv"
-	"strings"
-
 	"github.com/snapcore/snapd/arch"
-	"github.com/snapcore/snapd/dirs"
 	"github.com/snapcore/snapd/logger"
 	"github.com/snapcore/snapd/overlord/configstate/config"
 	"github.com/snapcore/snapd/snap/squashfs"
@@ -42,7 +35,9 @@ type deltaFormatConfig interface {
 // Invalid stored entries are logged and skipped, falling back to xdelta3 if none
 // remain or the option cannot be read. When absent, the default is
 // xdelta3, preceded by snap-1-1-xdelta3 on amd64, ppc64el and suitable arm64 CPUs.
-// ARM suitability is checked using each processor's implementer and part IDs.
+// ARM suitability is checked using each processor's implementer and part IDs:
+// on big.LITTLE-style systems a single big out-of-order core is enough, only
+// systems where all cores are little in-order CPUs are limited to xdelta3.
 // The caller must hold the state lock when using a config transaction.
 func RefreshDeltaFormats(tr deltaFormatConfig) []string {
 	var value any
@@ -92,73 +87,16 @@ func RefreshDeltaFormats(tr deltaFormatConfig) []string {
 }
 
 func armCPUAllowsSnapDelta() (bool, error) {
-	data, err := os.ReadFile(filepath.Join(dirs.GlobalRootDir, "/proc/cpuinfo"))
+	cpus, err := arch.CPUs()
 	if err != nil {
 		return false, err
 	}
-	found := false
-	hasProcessor, hasPart, hasImplementer := false, false, false
-	var part, implementer uint64
-	for _, line := range strings.Split(string(data)+"\n", "\n") {
-		if strings.TrimSpace(line) == "" {
-			if hasProcessor || hasPart || hasImplementer {
-				if !hasPart {
-					return false, fmt.Errorf("missing CPU part for a processor")
-				}
-				if !hasImplementer {
-					return false, fmt.Errorf("missing CPU implementer for a processor")
-				}
-				// Cortex part IDs are scoped to Arm's implementer ID.
-				if implementer == 0x41 {
-					switch part {
-					case 0xc05,
-						0xc07,
-						0xc08,
-						0xd01,
-						0xd02,
-						0xd03,
-						0xd04,
-						0xd05,
-						0xd46,
-						0xd80,
-						0xd8f:
-						return false, nil
-					}
-				}
-				found = true
-			}
-			hasProcessor, hasPart, hasImplementer = false, false, false
-			continue
-		}
-		key, value, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
-		}
-		switch strings.ToLower(strings.TrimSpace(key)) {
-		case "processor":
-			hasProcessor = true
-		case "cpu part", "cpu implementer":
-			field, digits := "CPU part", 3
-			if strings.EqualFold(strings.TrimSpace(key), "cpu implementer") {
-				field, digits = "CPU implementer", 2
-			}
-			value = strings.TrimSpace(value)
-			if len(value) != digits+2 || !strings.EqualFold(value[:2], "0x") {
-				return false, fmt.Errorf("invalid %s %q", field, value)
-			}
-			id, err := strconv.ParseUint(value[2:], 16, digits*4)
-			if err != nil {
-				return false, fmt.Errorf("invalid %s %q: %w", field, value, err)
-			}
-			if field == "CPU part" {
-				part, hasPart = id, true
-			} else {
-				implementer, hasImplementer = id, true
-			}
+	// On big.LITTLE-style systems one big out-of-order core is enough; only
+	// restrict to xdelta3 when every core is a little in-order CPU.
+	for _, cpu := range cpus {
+		if !cpu.IsLittleInOrder() {
+			return true, nil
 		}
 	}
-	if !found {
-		return false, fmt.Errorf("no CPU parts found")
-	}
-	return true, nil
+	return false, nil
 }

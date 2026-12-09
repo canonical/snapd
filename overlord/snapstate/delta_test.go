@@ -90,11 +90,19 @@ func (s *deltaFormatsSuite) TestRefreshDeltaFormatsARM(c *C) {
 	}{
 		{"processor : 0\nCPU implementer : 0x41\nCPU part : 0xd0b\n", true, ""},
 		{"processor : 0\nCPU Part : 0xD0B\nCPU Implementer : 0X41\n\nprocessor : 1\nCPU implementer : 0x41\nCPU part : 0xd0c", true, ""},
-		{"processor : 0\nCPU implementer : 0x41\nCPU part : 0xd0b\n\nprocessor : 1\nCPU part : 0xd03\nCPU implementer : 0x41\n", false, ""},
+		// big.LITTLE: one big core is enough
+		{"processor : 0\nCPU implementer : 0x41\nCPU part : 0xd0b\n\nprocessor : 1\nCPU part : 0xd03\nCPU implementer : 0x41\n", true, ""},
+		// all little in-order cores
+		{"processor : 0\nCPU implementer : 0x41\nCPU part : 0xd03\n\nprocessor : 1\nCPU implementer : 0x41\nCPU part : 0xd03\n", false, ""},
 		{"processor : 0\nCPU implementer : 0x41\nCPU part : 0xd0b\n \t\nprocessor : 1\n", false, "missing CPU part"},
 		{"processor : 0\nCPU part : 0xd01\nCPU implementer : 0x48\n", true, ""},
-		{"processor : 0\nCPU implementer : 0x48\nCPU part : 0xd01\n\nprocessor : 1\nCPU implementer : 0x41\nCPU part : 0xd01\n", false, ""},
+		// big.LITTLE with a non-Arm big core
+		{"processor : 0\nCPU implementer : 0x48\nCPU part : 0xd01\n\nprocessor : 1\nCPU implementer : 0x41\nCPU part : 0xd01\n", true, ""},
 		{"processor : 0\nCPU implementer : 0x41\nCPU part : 0xd0b\n\nprocessor : 1\nCPU implementer : 0x48\nCPU part : 0xd01\n", true, ""},
+		// all little in-order Qualcomm Kryo silver cores
+		{"processor : 0\nCPU implementer : 0x51\nCPU part : 0x803\n\nprocessor : 1\nCPU implementer : 0x51\nCPU part : 0x801\n", false, ""},
+		// big.LITTLE with a Qualcomm Kryo gold core
+		{"processor : 0\nCPU implementer : 0x51\nCPU part : 0x804\n\nprocessor : 1\nCPU implementer : 0x51\nCPU part : 0x805\n", true, ""},
 		{"processor : 0\nCPU part : 0xd0b\n", false, "missing CPU implementer"},
 		{"processor : 0\nCPU implementer : 0x41\nCPU part : 0xd0b\n\nprocessor : 1\nCPU part : 0xd0c\n", false, "missing CPU implementer"},
 		{"CPU implementer : 0x41\n\nCPU part : 0xd0b\n", false, "missing CPU part"},
@@ -119,7 +127,7 @@ func (s *deltaFormatsSuite) TestRefreshDeltaFormatsARM(c *C) {
 			c.Check(log.String(), testutil.Contains, tc.log)
 		}
 	}
-	for _, part := range []string{"0xc05", "0xc07", "0xc08", "0xd01", "0xd02", "0xd03", "0xd04", "0xd05", "0xd46", "0xd80", "0xd8f"} {
+	for _, part := range []string{"0xc05", "0xc07", "0xc08", "0xd01", "0xd02", "0xd03", "0xd04", "0xd05", "0xd46", "0xd80", "0xd88", "0xd8a", "0xd8f"} {
 		for _, implementer := range []string{"0x41", "0x48"} {
 			cpuinfo := fmt.Sprintf("CPU implementer : %s\nCPU part : %s\n", implementer, part)
 			c.Assert(os.WriteFile(filepath.Join(dirs.GlobalRootDir, "proc/cpuinfo"), []byte(cpuinfo), 0644), IsNil)
@@ -130,6 +138,29 @@ func (s *deltaFormatsSuite) TestRefreshDeltaFormatsARM(c *C) {
 			}
 			c.Check(formats, DeepEquals, expected, Commentf("implementer=%s part=%s", implementer, part))
 		}
+	}
+	// Qualcomm Kryo silver cores are little in-order, gold cores are big
+	for _, tc := range []struct {
+		part    string
+		allowed bool
+	}{
+		{"0x801", false},
+		{"0x803", false},
+		{"0x805", false},
+		{"0x200", true},
+		{"0x800", true},
+		{"0x802", true},
+		{"0x804", true},
+		{"0xc00", true},
+	} {
+		cpuinfo := fmt.Sprintf("CPU implementer : 0x51\nCPU part : %s\n", tc.part)
+		c.Assert(os.WriteFile(filepath.Join(dirs.GlobalRootDir, "proc/cpuinfo"), []byte(cpuinfo), 0644), IsNil)
+		formats := snapstate.RefreshDeltaFormats(s.tr)
+		expected := []string{"xdelta3"}
+		if tc.allowed {
+			expected = []string{"snap-1-1-xdelta3", "xdelta3"}
+		}
+		c.Check(formats, DeepEquals, expected, Commentf("implementer=0x51 part=%s", tc.part))
 	}
 }
 
