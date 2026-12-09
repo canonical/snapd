@@ -3260,7 +3260,7 @@ func Disable(st *state.State, name naming.InstanceName) (*state.TaskSet, error) 
 
 	snapsup := &SnapSetup{
 		SideInfo: &snap.SideInfo{
-			RealName: snap.InstanceSnap(name.String()),
+			RealName: name.SnapName().String(),
 			Revision: snapst.Current,
 		},
 		Type:        info.Type(),

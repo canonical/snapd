@@ -4948,16 +4948,16 @@ var maybeRestoreValidationSetsAndRevertSnaps = func(st *state.State, refreshedSn
 
 	// revert some or all snaps
 	var tss []*state.TaskSet
-	for _, snapName := range refreshedSnaps {
-		if verr.WrongRevisionSnaps[snapName.String()] != nil {
+	for _, instanceName := range refreshedSnaps {
+		if verr.WrongRevisionSnaps[instanceName.String()] != nil {
 			// XXX: should we be extra paranoid and use RevertToRevision with
 			// the specific revision from verr.WrongRevisionSnaps?
-			ts, err := Revert(st, snapName, Flags{RevertStatus: NotBlocked}, fromChange)
+			ts, err := Revert(st, instanceName, Flags{RevertStatus: NotBlocked}, fromChange)
 			if err != nil {
-				return nil, fmt.Errorf("cannot revert snap %q: %v", snapName, err)
+				return nil, fmt.Errorf("cannot revert snap %q: %v", instanceName, err)
 			}
 			tss = append(tss, ts)
-			delete(verr.WrongRevisionSnaps, snapName.String())
+			delete(verr.WrongRevisionSnaps, instanceName.String())
 		}
 	}
 
