@@ -2698,7 +2698,8 @@ func (s *linkSnapSuite) TestDoUndoUnlinkCurrentSnapPollStateConsistentOnNextBoot
 	chg.AddTask(terr)
 	s.state.Unlock()
 
-	// bounded: the undo keeps retrying because set-next-boot never succeeds
+	// setting next boot errors out, which fails the undo; run enough ensure
+	// cycles for the change to settle
 	for i := 0; i < 3; i++ {
 		s.se.Ensure()
 		s.se.Wait()
@@ -2707,9 +2708,9 @@ func (s *linkSnapSuite) TestDoUndoUnlinkCurrentSnapPollStateConsistentOnNextBoot
 	s.state.Lock()
 	defer s.state.Unlock()
 
-	// the undo did not complete: it is still blocked failing to set next boot
-	// on the re-linked old revision, but that must not prevent the snap state
-	// from being persisted as active
+	// the undo failed on set next boot for the re-linked old revision, but that
+	// must not prevent the snap state from being persisted as active since
+	// linking was completed
 	foundUndoSetNextBoot := false
 	for _, op := range s.fakeBackend.ops {
 		if op.op == "maybe-set-next-boot" {
@@ -2717,6 +2718,8 @@ func (s *linkSnapSuite) TestDoUndoUnlinkCurrentSnapPollStateConsistentOnNextBoot
 		}
 	}
 	c.Check(foundUndoSetNextBoot, Equals, true)
+	// the boot failure was exercised: the unlink task ended up in error
+	c.Check(t.Status(), Equals, state.ErrorStatus)
 
 	// despite the set-next-boot failure the snap is persisted as active,
 	// consistent with it being re-linked as current
