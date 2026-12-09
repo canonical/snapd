@@ -336,6 +336,11 @@ func ensureVolumeEMMCCompatibility(gadgetVolume *Volume, diskVolume *OnDiskVolum
 			Name: gs.Name,
 			Node: emmcNode,
 		}
+		// where the structure starts in its boot partition, which its
+		// content is written at
+		if gs.Offset != nil {
+			ds.StartOffset = *gs.Offset
+		}
 		gadgetStructIdxToOnDiskStruct[gs.YamlIndex] = ds
 	}
 	return gadgetStructIdxToOnDiskStruct, nil

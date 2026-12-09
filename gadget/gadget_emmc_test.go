@@ -92,6 +92,49 @@ func (s *gadgetYamlEMMCSuite) SetUpTest(c *C) {
 	s.gadgetYamlPath = filepath.Join(s.dir, "meta", "gadget.yaml")
 }
 
+// a structure of an eMMC boot partition starts where the gadget says in it,
+// as the ROM of an i.MX8M reads its bootloader at 33KiB into boot0, and at 0
+// unless it says otherwise
+func (s *gadgetYamlEMMCSuite) TestReadGadgetYamlEMMCOffset(c *C) {
+	err := os.WriteFile(s.gadgetYamlPath, []byte(`
+volumes:
+  volumename:
+    schema: mbr
+    bootloader: u-boot
+  my-emmc:
+    schema: emmc
+    structure:
+      - name: boot0
+        offset: 33792
+        content:
+          - image: boot0filename
+      - name: boot1
+        content:
+          - image: boot1filename
+`+emmcVolumeAssignments), 0644)
+	c.Assert(err, IsNil)
+
+	info, err := gadget.ReadInfo(s.dir, coreMod)
+	c.Assert(err, IsNil)
+	c.Assert(gadget.Validate(info, nil, nil), IsNil)
+	vol := info.Volumes["my-emmc"]
+	c.Assert(vol.Structure, HasLen, 2)
+	c.Check(*vol.Structure[0].Offset, Equals, quantity.Offset(33792))
+	c.Check(*vol.Structure[1].Offset, Equals, quantity.Offset(0))
+
+	// the content of boot0 is laid out, and written, at the offset
+	onDisk := gadget.OnDiskStructsFromGadget(vol)
+	c.Check(onDisk[0].StartOffset, Equals, quantity.Offset(33792))
+	c.Assert(os.WriteFile(filepath.Join(s.dir, "boot0filename"), make([]byte, 4096), 0644), IsNil)
+	los, err := gadget.LayoutVolumeStructure(&gadget.OnDiskAndGadgetStructurePair{
+		DiskStructure:   onDisk[0],
+		GadgetStructure: &vol.Structure[0],
+	}, nil, &gadget.LayoutOptions{GadgetRootDir: s.dir})
+	c.Assert(err, IsNil)
+	c.Assert(los.LaidOutContent, HasLen, 1)
+	c.Check(los.LaidOutContent[0].StartOffset, Equals, quantity.Offset(33792))
+}
+
 func (s *gadgetYamlEMMCSuite) TestReadGadgetYamlEMMCNoID(c *C) {
 	err := os.WriteFile(s.gadgetYamlPath, []byte(`
 volumes:

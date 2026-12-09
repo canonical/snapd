@@ -183,7 +183,7 @@ func postSnap(c *Command, r *http.Request, user *auth.UserState) Response {
 	}
 
 	vars := muxVars(r)
-	inst.Snaps = []string{vars["name"]}
+	inst.Snaps = []naming.InstanceName{naming.InstanceName(vars["name"])}
 
 	if len(inst.CompsRaw) > 0 {
 		// must be a string slice for /v2/snaps/<snap>
@@ -211,7 +211,7 @@ func postSnap(c *Command, r *http.Request, user *auth.UserState) Response {
 		return BadRequest("unknown action %s", inst.Action)
 	}
 
-	chg := newChange(st, changeKind, res.Summary, res.Tasksets, res.Affected)
+	chg := newChange(st, changeKind, res.Summary, res.Tasksets, instanceNamesToStringsTODORemove(res.Affected))
 	if len(res.Tasksets) == 0 {
 		chg.SetStatus(state.DoneStatus)
 	}
@@ -269,7 +269,7 @@ type snapInstruction struct {
 	Amend  bool   `json:"amend"`
 	snapRevisionOptions
 	CompsRaw                  json.RawMessage                  `json:"components"`
-	CompsForSnaps             map[string][]string              `json:"-"`
+	CompsForSnaps             map[naming.InstanceName][]string `json:"-"`
 	DevMode                   bool                             `json:"devmode"`
 	JailMode                  bool                             `json:"jailmode"`
 	Classic                   bool                             `json:"classic"`
@@ -282,7 +282,7 @@ type snapInstruction struct {
 	Terminate                 bool                             `json:"terminate"`
 	SystemRestartImmediate    bool                             `json:"system-restart-immediate"`
 	Transaction               client.TransactionType           `json:"transaction"`
-	Snaps                     []string                         `json:"snaps"`
+	Snaps                     []naming.InstanceName            `json:"snaps"`
 	Users                     []string                         `json:"users"`
 	SnapshotOptions           map[string]*snap.SnapshotOptions `json:"snapshot-options"`
 	ValidationSets            []string                         `json:"validation-sets"`
@@ -299,7 +299,7 @@ func (inst *snapInstruction) setCompsFromRawList() error {
 	if err := json.Unmarshal(inst.CompsRaw, &compsList); err != nil {
 		return err
 	}
-	inst.CompsForSnaps = make(map[string][]string, len(compsList))
+	inst.CompsForSnaps = make(map[naming.InstanceName][]string, len(compsList))
 	inst.CompsForSnaps[inst.Snaps[0]] = compsList
 	return nil
 }
@@ -381,7 +381,7 @@ func (inst *snapInstruction) validateSnapshotOptions() error {
 		return fmt.Errorf("snapshot-options can only be specified for snapshot action")
 	}
 	for name, options := range inst.SnapshotOptions {
-		if !strutil.ListContains(inst.Snaps, name) {
+		if !strutil.ListContains(inst.Snaps, naming.InstanceName(name)) {
 			return fmt.Errorf("cannot use snapshot-options for snap %q that is not listed in snaps", name)
 		}
 		if err := options.Validate(); err != nil {
@@ -398,8 +398,7 @@ func (inst *snapInstruction) validate() error {
 			return fmt.Errorf("allow-unsupported-instances can only be specified for install or refresh")
 		}
 		for _, instanceName := range inst.Snaps {
-			_, instanceKey := snap.SplitInstanceName(instanceName)
-			if instanceKey == "" {
+			if instanceName.InstanceKey() == "" {
 				return fmt.Errorf("allow-unsupported-instances can only be used with parallel instances")
 			}
 		}
@@ -496,8 +495,8 @@ func (inst *snapInstruction) validate() error {
 
 type snapInstructionResult struct {
 	Summary            string
-	Affected           []string
-	AffectedComponents map[string][]string
+	Affected           []naming.InstanceName
+	AffectedComponents map[naming.InstanceName][]string
 	Tasksets           []*state.TaskSet
 	Result             map[string]any
 }
@@ -551,12 +550,12 @@ func snapInstall(ctx context.Context, inst *snapInstruction, st *state.State) (*
 	}, nil
 }
 
-func installRefreshMessage(snapName string, inst *snapInstruction) string {
+func installRefreshMessage(instanceName naming.InstanceName, inst *snapInstruction) string {
 	var b strings.Builder
 	if inst.Action == "install" {
-		fmt.Fprintf(&b, i18n.G("Install %q snap"), snapName)
+		fmt.Fprintf(&b, i18n.G("Install %q snap"), instanceName)
 	} else {
-		fmt.Fprintf(&b, i18n.G("Refresh %q snap"), snapName)
+		fmt.Fprintf(&b, i18n.G("Refresh %q snap"), instanceName)
 	}
 
 	if inst.Channel != "stable" && inst.Channel != "" {
@@ -566,7 +565,7 @@ func installRefreshMessage(snapName string, inst *snapInstruction) string {
 		fmt.Fprintf(&b, i18n.G(" from %q cohort"), strutil.ElliptLeft(inst.CohortKey, 10))
 	}
 
-	if comps := inst.CompsForSnaps[snapName]; len(comps) > 0 {
+	if comps := inst.CompsForSnaps[instanceName]; len(comps) > 0 {
 		if len(comps) > 1 {
 			fmt.Fprintf(&b, i18n.G(" with components %s"), strutil.Quoted(comps))
 		} else {
@@ -577,7 +576,7 @@ func installRefreshMessage(snapName string, inst *snapInstruction) string {
 	return b.String()
 }
 
-func multiInstallRefreshMessage(snaps []string, inst *snapInstruction) string {
+func multiInstallRefreshMessage(snaps []naming.InstanceName, inst *snapInstruction) string {
 	if len(snaps) == 1 {
 		return installRefreshMessage(snaps[0], inst)
 	}
@@ -638,7 +637,7 @@ func snapUpdate(ctx context.Context, inst *snapInstruction, st *state.State) (*s
 	}
 
 	goal := snapstateStoreUpdateGoal(snapstate.StoreUpdate{
-		InstanceName:         naming.InstanceName(inst.Snaps[0]),
+		InstanceName:         inst.Snaps[0],
 		RevOpts:              *inst.revnoOpts(),
 		AdditionalComponents: inst.CompsForSnaps[inst.Snaps[0]],
 	})
@@ -677,7 +676,7 @@ func snapRemove(_ context.Context, inst *snapInstruction, st *state.State) (*sna
 
 func removeSnap(inst *snapInstruction, st *state.State) (*snapInstructionResult, error) {
 	flags := &snapstate.RemoveFlags{Purge: inst.Purge, Terminate: inst.Terminate}
-	ts, err := snapstateRemove(st, inst.Snaps[0], inst.Revision, flags)
+	ts, err := snapstateRemove(st, inst.Snaps[0].String(), inst.Revision, flags)
 	if err != nil {
 		return nil, err
 	}
@@ -694,7 +693,7 @@ func removeSnapComponents(inst *snapInstruction, st *state.State) (msg string, a
 	for snap, comps := range inst.CompsForSnaps {
 		// We call from here only when we remove components, not the
 		// full snap, so we need to refresh the security profiles.
-		tss, err := snapstateRemoveComponents(st, naming.InstanceName(snap), comps,
+		tss, err := snapstateRemoveComponents(st, snap, comps,
 			snapstate.RemoveComponentsOpts{RefreshProfile: true})
 		if err != nil {
 			return "", nil, err
@@ -716,9 +715,9 @@ func snapRevert(_ context.Context, inst *snapInstruction, st *state.State) (*sna
 	}
 
 	if inst.Revision.Unset() {
-		ts, err = snapstateRevert(st, inst.Snaps[0], flags, "")
+		ts, err = snapstateRevert(st, inst.Snaps[0].String(), flags, "")
 	} else {
-		ts, err = snapstateRevertToRevision(st, inst.Snaps[0], inst.Revision, flags, "")
+		ts, err = snapstateRevertToRevision(st, inst.Snaps[0].String(), inst.Revision, flags, "")
 	}
 	if err != nil {
 		return nil, err
@@ -736,7 +735,7 @@ func snapEnable(_ context.Context, inst *snapInstruction, st *state.State) (*sna
 	if !inst.Revision.Unset() {
 		return nil, errors.New("enable takes no revision")
 	}
-	ts, err := snapstate.Enable(st, inst.Snaps[0])
+	ts, err := snapstate.Enable(st, inst.Snaps[0].String())
 	if err != nil {
 		return nil, err
 	}
@@ -753,7 +752,7 @@ func snapDisable(_ context.Context, inst *snapInstruction, st *state.State) (*sn
 	if !inst.Revision.Unset() {
 		return nil, errors.New("disable takes no revision")
 	}
-	ts, err := snapstate.Disable(st, inst.Snaps[0])
+	ts, err := snapstate.Disable(st, inst.Snaps[0].String())
 	if err != nil {
 		return nil, err
 	}
@@ -770,7 +769,7 @@ func snapSwitch(_ context.Context, inst *snapInstruction, st *state.State) (*sna
 	if !inst.Revision.Unset() {
 		return nil, errors.New("switch takes no revision")
 	}
-	ts, err := snapstateSwitch(st, naming.InstanceName(inst.Snaps[0]), inst.revnoOpts(), nil)
+	ts, err := snapstateSwitch(st, inst.Snaps[0], inst.revnoOpts(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -821,7 +820,7 @@ func (inst *snapInstruction) errToResponse(err error) *apiError {
 		return errToResponse(err, nil, BadRequest, "cannot %s: %v", inst.Action)
 	}
 
-	return errToResponse(err, inst.Snaps, BadRequest, "cannot %s %s: %v", inst.Action, strutil.Quoted(inst.Snaps))
+	return errToResponse(err, instanceNamesToStringsTODORemove(inst.Snaps), BadRequest, "cannot %s %s: %v", inst.Action, strutil.Quoted(inst.Snaps))
 }
 
 func postSnaps(c *Command, r *http.Request, user *auth.UserState) Response {
@@ -892,7 +891,7 @@ func snapOpMany(c *Command, r *http.Request, user *auth.UserState) Response {
 		return BadRequest("unknown action %s", inst.Action)
 	}
 
-	chg := newChange(st, changeKind, res.Summary, res.Tasksets, res.Affected)
+	chg := newChange(st, changeKind, res.Summary, res.Tasksets, instanceNamesToStringsTODORemove(res.Affected))
 	if len(res.Tasksets) == 0 {
 		chg.SetStatus(state.DoneStatus)
 	}
@@ -941,7 +940,7 @@ func (inst *snapInstruction) dispatchForMany() (op snapManyActionFunc) {
 	return op
 }
 
-func installationTaskSets(ctx context.Context, st *state.State, inst *snapInstruction) ([]string, map[string][]string, []*state.TaskSet, error) {
+func installationTaskSets(ctx context.Context, st *state.State, inst *snapInstruction) ([]naming.InstanceName, map[naming.InstanceName][]string, []*state.TaskSet, error) {
 	expectOneSnap := len(inst.Snaps) == 1
 	opts := snapstate.Options{
 		UserID:        inst.userID,
@@ -963,8 +962,8 @@ func installationTaskSets(ctx context.Context, st *state.State, inst *snapInstru
 		revOpts = *inst.revnoOpts()
 	}
 
-	installedSnaps := make([]string, 0, len(inst.Snaps))
-	installedComponents := make(map[string][]string)
+	installedSnaps := make([]naming.InstanceName, 0, len(inst.Snaps))
+	installedComponents := make(map[naming.InstanceName][]string)
 	alreadyInstalledComponents := make(map[string][]string)
 
 	var (
@@ -973,7 +972,7 @@ func installationTaskSets(ctx context.Context, st *state.State, inst *snapInstru
 	)
 	for _, name := range inst.Snaps {
 		var snapst snapstate.SnapState
-		if err := snapstate.Get(st, naming.InstanceName(name), &snapst); err != nil && !errors.Is(err, state.ErrNoState) {
+		if err := snapstate.Get(st, name, &snapst); err != nil && !errors.Is(err, state.ErrNoState) {
 			return nil, nil, nil, err
 		}
 
@@ -982,7 +981,7 @@ func installationTaskSets(ctx context.Context, st *state.State, inst *snapInstru
 		if !snapst.IsInstalled() {
 			installedSnaps = append(installedSnaps, name)
 			snaps = append(snaps, snapstate.StoreSnap{
-				InstanceName: naming.InstanceName(name),
+				InstanceName: name,
 				Components:   comps,
 				RevOpts:      revOpts,
 			})
@@ -998,7 +997,7 @@ func installationTaskSets(ctx context.Context, st *state.State, inst *snapInstru
 			var compsToInstall []string
 			var alreadyInstalled []string
 			for _, comp := range comps {
-				if snapst.CurrentComponentSideInfo(naming.NewComponentRef(naming.InstanceName(name).SnapName(), comp)) == nil {
+				if snapst.CurrentComponentSideInfo(naming.NewComponentRef(name.SnapName(), comp)) == nil {
 					compsToInstall = append(compsToInstall, comp)
 				} else {
 					alreadyInstalled = append(alreadyInstalled, comp)
@@ -1006,7 +1005,7 @@ func installationTaskSets(ctx context.Context, st *state.State, inst *snapInstru
 			}
 
 			if len(alreadyInstalled) > 0 {
-				alreadyInstalledComponents[name] = alreadyInstalled
+				alreadyInstalledComponents[name.String()] = alreadyInstalled
 			}
 
 			if len(compsToInstall) > 0 {
@@ -1029,7 +1028,7 @@ func installationTaskSets(ctx context.Context, st *state.State, inst *snapInstru
 	// already installed
 	if len(snaps) == 0 {
 		if len(tss) == 0 {
-			return nil, nil, nil, snap.NewAlreadyInstalledError(inst.Snaps, alreadyInstalledComponents)
+			return nil, nil, nil, snap.NewAlreadyInstalledError(instanceNamesToStringsTODORemove(inst.Snaps), alreadyInstalledComponents)
 		}
 		// we don't need to construct the AlreadyInstalledError when at
 		// at least one of the snaps/components are not already installed
@@ -1088,7 +1087,7 @@ func snapUpdateMany(ctx context.Context, inst *snapInstruction, st *state.State)
 	updates := make([]snapstate.StoreUpdate, 0, len(inst.Snaps))
 	for _, name := range inst.Snaps {
 		updates = append(updates, snapstate.StoreUpdate{
-			InstanceName:         naming.InstanceName(name),
+			InstanceName:         name,
 			AdditionalComponents: inst.CompsForSnaps[name],
 		})
 	}
@@ -1129,14 +1128,14 @@ func snapUpdateMany(ctx context.Context, inst *snapInstruction, st *state.State)
 			msg = i18n.G("Refresh all snaps: no updates")
 		}
 	case 1:
-		msg = installRefreshMessage(updated[0], inst)
+		msg = installRefreshMessage(naming.InstanceName(updated[0]), inst)
 	default:
-		msg = multiInstallRefreshMessage(updated, inst)
+		msg = multiInstallRefreshMessage(stringsToInstanceNamesTODORemove(updated), inst)
 	}
 
 	return &snapInstructionResult{
 		Summary:  msg,
-		Affected: updated,
+		Affected: stringsToInstanceNamesTODORemove(updated),
 		Tasksets: tasksets,
 	}, nil
 }
@@ -1182,7 +1181,7 @@ func snapEnforceValidationSets(ctx context.Context, inst *snapInstruction, st *s
 
 	return &snapInstructionResult{
 		Summary:  summary,
-		Affected: affected,
+		Affected: stringsToInstanceNamesTODORemove(affected),
 		Tasksets: tss,
 	}, nil
 }
@@ -1238,7 +1237,7 @@ func snapRemoveMany(_ context.Context, inst *snapInstruction, st *state.State) (
 
 	var compsTaskSets, snapsTaskSets []*state.TaskSet
 	var removedSnaps []string
-	var removedComponents map[string][]string
+	var removedComponents map[naming.InstanceName][]string
 	var snapsMsg, compsMsg string
 	var err error
 	if len(inst.CompsForSnaps) > 0 {
@@ -1255,7 +1254,7 @@ func snapRemoveMany(_ context.Context, inst *snapInstruction, st *state.State) (
 	}
 	if len(inst.Snaps) > 0 {
 		flags := &snapstate.RemoveFlags{Purge: inst.Purge, Terminate: inst.Terminate}
-		removedSnaps, snapsTaskSets, err = snapstateRemoveMany(st, inst.Snaps, flags)
+		removedSnaps, snapsTaskSets, err = snapstateRemoveMany(st, instanceNamesToStringsTODORemove(inst.Snaps), flags)
 		if err != nil {
 			return nil, err
 		}
@@ -1282,7 +1281,7 @@ func snapRemoveMany(_ context.Context, inst *snapInstruction, st *state.State) (
 	}
 	return &snapInstructionResult{
 		Summary:            msg,
-		Affected:           removedSnaps,
+		Affected:           stringsToInstanceNamesTODORemove(removedSnaps),
 		AffectedComponents: removedComponents,
 		Tasksets:           tasksets,
 	}, nil
@@ -1384,7 +1383,7 @@ func snapHoldMany(_ context.Context, inst *snapInstruction, st *state.State) (re
 		msg = i18n.G("Hold auto-refreshes for all snaps")
 	} else {
 		holdLevel := inst.holdLevel()
-		if err := snapstateHoldRefreshesBySystem(st, holdLevel, inst.Time, inst.Snaps); err != nil {
+		if err := snapstateHoldRefreshesBySystem(st, holdLevel, inst.Time, instanceNamesToStringsTODORemove(inst.Snaps)); err != nil {
 			return nil, err
 		}
 		msgFmt := i18n.G("Hold general refreshes for %s")
@@ -1415,7 +1414,7 @@ func snapUnholdMany(_ context.Context, inst *snapInstruction, st *state.State) (
 		tss = []*state.TaskSet{ts}
 		msg = i18n.G("Remove auto-refresh hold on all snaps")
 	} else {
-		if err := snapstateProceedWithRefresh(st, "system", inst.Snaps); err != nil {
+		if err := snapstateProceedWithRefresh(st, "system", instanceNamesToStringsTODORemove(inst.Snaps)); err != nil {
 			return nil, err
 		}
 
