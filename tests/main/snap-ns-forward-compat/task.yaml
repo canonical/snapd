@@ -54,6 +54,7 @@ execute: |
     SNAPD_DEBUG=1 "${TEST_SNAP}.cmd" test -f /this-is-our-rootfs
 
     # Keep the namespace in use so the connection updates it in place.
+    # shellcheck disable=SC2016
     "${TEST_SNAP}.cmd" sh -c 'touch "$SNAP_DATA/running"; exec sleep 3600' &
     running_pid=$!
     trap 'kill '"$running_pid"' 2>/dev/null || true' EXIT
