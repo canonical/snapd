@@ -52,7 +52,7 @@ func (s *grubAssetsTestSuite) SetUpTest(c *C) {
 		{FirstEdition: 3, Snippet: []byte("console=ttyS0,115200n8 console=tty1 panic=-1")},
 	}
 	s.AddCleanup(assets.MockSnippetsForEdition("grub.cfg:static-cmdline", snippets))
-	s.AddCleanup(assets.MockSnippetsForEdition("grub-recovery.cfg:static-cmdline", snippets))
+	s.AddCleanup(assets.MockSnippetsForEdition("grub-recovery.cfg:static-cmdline", snippets[:1]))
 }
 
 func (s *grubAssetsTestSuite) testGrubConfigContains(c *C, name string, edition int, keys ...string) {
@@ -76,15 +76,19 @@ func (s *grubAssetsTestSuite) TestGrubConf(c *C) {
 }
 
 func (s *grubAssetsTestSuite) TestGrubRecoveryConf(c *C) {
-	s.testGrubConfigContains(c, "grub-recovery.cfg", 2,
+	s.testGrubConfigContains(c, "grub-recovery.cfg", 3,
 		"snapd_recovery_mode",
 		"snapd_recovery_system",
+		`if [ "$snapd_seed_boot" != "1" ]; then`,
+		`elif [ "$snapd_seed_boot" = "1" -a "$snapd_recovery_mode" = "run" -a -n "$snapd_recovery_system" ]; then`,
+		"if save_env snapd_try_recovery_system; then",
+		"snapd_recovery_system=$run_label snapd_run_system_status=$run_status",
 		"set snapd_static_cmdline_args='console=ttyS0 console=tty1 panic=-1'",
 	)
 }
 
 func (s *grubAssetsTestSuite) TestGrubRecoveryHybridConf(c *C) {
-	s.testGrubConfigContains(c, "grub-recovery-hybrid.cfg", 2,
+	s.testGrubConfigContains(c, "grub-recovery-hybrid.cfg", 3,
 		`menuentry "Continue to run mode"`,
 		`menuentry 'UEFI Firmware Settings'`,
 		`if [ "$snapd_recovery_mode" != "run" ]; then`,
@@ -96,6 +100,8 @@ func (s *grubAssetsTestSuite) TestGrubRecoveryHybridConf(c *C) {
 	c.Check(config, Not(testutil.Contains), `menuentry "Install using`)
 	c.Check(config, Not(testutil.Contains), `menuentry "Factory reset using`)
 	c.Check(config, testutil.Contains, `chainloader (loop)/kernel.efi snapd_recovery_mode=$3 snapd_recovery_system=$4`)
+	// hybrid systems do not support direct run boots from a seed yet
+	c.Check(config, Not(testutil.Contains), "snapd_seed_boot")
 }
 
 func (s *grubAssetsTestSuite) TestGrubCmdlineSnippetEditions(c *C) {
@@ -148,7 +154,7 @@ func (s *grubAssetsTestSuite) TestGrubCmdlineSnippetCrossCheck(c *C) {
 			pattern: "set snapd_static_cmdline_args='%s'\n",
 		},
 		{
-			asset: "grub-recovery.cfg", snippet: "grub-recovery.cfg:static-cmdline", edition: 2,
+			asset: "grub-recovery.cfg", snippet: "grub-recovery.cfg:static-cmdline", edition: 3,
 			content: []byte("console=ttyS0 console=tty1 panic=-1"),
 			pattern: "set snapd_static_cmdline_args='%s'\n",
 		},
