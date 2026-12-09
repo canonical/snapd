@@ -34,8 +34,9 @@ import (
 	snapchannel "github.com/snapcore/snapd/snap/channel"
 )
 
-// Errors reported by [Resolve]. They are wrapped, so callers must test them
-// with [errors.Is] rather than by comparison.
+// Errors from track resolution. Exported errors are reported by [Resolve]
+// and are wrapped, so callers must test them with [errors.Is] rather than
+// by comparison.
 var (
 	// ErrNotApplicable indicates that track policy does not apply to the
 	// model. [Resolve] returns it for classic and hybrid classic models, for
@@ -49,6 +50,9 @@ var (
 	// track is neither a key nor a target of its map. Callers pass the
 	// channel through unchanged.
 	ErrNoTrack = errors.New("cannot find Ubuntu Core track")
+	// errEmptyMap means the map has no pairs. [Resolve] returns the original
+	// channel instead of this error.
+	errEmptyMap = errors.New("cannot resolve an empty Ubuntu Core track map")
 )
 
 // Resolve remaps the planned store channel for model, keeping its risk and
@@ -78,11 +82,12 @@ func Resolve(model *asserts.Model, channel string, tracks snap.UbuntuCoreTracks)
 	if err != nil {
 		return "", err
 	}
-	if len(tracks) == 0 {
-		return channel, nil
-	}
 
 	ucTrack, err := resolveUCTrack(tracks, bootBase, inputTrack)
+	// An empty or omitted map has no pairs, so the channel does not transition.
+	if errors.Is(err, errEmptyMap) {
+		return channel, nil
+	}
 	if err != nil {
 		return "", err
 	}
@@ -95,7 +100,12 @@ func Resolve(model *asserts.Model, channel string, tracks snap.UbuntuCoreTracks)
 // resolveUCTrack looks up the target track for bootBase and inputTrack in
 // tracks. bootBase is the Ubuntu Core version taken from the model, matched
 // against the plain number keys of [snap.UbuntuCoreTracks] ("18", "20", ...).
+// An empty or omitted map has no pairs and returns [errEmptyMap].
+// A non-empty map with no entry for the boot base returns [ErrBootBaseNotCovered].
 func resolveUCTrack(tracks snap.UbuntuCoreTracks, bootBase int, inputTrack string) (string, error) {
+	if len(tracks) == 0 {
+		return "", errEmptyMap
+	}
 	baseTrackMap, ok := tracks[strconv.Itoa(bootBase)]
 	if !ok {
 		return "", fmt.Errorf("%w %d", ErrBootBaseNotCovered, bootBase)
