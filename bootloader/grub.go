@@ -419,8 +419,20 @@ func (g *grub) assetName() string {
 	return "grub.cfg"
 }
 
+func (g *grub) sourceAssetName() string {
+	if g.recovery {
+		if g.hybrid {
+			return "grub-recovery-hybrid.cfg"
+		}
+
+		return "grub-recovery.cfg"
+	}
+
+	return "grub.cfg"
+}
+
 func (g *grub) defaultCommandLineForEdition(edition uint) string {
-	return staticCommandLineForGrubAssetEdition(g.assetName(), edition)
+	return staticCommandLineForGrubAssetEdition(g.sourceAssetName(), edition)
 }
 
 func editionFromDiskConfigAssetFallback(bootConfig string) (uint, error) {
