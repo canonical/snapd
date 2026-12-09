@@ -42,11 +42,11 @@ var (
 	// model. [Resolve] returns it for classic and hybrid classic models, for
 	// a boot base that is not a coreXX snap, and for Ubuntu Core 16.
 	ErrNotApplicable = errors.New("cannot use Ubuntu Core tracks")
-	// ErrBootBaseNotCovered indicates that the model's boot base has no
-	// entry in the map yet. Callers pass the channel through unchanged: no
-	// restriction applies until the boot base is onboarded.
-	ErrBootBaseNotCovered = errors.New("cannot find Ubuntu Core track map for boot base")
-	// ErrNoTrack indicates that the boot base is covered but the input
+	// ErrBootBaseVersionNotCovered indicates that the model's boot base
+	// version has no entry in the map yet. Callers pass the channel through
+	// unchanged: no restriction applies until the boot base version is onboarded.
+	ErrBootBaseVersionNotCovered = errors.New("cannot find Ubuntu Core track map for boot base version")
+	// ErrNoTrack indicates that the boot base version is covered but the input
 	// track is neither a key nor a target of its map. Callers pass the
 	// channel through unchanged.
 	ErrNoTrack = errors.New("cannot find Ubuntu Core track")
@@ -61,9 +61,9 @@ var (
 // [snap.Info.UbuntuCoreTracks] of the snapd snap being planned. An empty or
 // nil map is valid and does not transition: the channel is returned unchanged.
 //
-// It fails with [ErrNotApplicable], [ErrBootBaseNotCovered] or [ErrNoTrack]
-// when policy cannot be applied. [ErrBootBaseNotCovered] is only for a
-// non-empty map that has no entry for the model's boot base.
+// It fails with [ErrNotApplicable], [ErrBootBaseVersionNotCovered] or [ErrNoTrack]
+// when policy cannot be applied. [ErrBootBaseVersionNotCovered] is only for a
+// non-empty map that has no entry for the model's boot base version.
 func Resolve(model *asserts.Model, channel string, tracks snap.UbuntuCoreTracks) (string, error) {
 	if model == nil {
 		return "", errors.New("internal error: cannot use nil model")
@@ -78,12 +78,12 @@ func Resolve(model *asserts.Model, channel string, tracks snap.UbuntuCoreTracks)
 		inputTrack = "latest"
 	}
 
-	bootBase, err := systemBootBaseApplicable(model)
+	bootBaseVersion, err := systemBootBaseVersion(model)
 	if err != nil {
 		return "", err
 	}
 
-	ucTrack, err := resolveUCTrack(tracks, bootBase, inputTrack)
+	ucTrack, err := resolveUCTrack(tracks, bootBaseVersion, inputTrack)
 	// An empty or omitted map has no pairs, so the channel does not transition.
 	if errors.Is(err, errEmptyMap) {
 		return channel, nil
@@ -97,27 +97,27 @@ func Resolve(model *asserts.Model, channel string, tracks snap.UbuntuCoreTracks)
 	return parsed.Clean().String(), nil
 }
 
-// resolveUCTrack looks up the target track for bootBase and inputTrack in
-// tracks. bootBase is the Ubuntu Core version taken from the model, matched
-// against the plain number keys of [snap.UbuntuCoreTracks] ("18", "20", ...).
+// resolveUCTrack looks up the target track for bootBaseVersion and inputTrack
+// in tracks. bootBaseVersion is taken from the model, matched against the
+// plain number keys of [snap.UbuntuCoreTracks] ("18", "20", ...).
 // An empty or omitted map has no pairs and returns [errEmptyMap].
-// A non-empty map with no entry for the boot base returns [ErrBootBaseNotCovered].
-func resolveUCTrack(tracks snap.UbuntuCoreTracks, bootBase int, inputTrack string) (string, error) {
+// A non-empty map with no entry for the boot base version returns [ErrBootBaseVersionNotCovered].
+func resolveUCTrack(tracks snap.UbuntuCoreTracks, bootBaseVersion int, inputTrack string) (string, error) {
 	if len(tracks) == 0 {
 		return "", errEmptyMap
 	}
-	baseTrackMap, ok := tracks[strconv.Itoa(bootBase)]
+	baseTrackMap, ok := tracks[strconv.Itoa(bootBaseVersion)]
 	if !ok {
-		return "", fmt.Errorf("%w %d", ErrBootBaseNotCovered, bootBase)
+		return "", fmt.Errorf("%w %d", ErrBootBaseVersionNotCovered, bootBaseVersion)
 	}
 	ucTrack, found := lookupUCTrack(baseTrackMap, inputTrack)
 	if !found {
-		return "", fmt.Errorf("%w %s for boot base %d", ErrNoTrack, inputTrack, bootBase)
+		return "", fmt.Errorf("%w %s for boot base version %d", ErrNoTrack, inputTrack, bootBaseVersion)
 	}
 	return ucTrack, nil
 }
 
-// lookupUCTrack applies one boot base's pairs to inputTrack.
+// lookupUCTrack applies one boot base version's pairs to inputTrack.
 // A map key is the track that moves, so latest moves to 18. A name that is
 // already a target stays, so a later refresh does not move again.
 func lookupUCTrack(baseTrackMap map[string]string, inputTrack string) (string, bool) {
@@ -132,11 +132,11 @@ func lookupUCTrack(baseTrackMap map[string]string, inputTrack string) (string, b
 	return "", false
 }
 
-// systemBootBaseApplicable returns the boot base version to consult for
+// systemBootBaseVersion returns the boot base version to consult for
 // track policy, as reported by [asserts.Model.BaseCoreVersion]. It fails with
 // [ErrNotApplicable] when the model's system type or boot base puts it out of
 // scope.
-func systemBootBaseApplicable(model *asserts.Model) (int, error) {
+func systemBootBaseVersion(model *asserts.Model) (int, error) {
 	if model.Classic() {
 		if model.HybridClassic() {
 			return 0, fmt.Errorf("%w on a hybrid classic system", ErrNotApplicable)
@@ -144,15 +144,15 @@ func systemBootBaseApplicable(model *asserts.Model) (int, error) {
 		return 0, fmt.Errorf("%w on a classic system", ErrNotApplicable)
 	}
 
-	bootBase, err := model.BaseCoreVersion()
+	bootBaseVersion, err := model.BaseCoreVersion()
 	// An error means the model base could not be read as a coreXX snap.
 	if err != nil {
 		return 0, fmt.Errorf("%w: %q is not a core boot base", ErrNotApplicable, model.Base())
 	}
 	// UC16 uses the core snap as both base and snapd, so there is no
 	// separate snapd snap to apply track policy to.
-	if bootBase == 16 {
+	if bootBaseVersion == 16 {
 		return 0, fmt.Errorf("%w: unsupported Ubuntu Core 16 model", ErrNotApplicable)
 	}
-	return bootBase, nil
+	return bootBaseVersion, nil
 }

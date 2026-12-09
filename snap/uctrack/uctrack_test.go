@@ -46,12 +46,12 @@ func (s *ucSuite) SetUpTest(c *C) {
 	s.brands.Register("my-brand", brandKey, nil)
 }
 
-// tracks18 onboards boot base 18, as a full onboard would.
+// tracks18 onboards boot base version 18, as a full onboard would.
 var tracks18 = snap.UbuntuCoreTracks{
 	"18": {"latest": "18", "fips-updates": "18-fips"},
 }
 
-// tracks18Latest onboards boot base 18 for the latest track only.
+// tracks18Latest onboards boot base version 18 for the latest track only.
 var tracks18Latest = snap.UbuntuCoreTracks{
 	"18": {"latest": "18"},
 }
@@ -155,14 +155,14 @@ func (s *ucSuite) TestResolveUC18Identity(c *C) {
 	}
 }
 
-func (s *ucSuite) TestResolveUncoveredBootBaseErrors(c *C) {
+func (s *ucSuite) TestResolveUncoveredBootBaseVersionErrors(c *C) {
 	// Boot base 22 is not covered (not in the map; 18 is onboarded).
 	model := s.coreModel("core22", "pc=22", "pc-kernel=22")
 
 	for _, channel := range []string{"latest/stable", "22/stable", "stable"} {
 		_, err := uctrack.Resolve(model, channel, tracks18Latest)
-		c.Assert(err, ErrorMatches, `cannot find Ubuntu Core track map for boot base 22`, Commentf("channel %q", channel))
-		c.Check(errors.Is(err, uctrack.ErrBootBaseNotCovered), Equals, true, Commentf("channel %q", channel))
+		c.Assert(err, ErrorMatches, `cannot find Ubuntu Core track map for boot base version 22`, Commentf("channel %q", channel))
+		c.Check(errors.Is(err, uctrack.ErrBootBaseVersionNotCovered), Equals, true, Commentf("channel %q", channel))
 	}
 }
 
@@ -182,9 +182,9 @@ func (s *ucSuite) TestResolveErrors(c *C) {
 	_, err = uctrack.Resolve(uc18, "foo/bar/baz/quux", tracks18Latest)
 	c.Check(err, ErrorMatches, `cannot parse input channel: .*`)
 
-	// Unknown track on a covered boot base errors.
+	// Unknown track on a covered boot base version errors.
 	_, err = uctrack.Resolve(uc18, "20/stable", tracks18Latest)
-	c.Check(err, ErrorMatches, `cannot find Ubuntu Core track 20 for boot base 18`)
+	c.Check(err, ErrorMatches, `cannot find Ubuntu Core track 20 for boot base version 18`)
 	c.Check(errors.Is(err, uctrack.ErrNoTrack), Equals, true)
 }
 

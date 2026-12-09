@@ -559,25 +559,25 @@ func Validate(info *Info) error {
 }
 
 // validateUbuntuCoreTracks checks track maps. A non-empty map is only valid on the
-// snapd snap; an empty or nil map is valid on any type. Boot bases are sorted so
-// the joined error does not depend on map iteration.
+// snapd snap; an empty or nil map is valid on any type. Boot base versions are
+// sorted so the joined error does not depend on map iteration.
 func validateUbuntuCoreTracks(tracks UbuntuCoreTracks, typ Type) error {
 	if len(tracks) != 0 && typ != TypeSnapd {
 		return errSnapdInfoNotSnapd
 	}
-	bootBases := make([]string, 0, len(tracks))
-	for bootBase := range tracks {
-		bootBases = append(bootBases, bootBase)
+	bootBaseVersions := make([]string, 0, len(tracks))
+	for bootBaseVersion := range tracks {
+		bootBaseVersions = append(bootBaseVersions, bootBaseVersion)
 	}
-	sort.Strings(bootBases)
+	sort.Strings(bootBaseVersions)
 
 	var errs []error
-	for _, bootBase := range bootBases {
-		if err := checkBootBaseKey(bootBase); err != nil {
+	for _, bootBaseVersion := range bootBaseVersions {
+		if err := checkBootBaseVersion(bootBaseVersion); err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if err := checkUbuntuCoreTrackRedirects(bootBase, tracks[bootBase]); err != nil {
+		if err := checkUbuntuCoreTrackRedirects(bootBaseVersion, tracks[bootBaseVersion]); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -596,32 +596,32 @@ func validateUbuntuCoreTracks(tracks UbuntuCoreTracks, typ Type) error {
 	}
 }
 
-// checkBootBaseKey checks that bootBase is a plain Ubuntu Core version
-// number, as looked up by uctrack.Resolve. Accepting other spellings would
-// make "018" and "18" two keys that can never both be resolved.
-func checkBootBaseKey(bootBase string) error {
-	if bootBase == "" {
-		return errors.New("empty boot base")
+// checkBootBaseVersion checks that bootBaseVersion is a plain Ubuntu Core
+// version number, as looked up by uctrack.Resolve. Accepting other spellings
+// would make "018" and "18" two keys that can never both be resolved.
+func checkBootBaseVersion(bootBaseVersion string) error {
+	if bootBaseVersion == "" {
+		return errors.New("empty boot base version")
 	}
-	n, err := strconv.Atoi(bootBase)
+	n, err := strconv.Atoi(bootBaseVersion)
 	if err != nil {
-		return fmt.Errorf("cannot parse boot base %q: %v", bootBase, err)
+		return fmt.Errorf("cannot parse boot base version %q: %v", bootBaseVersion, err)
 	}
-	if n <= 0 || strconv.Itoa(n) != bootBase {
-		return fmt.Errorf("boot base %q is not a plain Ubuntu Core version number", bootBase)
+	if n <= 0 || strconv.Itoa(n) != bootBaseVersion {
+		return fmt.Errorf("boot base version %q is not a plain Ubuntu Core version number", bootBaseVersion)
 	}
 	return nil
 }
 
-// checkUbuntuCoreTrackRedirects checks one boot base's pairs. Each pair redirects
-// an input track to a target track, such as latest to 18.
+// checkUbuntuCoreTrackRedirects checks one boot base version's pairs. Each pair
+// redirects an input track to a target track, such as latest to 18.
 //
 // Per-pair rules are checked first. A rule that relates pairs, a repeated
 // target, is reported only once those targets are valid destinations.
-func checkUbuntuCoreTrackRedirects(bootBase string, redirects map[string]string) error {
-	// A boot base that is present has at least one pair.
+func checkUbuntuCoreTrackRedirects(bootBaseVersion string, redirects map[string]string) error {
+	// A boot base version that is present has at least one pair.
 	if len(redirects) == 0 {
-		return fmt.Errorf("empty track map for boot base %s", bootBase)
+		return fmt.Errorf("empty track map for boot base version %s", bootBaseVersion)
 	}
 
 	inputs := make([]string, 0, len(redirects))
@@ -633,35 +633,35 @@ func checkUbuntuCoreTrackRedirects(bootBase string, redirects map[string]string)
 	sort.Strings(inputs)
 
 	// Per-pair rules.
-	prefix := bootBase + "-"
+	prefix := bootBaseVersion + "-"
 	for _, input := range inputs {
 		target := redirects[input]
 		// The input is a track-only name: a track with no risk and no branch,
 		// so 18/stable, stable, and edge are rejected.
 		if !channel.IsVerbatimTrackOnly(input) {
-			return fmt.Errorf("input track %q for boot base %s is not a track-only channel", input, bootBase)
+			return fmt.Errorf("input track %q for boot base version %s is not a track-only channel", input, bootBaseVersion)
 		}
 
 		// The target is a track-only name, so 18/stable, stable, and edge are rejected.
 		if !channel.IsVerbatimTrackOnly(target) {
-			return fmt.Errorf("target track %q for boot base %s is not a track-only channel", target, bootBase)
+			return fmt.Errorf("target track %q for boot base version %s is not a track-only channel", target, bootBaseVersion)
 		}
 
 		// No input may also be a target, such as latest to 18 and 18 to 18-updates.
 		if targets[input] {
-			return fmt.Errorf("track %q for boot base %s is both an input and a target", input, bootBase)
+			return fmt.Errorf("track %q for boot base version %s is both an input and a target", input, bootBaseVersion)
 		}
 
 		// An input must not contain the boot base version. 118 contains 18
 		// without starting with it.
-		if strings.Contains(input, bootBase) {
-			return fmt.Errorf("input track %q for boot base %s must not contain %s", input, bootBase, bootBase)
+		if strings.Contains(input, bootBaseVersion) {
+			return fmt.Errorf("input track %q for boot base version %s must not contain %s", input, bootBaseVersion, bootBaseVersion)
 		}
 
 		// A target must be the boot base version, or that version, a hyphen, and a
 		// non-empty suffix, such as 18 or 18-fips.
-		if target != bootBase && !(strings.HasPrefix(target, prefix) && len(target) > len(prefix)) {
-			return fmt.Errorf("target track %q for boot base %s must be %s or %s- followed by a non-empty suffix", target, bootBase, bootBase, bootBase)
+		if target != bootBaseVersion && !(strings.HasPrefix(target, prefix) && len(target) > len(prefix)) {
+			return fmt.Errorf("target track %q for boot base version %s must be %s or %s- followed by a non-empty suffix", target, bootBaseVersion, bootBaseVersion, bootBaseVersion)
 		}
 	}
 
@@ -671,7 +671,7 @@ func checkUbuntuCoreTrackRedirects(bootBase string, redirects map[string]string)
 		// The same target cannot be used by more than one input. This relates two
 		// pairs, so it is reported only once the targets are valid destinations.
 		if seenTargets[target] {
-			return fmt.Errorf("target track %q for boot base %s is used more than once", target, bootBase)
+			return fmt.Errorf("target track %q for boot base version %s is used more than once", target, bootBaseVersion)
 		}
 		seenTargets[target] = true
 	}

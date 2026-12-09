@@ -2527,7 +2527,7 @@ snapd-info:
     "18":
       latest: "24"
 `))
-	c.Check(err, ErrorMatches, `invalid ubuntu-core-tracks: target track "24" for boot base 18 must be 18 or 18- followed by a non-empty suffix`)
+	c.Check(err, ErrorMatches, `invalid ubuntu-core-tracks: target track "24" for boot base version 18 must be 18 or 18- followed by a non-empty suffix`)
 }
 
 func (s *YamlSuite) TestUnmarshalSnapdInfoRejectedOnApp(c *C) {
