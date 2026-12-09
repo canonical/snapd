@@ -53,6 +53,12 @@ execute: |
     # ("/this-is-our-rootfs" has been created by setup_mount_namespace.sh)
     SNAPD_DEBUG=1 "${TEST_SNAP}.cmd" test -f /this-is-our-rootfs
 
+    # Keep the namespace in use so the connection updates it in place.
+    "${TEST_SNAP}.cmd" sh -c 'touch "$SNAP_DATA/running"; exec sleep 3600' &
+    running_pid=$!
+    trap 'kill '"$running_pid"' 2>/dev/null || true' EXIT
+    retry -n 30 --wait 0.1 test -e "/var/snap/${TEST_SNAP}/x1/running"
+
     # Now add a content snap, and verify that snap-update-ns can handle our
     # tmpfs on "/"
     "$TESTSTOOLS"/snaps-state install-local test-snapd-content-slot
@@ -63,3 +69,5 @@ execute: |
 
     # Check that the content snap has been mounted
     "${TEST_SNAP}.cmd" test -f "/snap/${TEST_SNAP}/x1/import/shared-content"
+    kill "$running_pid"
+    wait "$running_pid" || true
