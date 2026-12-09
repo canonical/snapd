@@ -197,12 +197,12 @@ func (a *bootSnapAssertions) integrityFor(model *asserts.Model, ms *asserts.Mode
 		return nil, err
 	}
 	si := &snap.SideInfo{RealName: ms.Name, SnapID: id, Revision: rev}
-	verified := record.(*asserts.SnapRevision)
+	verifiedRevision := record.(*asserts.SnapRevision)
 	// A signer may be allowed to sign this snap for one store but not ours.
-	if err := snapasserts.CheckRevisionIdentity(ms.Name, si, verified, model, a.verified); err != nil {
+	if err := snapasserts.CheckRevisionIdentity(ms.Name, si, verifiedRevision, model, a.verified); err != nil {
 		return nil, err
 	}
-	params, err := integrity.NewIntegrityDataParamsFromRevision(verified)
+	params, err := integrity.NewIntegrityDataParamsFromRevision(verifiedRevision)
 	if errors.Is(err, integrity.ErrNoIntegrityDataFoundInRevision) {
 		// Currently integrity data are not enforced therefore errors returned
 		// when integrity data are not found for a snap revision are ignored.
