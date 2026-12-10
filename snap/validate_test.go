@@ -284,6 +284,28 @@ func (s *ValidateSuite) TestValidateAppSocketsPkcs11SlotSocket(c *C) {
 	c.Assert(ValidateApp(app), IsNil)
 }
 
+func (s *ValidateSuite) TestValidateAppSocketsPkcs11SlotSocketNotClean(c *C) {
+	// the socket is clean, the slot's socket is the same path written
+	// differently: the pkcs11 interface refuses such a slot, but until it
+	// checks the slot the socket validates as for the clean path
+	for _, slotSocket := range []string{
+		"/run/p11-kit//optee-slot-0",
+		"/run/p11-kit/./optee-slot-0",
+		"/run/p11-kit/optee-slot-0/",
+	} {
+		app := createSampleApp()
+		app.Slots = map[string]*SlotInfo{
+			"pkcs11-optee-slot-0": {
+				Name:      "pkcs11-optee-slot-0",
+				Interface: "pkcs11",
+				Attrs:     map[string]any{"pkcs11-socket": slotSocket},
+			},
+		}
+		app.Sockets["sock"].ListenStream = "/run/p11-kit/optee-slot-0"
+		c.Check(ValidateApp(app), IsNil, Commentf("%s", slotSocket))
+	}
+}
+
 func (s *ValidateSuite) TestValidateAppSocketsPkcs11SlotSocketFromYaml(c *C) {
 	info, err := InfoFromSnapYaml([]byte(`name: foo
 version: 1.0
@@ -334,6 +356,12 @@ func (s *ValidateSuite) TestValidateAppSocketsPkcs11SlotSocketInvalid(c *C) {
 		{"pkcs11", "/run/optee-slot-0", "/run/optee-slot-0", SystemDaemon},
 		// only for system daemons
 		{"pkcs11", "/run/p11-kit/optee-slot-0", "/run/p11-kit/optee-slot-0", UserDaemon},
+		// only a literal socket name: the socket unit would expand snap
+		// variables and systemd specifiers, moving it out of /run/p11-kit
+		{"pkcs11", "/run/p11-kit/key$SNAP_DATA", "/run/p11-kit/key$SNAP_DATA", SystemDaemon},
+		{"pkcs11", "/run/p11-kit/$SNAP_COMMON", "/run/p11-kit/$SNAP_COMMON", SystemDaemon},
+		{"pkcs11", "/run/p11-kit/key%h", "/run/p11-kit/key%h", SystemDaemon},
+		{"pkcs11", "/run/p11-kit/.optee-slot-0", "/run/p11-kit/.optee-slot-0", SystemDaemon},
 	} {
 		app := createSampleApp()
 		app.DaemonScope = t.scope
