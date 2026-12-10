@@ -317,6 +317,180 @@ func (s *snapmgrTestSuite) TestInstallComponentPath(c *C) {
 	s.testInstallComponentPath(c, testInstallComponentPathOpts{})
 }
 
+func (s *snapmgrTestSuite) TestInstallComponentPaths(c *C) {
+	s.testInstallComponentPaths(c, client.TransactionPerSnap)
+}
+
+func (s *snapmgrTestSuite) TestInstallComponentPathsTransactionAllSnaps(c *C) {
+	s.testInstallComponentPaths(c, client.TransactionAllSnaps)
+}
+
+func (s *snapmgrTestSuite) TestInstallComponentPathsRun(c *C) {
+	s.testInstallComponentPathsRun(c, false)
+}
+
+func (s *snapmgrTestSuite) TestInstallComponentPathsUndo(c *C) {
+	s.testInstallComponentPathsRun(c, true)
+}
+
+func (s *snapmgrTestSuite) testInstallComponentPathsRun(c *C, fail bool) {
+	info := createTestSnapInfoForComponents(c, "mysnap", snap.R(1), map[string]string{
+		"one": "test", "two": "test", "existing": "test",
+	})
+	var components []snapstate.PathComponent
+	infos := make(map[string]*snap.ComponentInfo)
+	for _, name := range []string{"one", "two"} {
+		ci, path := createTestComponent(c, "mysnap", name, info)
+		infos[name] = ci
+		components = append(components, snapstate.PathComponent{
+			SideInfo: snap.NewComponentSideInfo(naming.NewComponentRef("mysnap", name), snap.R(33)),
+			Path:     path,
+		})
+	}
+	s.AddCleanup(snapstate.MockReadComponentInfo(func(_ string, _ *snap.Info, csi *snap.ComponentSideInfo) (*snap.ComponentInfo, error) {
+		return infos[csi.Component.ComponentName], nil
+	}))
+
+	s.state.Lock()
+	defer s.state.Unlock()
+	existing := naming.NewComponentRef("mysnap", "existing")
+	setStateWithOneComponent(s.state, "mysnap", snap.R(1), "existing", snap.R(1))
+	tss, err := snapstate.InstallComponentPaths(s.state, components, info, snapstate.Options{
+		Flags: snapstate.Flags{Transaction: client.TransactionPerSnap},
+	})
+	c.Assert(err, IsNil)
+	chg := s.state.NewChange("install-component", "install local components")
+	for _, ts := range tss {
+		chg.AddAll(ts)
+	}
+	if fail {
+		errorTask := s.state.NewTask("error-trigger", "fail after both components are installed")
+		for _, ts := range tss {
+			errorTask.WaitAll(ts)
+		}
+		errorTask.JoinLane(tss[0].Tasks()[0].Lanes()[0])
+		chg.AddTask(errorTask)
+	}
+	s.settle(c)
+	c.Check(chg.IsReady(), Equals, true)
+	if fail {
+		c.Assert(chg.Err(), ErrorMatches, "(?s).*error out.*")
+		c.Check(tss[2].Tasks()[0].Status(), Equals, state.UndoneStatus)
+	} else {
+		c.Assert(chg.Err(), IsNil)
+	}
+	var snapst snapstate.SnapState
+	c.Assert(snapstate.Get(s.state, "mysnap", &snapst), IsNil)
+	c.Check(snapst.IsComponentInCurrentSeq(existing), Equals, true)
+	for _, comp := range components {
+		c.Check(snapst.IsComponentInCurrentSeq(comp.SideInfo.Component), Equals, !fail)
+	}
+}
+
+func (s *snapmgrTestSuite) TestInstallComponentPathsUnasserted(c *C) {
+	info := createTestSnapInfoForComponents(c, "mysnap", snap.R(-1), map[string]string{
+		"one": "test", "two": "test",
+	})
+	var components []snapstate.PathComponent
+	var totalSize uint64
+	for _, name := range []string{"one", "two"} {
+		_, path := createTestComponent(c, "mysnap", name, info)
+		fi, err := os.Stat(path)
+		c.Assert(err, IsNil)
+		totalSize += uint64(fi.Size())
+		components = append(components, snapstate.PathComponent{
+			SideInfo: snap.NewComponentSideInfo(naming.NewComponentRef("mysnap", name), snap.Revision{}),
+			Path:     path,
+		})
+	}
+	var requiredSizes []uint64
+	defer snapstate.MockOsutilCheckFreeSpace(func(path string, size uint64) error {
+		requiredSizes = append(requiredSizes, size)
+		return nil
+	})()
+
+	s.state.Lock()
+	defer s.state.Unlock()
+	setStateWithOneSnap(s.state, "mysnap", snap.R(-1))
+	var snapst snapstate.SnapState
+	c.Assert(snapstate.Get(s.state, "mysnap", &snapst), IsNil)
+	snapst.Sequence.Revisions[0].Snap.SnapID = ""
+	snapst.Classic = true
+	snapstate.Set(s.state, "mysnap", &snapst)
+	tr := config.NewTransaction(s.state)
+	tr.Set("core", "disk-reservation.size", "1000")
+	tr.Commit()
+
+	tss, err := snapstate.InstallComponentPaths(s.state, components, info, snapstate.Options{})
+	c.Assert(err, IsNil)
+	c.Check(requiredSizes, DeepEquals, []uint64{totalSize + 1000})
+	chg := s.state.NewChange("install-component", "install unasserted components")
+	for _, ts := range tss {
+		chg.AddAll(ts)
+	}
+	for _, ts := range tss[:2] {
+		verifyComponentInstallTasks(c, compOptIsLocal|compOptIsUnasserted|compOptMultiCompInstall, ts)
+	}
+	snapsup, err := snapstate.TaskSnapSetup(tss[2].Tasks()[0])
+	c.Assert(err, IsNil)
+	c.Check(snapsup.Classic, Equals, true)
+}
+
+func (s *snapmgrTestSuite) testInstallComponentPaths(c *C, transaction client.TransactionType) {
+	info := createTestSnapInfoForComponents(c, "mysnap", snap.R(1), map[string]string{
+		"one": "standard", "two": "kernel-modules",
+	})
+	_, onePath := createTestComponentWithType(c, "mysnap", "one", "standard", info)
+	_, twoPath := createTestComponentWithType(c, "mysnap", "two", "kernel-modules", info)
+	components := []snapstate.PathComponent{
+		{SideInfo: snap.NewComponentSideInfo(naming.NewComponentRef("mysnap", "one"), snap.R(2)), Path: onePath},
+		{SideInfo: snap.NewComponentSideInfo(naming.NewComponentRef("mysnap", "two"), snap.R(3)), Path: twoPath},
+	}
+
+	s.state.Lock()
+	defer s.state.Unlock()
+	setStateWithOneSnap(s.state, "mysnap", snap.R(1))
+
+	tss, err := snapstate.InstallComponentPaths(s.state, components, info, snapstate.Options{
+		Flags: snapstate.Flags{Transaction: transaction},
+	})
+	c.Assert(err, IsNil)
+	c.Assert(tss, HasLen, 3)
+	chg := s.state.NewChange("install-component", "install local components")
+	for _, ts := range tss {
+		chg.AddAll(ts)
+		for _, task := range ts.Tasks() {
+			c.Check(task.Lanes(), DeepEquals, []int{1})
+		}
+	}
+
+	shared := tss[2].Tasks()
+	c.Assert(shared, HasLen, 2)
+	profiles, kmod := shared[0], shared[1]
+	c.Assert(profiles.Kind(), Equals, "setup-profiles")
+	c.Assert(kmod.Kind(), Equals, "prepare-kernel-modules-components")
+	compsups, err := snapstate.ComponentSetupsForTask(profiles)
+	c.Assert(err, IsNil)
+	c.Assert(compsups, HasLen, 2)
+	for i, ts := range tss[:2] {
+		c.Check(compsups[i].CompSideInfo, DeepEquals, components[i].SideInfo)
+		c.Check(compsups[i].CompPath, Equals, components[i].Path)
+		c.Check(compsups[i].RemoveComponentPath, Equals, true)
+		c.Check(compsups[i].MultiComponentInstall, Equals, true)
+		c.Check(tasksWithKind(ts, "setup-profiles"), HasLen, 0)
+		mounts := tasksWithKind(ts, "mount-component")
+		c.Assert(mounts, HasLen, 1)
+		c.Check(profiles.WaitTasks(), testutil.DeepContains, mounts[0])
+		links := tasksWithKind(ts, "link-component")
+		c.Assert(links, HasLen, 1)
+		c.Check(links[0].WaitTasks(), testutil.DeepContains, profiles)
+		hooks := tasksWithKind(ts, "run-hook")
+		c.Assert(hooks, HasLen, 1)
+		c.Check(hooks[0].WaitTasks(), testutil.DeepContains, links[0])
+		c.Check(kmod.WaitTasks(), testutil.DeepContains, hooks[0])
+	}
+}
+
 func (s *snapmgrTestSuite) TestInstallComponentPathUnasserted(c *C) {
 	s.testInstallComponentPath(c, testInstallComponentPathOpts{
 		unasserted: true,
