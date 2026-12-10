@@ -120,6 +120,7 @@ It can be important to know the exact versions of each dependency used to create
 For the snapd snap, all published snap builds are built on Launchpad under a particular entry in [Snap packages for Snappy Developers](https://launchpad.net/~snappy-dev/+snaps). For example:
 
 - The `latest/edge` channel is built from [snapd-master](https://launchpad.net/~snappy-dev/+snap/snapd-master)
+- The `fips-updates/latest/edge` channel is built from [fips](https://github.com/canonical/snapd/tree/fips)
 - Particular snapd releases are built from `release/2.XY` git branches, for example the [snapd 2.78 snap](https://launchpad.net/~snappy-dev/+snap/snapd-2.78)
 
 For each snap package in the list, there is "Latest builds" list which shows the snapd snap builds for each architecture.
