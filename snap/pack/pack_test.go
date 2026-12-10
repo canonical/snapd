@@ -150,7 +150,7 @@ snapd-info:
       latest: "18/stable"
 `)
 	_, err := pack.Pack(sourceDir, pack.Defaults)
-	c.Assert(err, ErrorMatches, `invalid ubuntu-core-tracks: target track "18/stable" for boot base 18 is not a track-only channel`)
+	c.Assert(err, ErrorMatches, `invalid ubuntu-core-tracks: target track "18/stable" for boot base version 18 is not a track-only channel`)
 }
 
 func (s *packSuite) TestPackSnapdInfoOnAppFails(c *C) {

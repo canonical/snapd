@@ -447,7 +447,7 @@ func bootChains(modeenv *Modeenv, method device.SealingMethod) (BootChains, erro
 	if requiresBootLoaders {
 		cmdlines, err = kernelCommandLinesForResealWithFallback(modeenv)
 		if err != nil {
-			return BootChains{}, err
+			return BootChains{}, fmt.Errorf("cannot determine kernel command lines for reseal: %w", err)
 		}
 	}
 
@@ -583,7 +583,7 @@ func recoveryBootChainsForSystemsWithoutTrustedAssets(systems []string, modesFor
 func recoveryBootChainsForSystemsWithTrustedAssets(systems []string, modesForSystems map[string][]string, trbl bootloader.TrustedAssetsBootloader, modeenv *Modeenv, includeTryModel bool, seedDir string) (chains []BootChain, err error) {
 	trustedAssets, err := trbl.TrustedAssets()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cannot get trusted assets: %w", err)
 	}
 
 	chainsForModel := func(model secboot.ModelForSealing) error {
@@ -635,7 +635,7 @@ func recoveryBootChainsForSystemsWithTrustedAssets(systems []string, modesForSys
 
 			recoveryBootChains, err := trbl.RecoveryBootChains(seedKernel.Path)
 			if err != nil {
-				return err
+				return fmt.Errorf("cannot get recovery boot chains for kernel %q: %w", seedKernel.Path, err)
 			}
 
 			foundChain := false
@@ -644,7 +644,7 @@ func recoveryBootChainsForSystemsWithTrustedAssets(systems []string, modesForSys
 			for _, recoveryBootChain := range recoveryBootChains {
 				assetChain, kbf, err := buildBootAssets(recoveryBootChain, modeenv, trustedAssets)
 				if err != nil {
-					return err
+					return fmt.Errorf("cannot build recovery boot assets: %w", err)
 				}
 				if assetChain == nil {
 					// This chain is not used as
@@ -727,14 +727,14 @@ func runModeBootChainsWithTrustedAssets(tbl bootloader.TrustedAssetsBootloader, 
 
 	trustedAssets, err := tbl.TrustedAssets()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cannot get trusted assets: %w", err)
 	}
 
 	chainsForModel := func(model secboot.ModelForSealing) error {
 		for _, k := range modeenv.CurrentKernels {
 			info, err := snap.ParsePlaceInfoFromSnapFileName(k)
 			if err != nil {
-				return err
+				return fmt.Errorf("cannot parse kernel snap %q: %w", k, err)
 			}
 			var kernelPath string
 			if runSnapsDir == "" {
@@ -744,7 +744,7 @@ func runModeBootChainsWithTrustedAssets(tbl bootloader.TrustedAssetsBootloader, 
 			}
 			runModeBootChains, err := tbl.BootChains(bl, kernelPath)
 			if err != nil {
-				return err
+				return fmt.Errorf("cannot get run mode boot chains for kernel %q: %w", kernelPath, err)
 			}
 
 			foundChain := false
@@ -753,7 +753,7 @@ func runModeBootChainsWithTrustedAssets(tbl bootloader.TrustedAssetsBootloader, 
 				// get asset chains
 				assetChain, kbf, err := buildBootAssets(runModeBootChain, modeenv, trustedAssets)
 				if err != nil {
-					return err
+					return fmt.Errorf("cannot build run mode boot assets: %w", err)
 				}
 				if assetChain == nil {
 					// This chain is not used as

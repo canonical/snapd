@@ -114,8 +114,10 @@ setup_snapd_pkgproxy() {
     fi
 
     # Make snapd download through pkgproxy, with a drop-in for its service.
+    # The 00- prefix makes this drop-in sort first, so that any other drop-in
+    # setting SNAPPY_FORCE_API_URL, such as the one for the fake store, wins.
     mkdir -p /etc/systemd/system/snapd.service.d
-    cat <<EOF > /etc/systemd/system/snapd.service.d/pkgproxy.conf
+    cat <<EOF > /etc/systemd/system/snapd.service.d/00-pkgproxy.conf
 [Service]
 Environment=SNAPPY_FORCE_API_URL=$PKGPROXY_URL
 EOF
@@ -123,6 +125,23 @@ EOF
     # Restart snapd to apply it, where snapd is installed.
     systemctl daemon-reload
     systemctl restart snapd.service
+}
+
+setup_apt_pkgproxy() {
+    if [ "${USE_PKGPROXY:-}" != true ] || [ -z "${PKGPROXY_URL:-}" ]; then
+        return
+    elif ! command -v apt-get >/dev/null 2>&1; then
+        echo 'pkgproxyctl setup apt: there is no apt on this machine, nothing to do' >&2
+        return
+    else
+        # Only where there is apt: elsewhere there is nothing to set up.
+        [ "$(id -u)" = 0 ] || echo 'pkgproxyctl setup apt: run this as root, e.g. by piping it to sudo sh' >&2
+        # Make apt download packages through pkgproxy.
+        mkdir -p /etc/apt/apt.conf.d &&
+        echo "Acquire::http::Proxy \"$PKGPROXY_URL\";" > /etc/apt/apt.conf.d/99pkgproxy &&
+        # An apt older than 3.1.3 can hang while pkgproxy is offline: make it retry at once.
+        if dpkg --compare-versions "$(dpkg-query -W -f='${Version}' apt)" lt 3.1.3; then echo 'Acquire::Retries::Delay "false";' >> /etc/apt/apt.conf.d/99pkgproxy; fi
+    fi
 }
 
 setup_system_proxy() {
@@ -596,6 +615,8 @@ prepare_classic() {
     setup_snapd_proxy false
     setup_snapd_pkgproxy
 
+    setup_systemd_snapd_overrides
+
     build_dir="$SNAPD_WORK_DIR/snapd_snap_for_classic"
     rm -rf "$build_dir"
     mkdir -p "$build_dir"
@@ -611,8 +632,6 @@ prepare_classic() {
         echo "ensure it has been correctly built (wipe snapcraft containers and rebuild)"
         exit 1
     fi
-
-    setup_systemd_snapd_overrides
 
     if [ "$REMOTE_STORE" = staging ]; then
         # reset seeding data that is likely tainted with production keys

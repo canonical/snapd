@@ -61,6 +61,7 @@ import (
 	"github.com/snapcore/snapd/overlord/state"
 	"github.com/snapcore/snapd/overlord/swfeats/swfeatstest"
 	"github.com/snapcore/snapd/release"
+	"github.com/snapcore/snapd/sandbox/apparmor"
 	seccomp_compiler "github.com/snapcore/snapd/sandbox/seccomp"
 	"github.com/snapcore/snapd/snap"
 	"github.com/snapcore/snapd/snap/naming"
@@ -5835,6 +5836,8 @@ func (s *interfaceManagerSuite) TestConnectSetsUpSecurity(c *C) {
 	c.Assert(s.secBackend.RemoveCalls, HasLen, 0)
 	c.Check(s.secBackend.SetupCalls[0].AppSet.InstanceName().String(), Equals, "producer")
 	c.Check(s.secBackend.SetupCalls[1].AppSet.InstanceName().String(), Equals, "consumer")
+	c.Check(s.secBackend.SetupCalls[0].SetupContext.Reason, Equals, interfaces.SnapSetupReasonSlotConnectionChange)
+	c.Check(s.secBackend.SetupCalls[1].SetupContext.Reason, Equals, interfaces.SnapSetupReasonPlugConnectionChange)
 
 	c.Check(s.secBackend.SetupCalls[0].Options, DeepEquals, interfaces.ConfinementOptions{KernelSnap: "krnl"})
 	c.Check(s.secBackend.SetupCalls[1].Options, DeepEquals, interfaces.ConfinementOptions{KernelSnap: "krnl"})
@@ -5974,9 +5977,55 @@ func (s *interfaceManagerSuite) TestDisconnectSetsUpSecurity(c *C) {
 	c.Assert(s.secBackend.RemoveCalls, HasLen, 0)
 	c.Check(s.secBackend.SetupCalls[0].AppSet.InstanceName().String(), Equals, "consumer")
 	c.Check(s.secBackend.SetupCalls[1].AppSet.InstanceName().String(), Equals, "producer")
+	c.Check(s.secBackend.SetupCalls[0].SetupContext.Reason, Equals, interfaces.SnapSetupReasonPlugConnectionChange)
+	c.Check(s.secBackend.SetupCalls[1].SetupContext.Reason, Equals, interfaces.SnapSetupReasonSlotConnectionChange)
 
 	c.Check(s.secBackend.SetupCalls[0].Options, DeepEquals, interfaces.ConfinementOptions{KernelSnap: "krnl"})
 	c.Check(s.secBackend.SetupCalls[1].Options, DeepEquals, interfaces.ConfinementOptions{KernelSnap: "krnl"})
+}
+
+func (s *interfaceManagerSuite) TestSelfConnectDisconnectSetsUpSecurity(c *C) {
+	s.MockModel(c, nil)
+	s.mockIfaces(&ifacetest.TestInterface{InterfaceName: "interface"})
+	s.mockSnap(c, producerYaml4)
+	_ = s.manager(c)
+
+	var change *state.Change
+	func() {
+		s.state.Lock()
+		defer s.state.Unlock()
+		ts, err := ifacestate.Connect(s.state, "producer", "self", "producer", "slot")
+		c.Assert(err, IsNil)
+		change = s.state.NewChange("connect", "")
+		change.AddAll(ts)
+	}()
+	s.settle(c)
+
+	conn := s.getConnection(c, "producer", "self", "producer", "slot")
+	func() {
+		s.state.Lock()
+		defer s.state.Unlock()
+		c.Assert(change.Err(), IsNil)
+		c.Assert(s.secBackend.SetupCalls, HasLen, 2)
+		for _, call := range s.secBackend.SetupCalls {
+			c.Check(call.SetupContext.Reason, Equals, interfaces.SnapSetupReasonPlugConnectionChange)
+		}
+		s.secBackend.SetupCalls = nil
+
+		ts, err := ifacestate.Disconnect(s.state, conn)
+		c.Assert(err, IsNil)
+		change = s.state.NewChange("disconnect", "")
+		change.AddAll(ts)
+	}()
+	s.settle(c)
+
+	s.state.Lock()
+	defer s.state.Unlock()
+	c.Assert(change.Err(), IsNil)
+	c.Assert(s.secBackend.SetupCalls, HasLen, 2)
+	for _, call := range s.secBackend.SetupCalls {
+		c.Check(call.SetupContext.Reason, Equals, interfaces.SnapSetupReasonPlugConnectionChange)
+	}
 }
 
 func (s *interfaceManagerSuite) TestDisconnectTracksConnectionsInState(c *C) {
@@ -7991,6 +8040,100 @@ func (s *interfaceManagerSuite) TestInitInterfacesRequestsManagerError(c *C) {
 	c.Check(warns[0].String(), Matches, fmt.Sprintf(`cannot start prompting backend: %v; prompting will be inactive until snapd is restarted`, createError))
 }
 
+func (s *interfaceManagerSuite) TestStartUpPreseedAppArmorCheckError(c *C) {
+	errCheck := fmt.Errorf("cannot preseed apparmor profiles: custom assessment")
+	restore := ifacestate.MockPreseedAppArmorCheck(func() error {
+		return errCheck
+	})
+	defer restore()
+
+	mgr, err := ifacestate.Manager(s.state, nil, nil, s.o.TaskRunner(), nil, nil)
+	c.Assert(err, IsNil)
+
+	err = mgr.StartUp()
+	c.Check(err, Equals, errCheck)
+}
+
+func (s *interfaceManagerSuite) TestStartUpPreseedAppArmorCheck(c *C) {
+	// Run the real preseedAppArmorCheck with the level assessed from mocked
+	// kernel and parser features, checking that it only fails while
+	// preseeding with an explicitly provided AppArmor features directory,
+	// and that it rejects a level below partial while accepting partial and
+	// full.
+	requiredKernel := []string{"file"}
+	requiredParser := []string{"unsafe"}
+	preferredKernel := []string{"caps", "dbus", "domain", "file", "mount", "namespaces", "network", "ptrace", "signal"}
+	tests := []struct {
+		name           string
+		preseeding     bool
+		featuresDir    string
+		kernelFeatures []string
+		parserFeatures []string
+		parserError    error
+		expectedErr    string
+	}{
+		{
+			name:       "no features dir while preseeding",
+			preseeding: true,
+		},
+		{
+			name: "no features dir, not preseeding",
+		},
+		{
+			name:           "partial level while preseeding",
+			preseeding:     true,
+			featuresDir:    "/aa-features",
+			kernelFeatures: requiredKernel,
+			parserFeatures: requiredParser,
+		},
+		{
+			name:           "full level while preseeding",
+			preseeding:     true,
+			featuresDir:    "/aa-features",
+			kernelFeatures: preferredKernel,
+			parserFeatures: requiredParser,
+		},
+		{
+			name:           "unusable level while preseeding",
+			preseeding:     true,
+			featuresDir:    "/aa-features",
+			kernelFeatures: requiredKernel,
+			parserFeatures: []string{},
+			expectedErr:    `cannot preseed apparmor profiles: apparmor_parser is available but required parser features are missing: unsafe`,
+		},
+		{
+			name:           "unsupported level while preseeding",
+			preseeding:     true,
+			featuresDir:    "/aa-features",
+			kernelFeatures: requiredKernel,
+			parserError:    os.ErrNotExist,
+			expectedErr:    `cannot preseed apparmor profiles: apparmor_parser not found`,
+		},
+		{
+			name:           "features dir set, not preseeding",
+			featuresDir:    "/aa-features",
+			kernelFeatures: requiredKernel,
+			parserError:    os.ErrNotExist,
+		},
+	}
+	for _, tc := range tests {
+		c.Logf("test case: %q", tc.name)
+		restore := snapdenv.MockPreseeding(tc.preseeding)
+		restoreFeatures := apparmor.MockFeatures(tc.kernelFeatures, nil, tc.parserFeatures, tc.parserError)
+		os.Setenv(snapdenv.EnvPreseedAppArmorFeaturesDir, tc.featuresDir)
+		restoreDir := func() { os.Unsetenv(snapdenv.EnvPreseedAppArmorFeaturesDir) }
+		err := ifacestate.PreseedAppArmorCheck()
+		restoreDir()
+		restoreFeatures()
+		restore()
+		if tc.expectedErr == "" {
+			c.Check(err, IsNil)
+			continue
+		}
+		c.Check(err, ErrorMatches, tc.expectedErr)
+	}
+}
+
 func (s *interfaceManagerSuite) TestShutDownInterfacesRequestsManager(c *C) {
 	shutDownCount := 0
 	restore := ifacestate.MockInterfacesRequestsManagerShutDown(func(m *apparmorprompting.InterfacesRequestsManager) {
@@ -9296,7 +9439,79 @@ func (u *udevMonitorMock) Stop() error {
 	return nil
 }
 
+// enableHotplug turns the experimental hotplug feature on, which the udev
+// monitor serves
+func (s *interfaceManagerSuite) enableHotplug(c *C) {
+	s.state.Lock()
+	defer s.state.Unlock()
+	tr := config.NewTransaction(s.state)
+	c.Assert(tr.Set("core", "experimental.hotplug", true), IsNil)
+	tr.Commit()
+}
+
+// udevMonitorSystem makes a system with a system snap, and counts the udev
+// monitors created
+func (s *interfaceManagerSuite) udevMonitorSystem(c *C) (created *int) {
+	created = new(int)
+	s.state.Lock()
+	snapstate.Set(s.state, "core", &snapstate.SnapState{
+		Active: true,
+		Sequence: snapstatetest.NewSequenceFromSnapSideInfos([]*snap.SideInfo{
+			{RealName: "core", Revision: snap.R(1)},
+		}),
+		Current:  snap.R(1),
+		SnapType: "os",
+	})
+	s.state.Unlock()
+	s.mockSnap(c, coreSnapYaml)
+	s.AddCleanup(ifacestate.MockUDevInitRetryTimeout(0 * time.Second))
+	s.AddCleanup(ifacestate.MockCreateUDevMonitor(func(udevmonitor.DeviceAddedFunc, udevmonitor.DeviceRemovedFunc, udevmonitor.EnumerationDoneFunc) udevmonitor.Interface {
+		*created++
+		return &udevMonitorMock{}
+	}))
+	mgr, err := ifacestate.Manager(s.state, nil, nil, s.o.TaskRunner(), nil, nil)
+	c.Assert(err, IsNil)
+	s.o.AddManager(mgr)
+	c.Assert(s.o.StartUp(), IsNil)
+	return created
+}
+
+// with the hotplug feature off (the default) and no hotplug slots,
+// the udev monitor is not started
+func (s *interfaceManagerSuite) TestUDevMonitorNotStartedWithoutHotplug(c *C) {
+	created := s.udevMonitorSystem(c)
+	for i := 0; i < 5; i++ {
+		c.Assert(s.se.Ensure(), IsNil)
+	}
+	c.Check(*created, Equals, 0)
+
+	// turning the feature on starts it with a later Ensure
+	s.enableHotplug(c)
+	c.Assert(s.se.Ensure(), IsNil)
+	c.Check(*created, Equals, 1)
+	s.se.Stop()
+}
+
+// hotplug slots left from when the feature was on start it, so that the
+// enumeration removes the slots of the devices that are gone
+func (s *interfaceManagerSuite) TestUDevMonitorStartedForHotplugSlotsLeft(c *C) {
+	created := s.udevMonitorSystem(c)
+	s.state.Lock()
+	s.state.Set("hotplug-slots", map[string]any{
+		"hotplugslot": map[string]any{
+			"name":        "hotplugslot",
+			"interface":   "test",
+			"hotplug-key": "1234",
+		}})
+	s.state.Unlock()
+
+	c.Assert(s.se.Ensure(), IsNil)
+	c.Check(*created, Equals, 1)
+	s.se.Stop()
+}
+
 func (s *interfaceManagerSuite) TestUDevMonitorInit(c *C) {
+	s.enableHotplug(c)
 	u := udevMonitorMock{}
 	st := s.state
 	st.Lock()
@@ -9336,6 +9551,7 @@ func (s *interfaceManagerSuite) TestUDevMonitorInit(c *C) {
 }
 
 func (s *interfaceManagerSuite) TestUDevMonitorInitErrors(c *C) {
+	s.enableHotplug(c)
 	u := udevMonitorMock{
 		ConnectError: fmt.Errorf("Connect failed"),
 	}
@@ -9386,6 +9602,7 @@ func (s *interfaceManagerSuite) TestUDevMonitorInitErrors(c *C) {
 }
 
 func (s *interfaceManagerSuite) TestUDevMonitorInitWaitsForCore(c *C) {
+	s.enableHotplug(c)
 	restoreTimeout := ifacestate.MockUDevInitRetryTimeout(0 * time.Second)
 	defer restoreTimeout()
 
@@ -9526,6 +9743,9 @@ func (s *interfaceManagerSuite) TestHotplugConnect(c *C) {
 	s.state.Lock()
 
 	c.Assert(chg.Err(), IsNil)
+	c.Assert(s.secBackend.SetupCalls, HasLen, 2)
+	c.Check(s.secBackend.SetupCalls[0].SetupContext.Reason, Equals, interfaces.SnapSetupReasonSlotConnectionChange)
+	c.Check(s.secBackend.SetupCalls[1].SetupContext.Reason, Equals, interfaces.SnapSetupReasonPlugConnectionChange)
 
 	var conns map[string]any
 	c.Assert(s.state.Get("conns", &conns), IsNil)
@@ -9859,6 +10079,9 @@ func (s *interfaceManagerSuite) TestHotplugDisconnect(c *C) {
 		}
 	}
 	c.Assert(byHotplug, Equals, true)
+	c.Assert(s.secBackend.SetupCalls, HasLen, 2)
+	c.Check(s.secBackend.SetupCalls[0].SetupContext.Reason, Equals, interfaces.SnapSetupReasonPlugConnectionChange)
+	c.Check(s.secBackend.SetupCalls[1].SetupContext.Reason, Equals, interfaces.SnapSetupReasonSlotConnectionChange)
 
 	// hotplug-gone flag on the connection is set
 	var conns map[string]any
@@ -13424,8 +13647,8 @@ func (s *interfaceManagerSuite) testDelayedEffectsSetupProfilesRunThrough(c *C, 
 						// 2 possible scenarios for the consumer, if it was
 						// connected before, it may be possible to delay
 						// effects, but not for new connections
-						c.Check(sctx.Reason, Equals, interfaces.SnapSetupReasonConnectedSlotProviderUpdate)
 						if opts.AlreadyConnected {
+							c.Check(sctx.Reason, Equals, interfaces.SnapSetupReasonConnectedSlotProviderUpdate)
 							c.Check(sctx.CanDelayEffects, Equals, true)
 							c.Check(sctx.DelayEffect, NotNil)
 							if opts.DelayEffects {
@@ -13436,6 +13659,7 @@ func (s *interfaceManagerSuite) testDelayedEffectsSetupProfilesRunThrough(c *C, 
 								})
 							}
 						} else {
+							c.Check(sctx.Reason, Equals, interfaces.SnapSetupReasonPlugConnectionChange)
 							c.Check(sctx.CanDelayEffects, Equals, false)
 							c.Check(sctx.DelayEffect, IsNil)
 						}

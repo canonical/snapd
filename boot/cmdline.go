@@ -395,7 +395,7 @@ func kernelCommandLinesForResealWithFallback(modeenv *Modeenv) (cmdlines []strin
 	gadgetDir := ""
 	cmdline, err := composeCommandLine(currentEdition, ModeRun, "", gadgetDir, modeenv.ModelForSealing())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cannot compose fallback scenario kernel command line: %w", err)
 	}
 	return []string{cmdline}, nil
 }

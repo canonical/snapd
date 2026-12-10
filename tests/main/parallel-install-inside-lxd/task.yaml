@@ -20,6 +20,11 @@ skip:
         [ "$CONFINEMENT" = classic ] && [ "$SNAP_REEXEC" != "0" ]
 
 prepare: |
+    wait_for_container_ready() {
+        echo "Wait for container to be fully up"
+        retry --wait 1 -n 10 sh -c "lxc exec my-ubuntu -- systemctl --wait is-system-running | grep -Eq '^(running|degraded)$'"
+    }
+
     echo "Pack test snaps for use inside the LXD container"
     snap pack "$TESTSLIB/snaps/test-snapd-sh" --filename test-snapd-sh.snap
     snap pack "$TESTSLIB/snaps/test-snapd-service" --filename test-snapd-service.snap
@@ -41,8 +46,7 @@ prepare: |
     "$TESTSTOOLS"/lxd-state prepare-snap
     "$TESTSTOOLS"/lxd-state launch --name my-ubuntu
 
-    echo "Wait for container to be fully up"
-    retry --wait 1 -n 10 sh -c "lxc exec my-ubuntu -- systemctl --wait is-system-running | grep -Eq '^(running|degraded)$'"
+    wait_for_container_ready
 
     echo "Install the snapd being tested into the container"
     if [ "$SNAP_REEXEC" = "0" ]; then
@@ -63,12 +67,20 @@ prepare: |
         # Only the native package can supply these units inside the container.
         lxc exec my-ubuntu -- systemctl cat snap.mount var-snap.mount > /dev/null
         lxc exec my-ubuntu -- systemctl enable var-snap.mount
-        # LXD may already mount /var/snap from its storage pool into the container.
-        # Starting it again would require the host's device, which is unavailable there.
+        if lxc exec my-ubuntu -- test -e /run/snapd/packaging/prevent-mount-dir-activation; then
+            # The package defers mount activation over live child mounts until boot.
+            echo "Restart container to activate deferred snap directory mounts"
+            lxc restart my-ubuntu
+            wait_for_container_ready
+        fi
+        # LXD may already mount these paths from its storage pool into the container.
+        # Starting them again would require the host's device, which is unavailable there.
         if ! lxc exec my-ubuntu -- mountpoint -q /var/snap; then
             lxc exec my-ubuntu -- systemctl start var-snap.mount
         fi
-        lxc exec my-ubuntu -- systemctl start snap.mount
+        if ! lxc exec my-ubuntu -- mountpoint -q /snap; then
+            lxc exec my-ubuntu -- systemctl start snap.mount
+        fi
         for mp in /var/snap /snap; do
             lxc exec my-ubuntu -- mountpoint -q "$mp"
             lxc exec my-ubuntu -- findmnt -no PROPAGATION -M "$mp" | MATCH '^shared$'

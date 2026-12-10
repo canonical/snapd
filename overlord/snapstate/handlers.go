@@ -1186,7 +1186,7 @@ func (m *SnapManager) doUnlinkCurrentSnap(t *state.Task, _ *tomb.Tomb) (retErr e
 		// essentially executing inside and affecting the mount namespace.
 		if can, reason := canDiscardMountNamespace(oldInfo); can {
 			logger.Debugf("discarding snap %q mount namespace", snapsup.InstanceName())
-			if err := m.backend.DiscardLockedSnapNamespace(snapsup.InstanceName().String()); err != nil {
+			if err := m.backend.DiscardLockedSnapNamespace(snapsup.InstanceName()); err != nil {
 				return err
 			}
 		} else {
@@ -1257,7 +1257,7 @@ func (m *SnapManager) doUnlinkCurrentSnap(t *state.Task, _ *tomb.Tomb) (retErr e
 			snapsup.EnableExposedHome = true
 			fallthrough
 		case hidden:
-			if err := m.backend.HideSnapData(snapsup.InstanceName().String()); err != nil {
+			if err := m.backend.HideSnapData(snapsup.InstanceName()); err != nil {
 				return err
 			}
 
@@ -1271,7 +1271,7 @@ func (m *SnapManager) doUnlinkCurrentSnap(t *state.Task, _ *tomb.Tomb) (retErr e
 			snapsup.DisableExposedHome = true
 			fallthrough
 		case revertHidden:
-			if err := m.backend.UndoHideSnapData(snapsup.InstanceName().String()); err != nil {
+			if err := m.backend.UndoHideSnapData(snapsup.InstanceName()); err != nil {
 				return err
 			}
 
@@ -1329,14 +1329,14 @@ func (m *SnapManager) undoUnlinkCurrentSnap(t *state.Task, _ *tomb.Tomb) error {
 		}
 
 		if snapsup.MigratedHidden {
-			if err := m.backend.UndoHideSnapData(snapsup.InstanceName().String()); err != nil {
+			if err := m.backend.UndoHideSnapData(snapsup.InstanceName()); err != nil {
 				return err
 			}
 
 			snapsup.UndidHiddenMigration = true
 			snapsup.MigratedHidden = false
 		} else if snapsup.UndidHiddenMigration {
-			if err := m.backend.HideSnapData(snapsup.InstanceName().String()); err != nil {
+			if err := m.backend.HideSnapData(snapsup.InstanceName()); err != nil {
 				return err
 			}
 
@@ -1469,26 +1469,26 @@ func (m *SnapManager) doCopySnapData(t *state.Task, _ *tomb.Tomb) (err error) {
 	instanceName := snapsup.InstanceName()
 	switch triggeredMigration(oldBase, newInfo.Base, opts) {
 	case hidden:
-		if err := m.backend.HideSnapData(instanceName.String()); err != nil {
+		if err := m.backend.HideSnapData(instanceName); err != nil {
 			return err
 		}
 
 		snapsup.MigratedHidden = true
 	case revertHidden:
-		if err := m.backend.UndoHideSnapData(instanceName.String()); err != nil {
+		if err := m.backend.UndoHideSnapData(instanceName); err != nil {
 			return err
 		}
 
 		snapsup.UndidHiddenMigration = true
 	case full:
-		if err := m.backend.HideSnapData(instanceName.String()); err != nil {
+		if err := m.backend.HideSnapData(instanceName); err != nil {
 			return err
 		}
 
 		snapsup.MigratedHidden = true
 		fallthrough
 	case home:
-		undo, err := m.backend.InitExposedSnapHome(instanceName.String(), newInfo.Revision, opts.getSnapDirOpts())
+		undo, err := m.backend.InitExposedSnapHome(instanceName, newInfo.Revision, opts.getSnapDirOpts())
 		if err != nil {
 			return err
 		}
@@ -1581,7 +1581,7 @@ func (m *SnapManager) undoCopySnapData(t *state.Task, _ *tomb.Tomb) error {
 				return err
 			}
 
-			if err := m.backend.UndoInitExposedSnapHome(snapsup.InstanceName().String(), &undoInfo); err != nil {
+			if err := m.backend.UndoInitExposedSnapHome(snapsup.InstanceName(), &undoInfo); err != nil {
 				return err
 			}
 
@@ -1590,14 +1590,14 @@ func (m *SnapManager) undoCopySnapData(t *state.Task, _ *tomb.Tomb) error {
 		}
 
 		if snapsup.MigratedHidden {
-			if err := m.backend.UndoHideSnapData(snapsup.InstanceName().String()); err != nil {
+			if err := m.backend.UndoHideSnapData(snapsup.InstanceName()); err != nil {
 				return err
 			}
 
 			snapsup.MigratedHidden = false
 			snapsup.UndidHiddenMigration = true
 		} else if snapsup.UndidHiddenMigration {
-			if err := m.backend.HideSnapData(snapsup.InstanceName().String()); err != nil {
+			if err := m.backend.HideSnapData(snapsup.InstanceName()); err != nil {
 				return err
 			}
 
@@ -2368,7 +2368,7 @@ func (m *SnapManager) maybeDiscardNamespacesOnSnapdDowngrade(st *state.State, sn
 		}
 		for _, snap := range allSnaps {
 			logger.Debugf("Discarding namespace for snap %q", snap.InstanceName())
-			if err := m.backend.DiscardSnapNamespace(snap.InstanceName().String()); err != nil {
+			if err := m.backend.DiscardSnapNamespace(snap.InstanceName()); err != nil {
 				// We don't propagate the error as we don't want to block the
 				// downgrade for this. Let's just log it down.
 				logger.Noticef("WARNING: discarding namespace of snap %q failed, snap might be unusable until next reboot", snap.InstanceName())
@@ -2596,7 +2596,7 @@ func (m *SnapManager) undoLinkSnap(t *state.Task, _ *tomb.Tomb) error {
 	if firstInstall {
 		// XXX: shouldn't these two just log and carry on? this is an undo handler...
 		timings.Run(perfTimings, "discard-snap-namespace", fmt.Sprintf("discard the namespace of snap %q", snapsup.InstanceName()), func(tm timings.Measurer) {
-			err = m.backend.DiscardSnapNamespace(snapsup.InstanceName().String())
+			err = m.backend.DiscardSnapNamespace(snapsup.InstanceName())
 		})
 		if err != nil {
 			t.Errorf("cannot discard snap namespace %q, will retry in 3 mins: %s", snapsup.InstanceName(), err)
@@ -3314,7 +3314,7 @@ func (m *SnapManager) doKillSnapApps(t *state.Task, _ *tomb.Tomb) (retErr error)
 		}
 	}()
 
-	if err := m.backend.KillSnapApps(instanceName.String(), reason, perfTimings); err != nil {
+	if err := m.backend.KillSnapApps(instanceName, reason, perfTimings); err != nil {
 		// Snap processes termination is best-effort and task should continue
 		// without returning an error. This is to avoid a maliciously crafted snap
 		// from causing remove changes to always fail causing the snap to never be
@@ -3674,12 +3674,18 @@ func (m *SnapManager) doDiscardSnap(t *state.Task, _ *tomb.Tomb) error {
 		if err != nil {
 			return err
 		}
-		err = m.backend.DiscardSnapNamespace(snapsup.InstanceName().String())
+		err = m.backend.DiscardSnapNamespace(snapsup.InstanceName())
 		if err != nil {
 			t.Errorf("cannot discard snap namespace %q, will retry in 3 mins: %s", snapsup.InstanceName(), err)
 			return &state.Retry{After: 3 * time.Minute}
 		}
-		err = m.backend.RemoveSnapInhibitLock(snapsup.InstanceName().String(), st.Unlocker())
+		// Remove the freezer cgroup before clearing any run inhibition so that
+		// inhibited launches cannot resume and recreate the group during cleanup.
+		// Running processes may remain, so cleanup must not prevent snap removal.
+		if err := m.backend.RemoveSnapFreezerCgroup(snapsup.InstanceName(), st.Unlocker()); err != nil {
+			logger.Noticef("cannot remove freezer cgroup for snap %q: %v", snapsup.InstanceName(), err)
+		}
+		err = m.backend.RemoveSnapInhibitLock(snapsup.InstanceName(), st.Unlocker())
 		if err != nil {
 			return err
 		}
@@ -3845,7 +3851,7 @@ func (m *SnapManager) doRemoveAliases(t *state.Task, _ *tomb.Tomb) error {
 		return nil
 	}
 
-	err = m.backend.RemoveSnapAliases(instanceName.String())
+	err = m.backend.RemoveSnapAliases(instanceName)
 	if err != nil {
 		return err
 	}
@@ -3983,7 +3989,7 @@ func (m *SnapManager) undoSetupAliases(t *state.Task, _ *tomb.Tomb) error {
 	}
 
 	// remove added aliases
-	err = m.backend.RemoveSnapAliases(instanceName.String())
+	err = m.backend.RemoveSnapAliases(instanceName)
 	if err != nil {
 		return err
 	}
@@ -4746,7 +4752,7 @@ func (m *SnapManager) doMigrateSnapHome(t *state.Task, tomb *tomb.Tomb) error {
 	}
 
 	dirOpts := opts.getSnapDirOpts()
-	undo, err := m.backend.InitExposedSnapHome(snapsup.InstanceName().String(), snapsup.Revision(), dirOpts)
+	undo, err := m.backend.InitExposedSnapHome(snapsup.InstanceName(), snapsup.Revision(), dirOpts)
 	if err != nil {
 		return err
 	}
@@ -4777,7 +4783,7 @@ func (m *SnapManager) undoMigrateSnapHome(t *state.Task, tomb *tomb.Tomb) error 
 		return err
 	}
 
-	if err := m.backend.UndoInitExposedSnapHome(snapsup.InstanceName().String(), &undo); err != nil {
+	if err := m.backend.UndoInitExposedSnapHome(snapsup.InstanceName(), &undo); err != nil {
 		return err
 	}
 
@@ -5140,7 +5146,7 @@ func (m *SnapManager) doPrepareKernelSnap(t *state.Task, _ *tomb.Tomb) error {
 			// TODO explicitly indicate when we could be regenerating the
 			// drivers tree as a result of a refresh to the same revision.
 			err = m.backend.SetupKernelSnap(
-				snapsup.InstanceName().String(), snapsup.Revision(), nil, backend.SetupKernelForInstall, pm)
+				snapsup.InstanceName(), snapsup.Revision(), nil, backend.SetupKernelForInstall, pm)
 		})
 	st.Lock()
 	if err != nil {
@@ -5187,7 +5193,7 @@ func (m *SnapManager) undoPrepareKernelSnap(t *state.Task, _ *tomb.Tomb) error {
 			fmt.Sprintf("remove kernel snap setup %q", snapsup.InstanceName()),
 			func(timings.Measurer) {
 				err = m.backend.RemoveKernelSnapSetup(
-					snapsup.InstanceName().String(), snapsup.Revision(), pm)
+					snapsup.InstanceName(), snapsup.Revision(), pm)
 			})
 		st.Lock()
 		if err != nil {
@@ -5248,7 +5254,7 @@ func (m *SnapManager) doDiscardOldKernelSnapSetup(t *state.Task, _ *tomb.Tomb) e
 			fmt.Sprintf("discard previous kernel snap set-up %q", currInfo.InstanceName()),
 			func(timings.Measurer) {
 				err = m.backend.RemoveKernelSnapSetup(
-					currInfo.InstanceName().String(), prevKernelRev, pm)
+					currInfo.InstanceName(), prevKernelRev, pm)
 			})
 		st.Lock()
 		if err != nil {
@@ -5299,7 +5305,7 @@ func (m *SnapManager) undoDiscardOldKernelSnapSetup(t *state.Task, _ *tomb.Tomb)
 			fmt.Sprintf("undo cleanup of previous kernel snap %q", currInfo.InstanceName()),
 			func(timings.Measurer) {
 				err = m.backend.SetupKernelSnap(
-					currInfo.InstanceName().String(), prevKernelRev, nil, backend.SetupKernelForInstall, pm)
+					currInfo.InstanceName(), prevKernelRev, nil, backend.SetupKernelForInstall, pm)
 			})
 		st.Lock()
 		if err != nil {

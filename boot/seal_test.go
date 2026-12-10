@@ -22,6 +22,7 @@ package boot_test
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1130,6 +1131,32 @@ func (s *sealSuite) TestRunModeBootChains(c *C) {
 			c.Assert(err, ErrorMatches, tc.expectedErr)
 		}
 	}
+}
+
+func (s *sealSuite) TestRunModeBootChainsErrorWrapping(c *C) {
+	model := boottest.MakeMockUC20Model()
+	modeenv := &boot.Modeenv{
+		CurrentKernels: []string{"pc-kernel_500.snap"},
+		BrandID:        model.BrandID(),
+		Model:          model.Model(),
+		ModelSignKeyID: model.SignKeyID(),
+		Grade:          string(model.Grade()),
+	}
+
+	bootdir := c.MkDir()
+	mtbl := bootloadertest.Mock("trusted", bootdir).WithTrustedAssets()
+	bl := bootloadertest.Mock("run", bootdir)
+
+	// the bootloader fails to produce its trusted assets
+	mtbl.TrustedAssetsErr = io.EOF
+	_, err := boot.RunModeBootChains(mtbl, bl, modeenv, nil, "/snaps")
+	c.Assert(err, ErrorMatches, `cannot get trusted assets: EOF`)
+
+	// the bootloader fails to compute boot chains for a kernel
+	mtbl.TrustedAssetsErr = nil
+	mtbl.BootChainErr = io.EOF
+	_, err = boot.RunModeBootChains(mtbl, bl, modeenv, nil, "/snaps")
+	c.Assert(err, ErrorMatches, `cannot get run mode boot chains for kernel ".*pc-kernel_500.snap": EOF`)
 }
 
 func (s *sealSuite) TestRecoveryBootChainsForSystems(c *C) {

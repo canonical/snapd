@@ -1194,12 +1194,12 @@ func (s *copydataSuite) TestInitSnapUserHome(c *C) {
 	})
 	defer restore()
 
-	snapName := "some-snap"
+	const instanceName = "some-snap"
 	rev, err := snap.ParseRevision("2")
 	c.Assert(err, IsNil)
 
 	opts := &dirs.SnapDirOptions{HiddenSnapDataDir: true}
-	revDir := snap.UserDataDir(usr.HomeDir, snapName, rev, opts)
+	revDir := snap.UserDataDir(usr.HomeDir, instanceName, rev, opts)
 	c.Assert(os.MkdirAll(revDir, 0700), IsNil)
 
 	filePath := filepath.Join(revDir, "file")
@@ -1207,9 +1207,9 @@ func (s *copydataSuite) TestInitSnapUserHome(c *C) {
 	dirPath := filepath.Join(revDir, "dir")
 	c.Assert(os.Mkdir(dirPath, 0775), IsNil)
 
-	undoInfo, err := s.be.InitExposedSnapHome(snapName, rev, opts)
+	undoInfo, err := s.be.InitExposedSnapHome(instanceName, rev, opts)
 	c.Assert(err, IsNil)
-	exposedHome := filepath.Join(homeDir, dirs.ExposedSnapHomeDir, snapName)
+	exposedHome := filepath.Join(homeDir, dirs.ExposedSnapHomeDir, instanceName)
 	c.Check(undoInfo.Created, DeepEquals, []string{exposedHome})
 
 	expectedFile := filepath.Join(exposedHome, "file")
@@ -1245,12 +1245,12 @@ func (s *copydataSuite) TestInitExposedHomeIgnoreXDGDirs(c *C) {
 	})
 	defer restore()
 
-	snapName := "some-snap"
+	const instanceName = "some-snap"
 	rev, err := snap.ParseRevision("2")
 	c.Assert(err, IsNil)
 
 	opts := &dirs.SnapDirOptions{HiddenSnapDataDir: true}
-	revDir := snap.UserDataDir(homeDir, snapName, rev, opts)
+	revDir := snap.UserDataDir(homeDir, instanceName, rev, opts)
 
 	cachePath := filepath.Join(revDir, ".cache")
 	c.Assert(os.MkdirAll(cachePath, 0700), IsNil)
@@ -1259,9 +1259,9 @@ func (s *copydataSuite) TestInitExposedHomeIgnoreXDGDirs(c *C) {
 	localPath := filepath.Join(revDir, ".local", "share")
 	c.Assert(os.MkdirAll(localPath, 0700), IsNil)
 
-	undoInfo, err := s.be.InitExposedSnapHome(snapName, rev, opts)
+	undoInfo, err := s.be.InitExposedSnapHome(instanceName, rev, opts)
 	c.Assert(err, IsNil)
-	exposedHome := snap.UserExposedHomeDir(homeDir, snapName)
+	exposedHome := snap.UserExposedHomeDir(homeDir, instanceName)
 	c.Check(undoInfo.Created, DeepEquals, []string{exposedHome})
 
 	cachePath = filepath.Join(exposedHome, ".cache")
@@ -1304,11 +1304,11 @@ func (s *copydataSuite) TestInitSnapFailOnFirstErr(c *C) {
 	})
 	defer restore()
 
-	snapName := "some-snap"
+	const instanceName = "some-snap"
 	rev, err := snap.ParseRevision("2")
 	c.Assert(err, IsNil)
 
-	undoInfo, err := s.be.InitExposedSnapHome(snapName, rev, nil)
+	undoInfo, err := s.be.InitExposedSnapHome(instanceName, rev, nil)
 	c.Assert(err, ErrorMatches, ".*: boom")
 	c.Check(undoInfo, IsNil)
 
@@ -1353,11 +1353,11 @@ func (s *copydataSuite) TestInitSnapUndoOnErr(c *C) {
 	})
 	defer restore()
 
-	snapName := "some-snap"
+	const instanceName = "some-snap"
 	rev, err := snap.ParseRevision("2")
 	c.Assert(err, IsNil)
 
-	undoInfo, err := s.be.InitExposedSnapHome(snapName, rev, nil)
+	undoInfo, err := s.be.InitExposedSnapHome(instanceName, rev, nil)
 	c.Assert(err, ErrorMatches, ".*: boom")
 	c.Check(undoInfo, IsNil)
 
@@ -1382,15 +1382,15 @@ func (s *copydataSuite) TestInitSnapNothingToCopy(c *C) {
 	})
 	defer restore()
 
-	snapName := "some-snap"
+	const instanceName = "some-snap"
 	rev, err := snap.ParseRevision("2")
 	c.Assert(err, IsNil)
 
-	undoInfo, err := s.be.InitExposedSnapHome(snapName, rev, nil)
+	undoInfo, err := s.be.InitExposedSnapHome(instanceName, rev, nil)
 	c.Assert(err, IsNil)
-	c.Check(undoInfo.Created, DeepEquals, []string{snap.UserExposedHomeDir(usr.HomeDir, snapName)})
+	c.Check(undoInfo.Created, DeepEquals, []string{snap.UserExposedHomeDir(usr.HomeDir, instanceName)})
 
-	newHomeDir := filepath.Join(usr.HomeDir, dirs.ExposedSnapHomeDir, snapName)
+	newHomeDir := filepath.Join(usr.HomeDir, dirs.ExposedSnapHomeDir, instanceName)
 	exists, _, err := osutil.DirExists(newHomeDir)
 	c.Assert(err, IsNil)
 	c.Check(exists, Equals, true)
@@ -1410,10 +1410,10 @@ func (s *copydataSuite) TestInitAlreadyExistsFile(c *C) {
 	})
 	defer restore()
 
-	snapName := "some-snap"
+	const instanceName = "some-snap"
 
 	// ~/Snap/some-snap already exists but is file
-	newHome := snap.UserExposedHomeDir(usr.HomeDir, snapName)
+	newHome := snap.UserExposedHomeDir(usr.HomeDir, instanceName)
 	parent := filepath.Dir(newHome)
 	c.Assert(os.MkdirAll(parent, 0700), IsNil)
 	c.Assert(os.WriteFile(newHome, nil, 0600), IsNil)
@@ -1421,7 +1421,7 @@ func (s *copydataSuite) TestInitAlreadyExistsFile(c *C) {
 	rev, err := snap.ParseRevision("2")
 	c.Assert(err, IsNil)
 
-	undoInfo, err := s.be.InitExposedSnapHome(snapName, rev, nil)
+	undoInfo, err := s.be.InitExposedSnapHome(instanceName, rev, nil)
 	c.Assert(err, ErrorMatches, fmt.Sprintf("cannot initialize new user HOME %q: already exists but is not a directory", newHome))
 	c.Check(undoInfo, IsNil)
 
@@ -1441,17 +1441,17 @@ func (s *copydataSuite) TestInitAlreadyExistsDir(c *C) {
 	})
 	defer restore()
 
-	snapName := "some-snap"
+	const instanceName = "some-snap"
 
 	// ~/Snap/some-snap already exists but is file
-	newHome := snap.UserExposedHomeDir(usr.HomeDir, snapName)
+	newHome := snap.UserExposedHomeDir(usr.HomeDir, instanceName)
 	c.Assert(os.MkdirAll(newHome, 0700), IsNil)
 	c.Assert(os.WriteFile(filepath.Join(newHome, "file"), nil, 0600), IsNil)
 
 	rev, err := snap.ParseRevision("2")
 	c.Assert(err, IsNil)
 
-	undoInfo, err := s.be.InitExposedSnapHome(snapName, rev, nil)
+	undoInfo, err := s.be.InitExposedSnapHome(instanceName, rev, nil)
 	c.Assert(err, IsNil)
 	c.Check(undoInfo.Created, HasLen, 0)
 
@@ -1476,14 +1476,14 @@ func (s *copydataSuite) TestRemoveExposedHome(c *C) {
 	})
 	defer restore()
 
-	snapName := "some-snap"
-	exposedDir := filepath.Join(usr.HomeDir, dirs.ExposedSnapHomeDir, snapName)
+	const instanceName = "some-snap"
+	exposedDir := filepath.Join(usr.HomeDir, dirs.ExposedSnapHomeDir, instanceName)
 	c.Assert(os.MkdirAll(exposedDir, 0700), IsNil)
 	c.Assert(os.WriteFile(filepath.Join(exposedDir, "file"), []byte("foo"), 0600), IsNil)
 	var undoInfo backend.UndoInfo
 	undoInfo.Created = append(undoInfo.Created, exposedDir)
 
-	c.Assert(s.be.UndoInitExposedSnapHome(snapName, &undoInfo), IsNil)
+	c.Assert(s.be.UndoInitExposedSnapHome(instanceName, &undoInfo), IsNil)
 
 	exists, _, err := osutil.DirExists(exposedDir)
 	c.Assert(err, IsNil)
@@ -1510,7 +1510,7 @@ func (s *copydataSuite) TestRemoveExposedKeepGoingOnFail(c *C) {
 	})
 	defer restore()
 
-	snapName := "some-snap"
+	const snapName = "some-snap"
 	var undoInfo backend.UndoInfo
 	var usrs []*user.User
 	for _, usrName := range []string{"usr1", "usr2"} {

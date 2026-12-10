@@ -199,7 +199,7 @@ static char *parse_next_string_field_ex(sc_mountinfo_entry *entry, const char *l
     }
     *offset += input_idx;
 #ifdef MOUNTINFO_DEBUG
-    fprintf(stderr, "\nscanned: >%s< (%zd bytes), input idx: %zd, output idx: %zd\n", output, strlen(output), input_idx,
+    fprintf(stderr, "\nscanned: >%s< (%zu bytes), input idx: %zu, output idx: %zu\n", output, strlen(output), input_idx,
             output_idx);
 #endif
     show_buffers(line, *offset, entry);
