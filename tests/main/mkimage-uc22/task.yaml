@@ -8,10 +8,6 @@ systems: [ubuntu-22.04-64]
 
 kill-timeout: 15m
 
-environment:
-    USE_SNAPD_DEB/with_snapddeb: yes
-    USE_SNAPD_DEB/without_snapddeb: no
-
 prepare: |
   # FIXME: The gadget snap for classic is not yet available. So for
   #        the moment, the test modifies the gadget for Ubuntu Core.
@@ -26,13 +22,9 @@ prepare: |
   # create an image that looks like a classic image
   # Note that "mk-image" is left as a script so that it can also be
   # run outside of spread easily for quick interactive testing
-  SNAP_DEB_PARAM=""
-  if [ "$USE_SNAPD_DEB" = yes ]; then
-      SNAPD_DEB="$(find "$PROJECT_PATH"/.. -maxdepth 1 -name "snapd_*.deb" -printf "%f\n")"
-      SNAP_DEB_PARAM="--snapd-deb $PROJECT_PATH/../$SNAPD_DEB"
-  fi
-  # shellcheck disable=SC2086
-  "$TESTSTOOLS"/mkimage-uc22 --base-dir "$PWD" --snap pc_x1.snap $SNAP_DEB_PARAM "$TESTSLIB"/assertions/classic-model-22.assert
+  SNAPD_DEB="$(find "$GOHOME" -maxdepth 1 -name "snapd_*.deb")"
+  test -f "$SNAPD_DEB"
+  "$TESTSTOOLS"/mkimage-uc22 --base-dir "$PWD" --snap pc_x1.snap --snapd-deb "$SNAPD_DEB" "$TESTSLIB"/assertions/classic-model-22.assert
 
   tests.pkgs install qemu qemu-utils genisoimage sshpass qemu-system cloud-image-utils ovmf kpartx cpu-checker
 

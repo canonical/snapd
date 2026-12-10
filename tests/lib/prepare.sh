@@ -106,12 +106,73 @@ EOF
     if [ "$restart" = true ]; then 
         systemctl restart snapd.service
     fi
+
+    # Have the invariants check, around each test, that this stays in place.
+    tests.invariant set snapd-proxy-url "$HTTPS_PROXY"
+}
+
+# setup_store_outage cuts the machine off from the store, when asked to, so
+# that anything that does not go through pkgproxy fails right away.
+setup_store_outage() {
+    if [ "${SIMULATE_STORE_OUTAGE:-}" != true ] || [ "${USE_PKGPROXY:-}" != true ]; then
+        return
+    fi
+    if grep -q 'simulated store outage' /etc/hosts; then
+        return
+    fi
+
+    # Reject connections to the addresses of the store, where nftables is
+    # there to do it. Nested machines connect to the network through qemu
+    # on this machine, so this cuts them off as well, whatever they install
+    # or reset in the course of a test.
+    if command -v nft >/dev/null 2>&1; then
+        local addr v4="" v6=""
+        for addr in $(getent ahosts api.snapcraft.io | cut -d ' ' -f 1 | sort -u); do
+            case "$addr" in
+                *:*) v6="${v6:+$v6, }$addr" ;;
+                *) v4="${v4:+$v4, }$addr" ;;
+            esac
+        done
+        nft add table inet store-outage
+        nft add chain inet store-outage output '{ type filter hook output priority 0; }'
+        if [ -n "$v4" ]; then
+            nft add rule inet store-outage output ip daddr "{ $v4 }" tcp dport '{ 80, 443 }' reject with tcp reset
+        fi
+        if [ -n "$v6" ]; then
+            nft add rule inet store-outage output ip6 daddr "{ $v6 }" tcp dport '{ 80, 443 }' reject with tcp reset
+        fi
+    fi
+
+    # Make the name of the store resolve to this machine, where nothing
+    # listens for it. This works without nftables, and when the addresses
+    # of the store change.
+    echo '127.0.0.1 api.snapcraft.io # simulated store outage' >> /etc/hosts
+}
+
+# register_device_despite_store_outage lets snapd reach the store for as long
+# as it takes to register the device. Registration cannot go through pkgproxy
+# and without it snapd keeps trying, with a change in progress that gets in
+# the way of other changes, and holds auto-refresh back.
+register_device_despite_store_outage() {
+    if ! grep -q 'simulated store outage' /etc/hosts; then
+        return
+    fi
+    if command -v nft >/dev/null 2>&1; then
+        nft delete table inet store-outage
+    fi
+    sed -i -e '/simulated store outage/d' /etc/hosts
+
+    systemctl restart snapd.service
+    retry -n 60 --wait 2 snap model --serial || echo "the device did not get registered"
+
+    setup_store_outage
 }
 
 setup_snapd_pkgproxy() {
     if [ "${USE_PKGPROXY:-}" != true ] || [ -z "${PKGPROXY_URL:-}" ]; then
         return
     fi
+    setup_store_outage
 
     # Make snapd download through pkgproxy, with a drop-in for its service.
     # The 00- prefix makes this drop-in sort first, so that any other drop-in
@@ -125,6 +186,9 @@ EOF
     # Restart snapd to apply it, where snapd is installed.
     systemctl daemon-reload
     systemctl restart snapd.service
+
+    # Have the invariants check, around each test, that this stays in place.
+    tests.invariant set pkgproxy-url "$PKGPROXY_URL"
 }
 
 setup_apt_pkgproxy() {
@@ -142,6 +206,9 @@ setup_apt_pkgproxy() {
         # An apt older than 3.1.3 can hang while pkgproxy is offline: make it retry at once.
         if dpkg --compare-versions "$(dpkg-query -W -f='${Version}' apt)" lt 3.1.3; then echo 'Acquire::Retries::Delay "false";' >> /etc/apt/apt.conf.d/99pkgproxy; fi
     fi
+
+    # Have the invariants check, around each test, that this stays in place.
+    tests.invariant set apt-pkgproxy-url "$PKGPROXY_URL"
 }
 
 setup_system_proxy() {
@@ -738,6 +805,9 @@ prepare_classic() {
         fi
 
         setup_experimental_features
+
+        # The state that is saved is the state that each test starts from.
+        register_device_despite_store_outage
 
         systemctl stop snapd.{service,socket}
         save_snapd_state

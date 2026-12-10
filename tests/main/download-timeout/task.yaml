@@ -12,6 +12,9 @@ details: |
 systems: [ubuntu-18.04*, ubuntu-2*]
 
 environment:
+  # This test is about what happens between snap and the store itself, so do
+  # not go through pkgproxy.
+  SNAPPY_FORCE_API_URL: ""
   # set minimum download speed that is a bit higher than the rate-limited speed set with tc.
   # also force a 15s window, so the test doesn't have to run for full 5 minutes (the default
   # window).

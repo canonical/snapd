@@ -13,6 +13,11 @@ details: |
 # no iptables on core18+
 systems: [-ubuntu-core-18-*, -ubuntu-core-2*]
 
+environment:
+    # This test is about what happens between snap and the store itself, so do
+    # not go through pkgproxy.
+    SNAPPY_FORCE_API_URL: ""
+
 restore: |
     echo "Stop the snap download command"
     kill -9 "$(pgrep -f 'snap download')" || true

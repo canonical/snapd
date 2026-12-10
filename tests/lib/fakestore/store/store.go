@@ -123,14 +123,37 @@ func logRangeHeader(next http.Handler) http.Handler {
 	})
 }
 
-// NewStore creates a new store server serving snaps from the given top directory and assertions from topDir/asserts. If assertFallback is true missing assertions are looked up in the main online store.
+// fallbackStoreConfig returns the configuration of the main online store that
+// missing assertions are looked up in, or nil for the default one. When
+// PKGPROXY_URL is set the store is reached through pkgproxy at that URL, like
+// snapd is in the tests that use pkgproxy.
+func fallbackStoreConfig() (*store.Config, error) {
+	pkgproxyURL := os.Getenv("PKGPROXY_URL")
+	if pkgproxyURL == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(pkgproxyURL)
+	if err != nil {
+		return nil, fmt.Errorf("cannot use PKGPROXY_URL: %v", err)
+	}
+	cfg := store.DefaultConfig()
+	cfg.StoreBaseURL = u
+	return cfg, nil
+}
+
+// NewStore creates a new store server serving snaps from the given top directory and assertions from topDir/asserts. If assertFallback is true missing assertions are looked up in the main online store, through pkgproxy if PKGPROXY_URL is set.
 func NewStore(topDir, addr string, assertFallback bool) *Store {
 	r := mux.NewRouter()
 
 	var sto *store.Store
 	if assertFallback {
 		snapdenv.SetUserAgentFromVersion("unknown", nil, "fakestore")
-		sto = store.New(nil, nil)
+		cfg, err := fallbackStoreConfig()
+		if err != nil {
+			// carry on with the online store, without pkgproxy
+			logger.Noticef("%v", err)
+		}
+		sto = store.New(cfg, nil)
 	}
 	store := &Store{
 		blobDir:   topDir,

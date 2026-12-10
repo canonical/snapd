@@ -4,13 +4,20 @@
 # Note that "mk-image" is left as a script so that it can also be
 # run outside of spread easily for quick interactive testing
 
+set -e
+
 DEFAULT_BASE_DIR="/tmp/mkimage"
 DEFAULT_BOOT_IMG="boot.img"
 DEFAULT_CACHE_DIR="cache"
 DEFAULT_MNT_DIR="mnt"
 DEFAULT_SNAPD_BINPATH="/usr/lib/snapd"
 DEFAULT_BASE_IMAGE_URL="http://cdimage.ubuntu.com/ubuntu-base/releases/22.04/release/ubuntu-base-22.04-base-amd64.tar.gz"
-DEFAULT_SNAPD_DEB_URL=https://storage.googleapis.com/snapd-spread-tests/snapd-tests/packages/ubuntu-22.04-64.tar 
+DEFAULT_BASE_IMAGE_SHA256="df6fe77cee11bd216ac532f0ee082bdc4da3c0cc1f1d9cb20f3f743196bc4b07"
+# The EFI stub used to rebuild kernel.efi comes from this package, from the
+# snappy-dev/image PPA. It is named by URL and checksum so that pkgproxy can
+# cache it.
+INITRAMFS_DEB_URL="http://ppa.launchpadcontent.net/snappy-dev/image/ubuntu/pool/main/u/ubuntu-core-initramfs/ubuntu-core-initramfs_66.11_amd64.deb"
+INITRAMFS_DEB_SHA256="01f11f51ed22d9de79e4a2ca7a176ea2e87259cf774d8a5ca3282139375188fa"
 
 show_help() {
     echo "usage: mkimage-uc22 [--boot-img BOOT_IMG] [--cache-dir CACHE_DIR] [--mnt-dir MNT_DIR] [--snap <SNAP_PATH> ...] model_assertion" 
@@ -36,6 +43,42 @@ get_extra_snaps() {
         while IFS= read -r mysnap; do
             echo "$mysnap"
         done < <(find "$SNAPS_DIR" -name '*.snap')
+    fi
+}
+
+# Print the URL of pkgproxy when snapd uses it, or nothing otherwise. This
+# script can also run outside of spread, where there are no test tools.
+get_pkgproxy_url() {
+    if [ -n "${TESTSTOOLS:-}" ]; then
+        "$TESTSTOOLS"/store-state pkgproxy-url
+    fi
+}
+
+# Download the file at the given URL to the given directory. When its
+# checksum is given, the file is checked against it, and is asked for from
+# pkgproxy first, which caches any file that is named by URL and checksum.
+download_file() {
+    local URL="$1"
+    local SHA256="$2"
+    local DIR="$3"
+    local FILE PKGPROXY_URL
+    FILE="$DIR/$(basename "$URL")"
+
+    PKGPROXY_URL="$(get_pkgproxy_url)"
+    if [ ! -e "$FILE" ] && [ -n "$SHA256" ] && [ -n "$PKGPROXY_URL" ]; then
+        echo "mkimage-uc22: downloading $(basename "$URL") through pkgproxy"
+        if ! curl -fsSL -G -o "$FILE" \
+            --data-urlencode "url=$URL" --data-urlencode "sha256=$SHA256" \
+            "$PKGPROXY_URL/files/v1/fetch"; then
+            echo "mkimage-uc22: cannot download through pkgproxy, downloading directly"
+            rm -f "$FILE"
+        fi
+    fi
+    if [ ! -e "$FILE" ]; then
+        wget -q -c -P "$DIR" "$URL"
+    fi
+    if [ -n "$SHA256" ]; then
+        echo "$SHA256  $FILE" | sha256sum --check --quiet -
     fi
 }
 
@@ -89,7 +132,11 @@ get_assets() {
         cp "$BASE_IMAGE_PATH" "$CACHE"
     else
         echo "mkimage-uc22: downloading the ubuntu classic base"
-        wget -q -c -P "$CACHE" "$BASE_IMAGE_URL"
+        local BASE_IMAGE_SHA256=""
+        if [ "$BASE_IMAGE_URL" = "$DEFAULT_BASE_IMAGE_URL" ]; then
+            BASE_IMAGE_SHA256="$DEFAULT_BASE_IMAGE_SHA256"
+        fi
+        download_file "$BASE_IMAGE_URL" "$BASE_IMAGE_SHA256" "$CACHE"
     fi    
 
     echo "mkimage-uc22: image assets ready"
@@ -101,7 +148,14 @@ cleanup() {
     IMG="$(readlink -f "$1")"
     MNT="$(readlink -f "$2")"
 
-    retry -n 3 --wait 1 sh -c "umount \"$MNT\"/*"
+    # Unmount only what is still mounted: most of the mount points are
+    # unmounted along the way, and a failure here fails the script.
+    local dir
+    for dir in "$MNT"/*; do
+        if mountpoint -q "$dir"; then
+            retry -n 3 --wait 1 umount "$dir"
+        fi
+    done
     retry -n 3 --wait 1 sh -c "kpartx -d \"$IMG\""
 }
 
@@ -371,9 +425,9 @@ replace_initramfs_bits() {
     fi
 
     # Retrieve efi stub from ppa so we can rebuild kernel.efi
-    DEBIAN_FRONTEND=noninteractive apt install -y --no-install-recommends ubuntu-dev-tools lz4 < /dev/null > /dev/null
-    pull-lp-debs -a amd64 -D ppa --ppa ppa:snappy-dev/image ubuntu-core-initramfs "jammy"
-    dpkg --fsys-tarfile ubuntu-core-initramfs_*.deb |
+    DEBIAN_FRONTEND=noninteractive apt install -y --no-install-recommends lz4 < /dev/null > /dev/null
+    download_file "$INITRAMFS_DEB_URL" "$INITRAMFS_DEB_SHA256" "$CACHE"
+    dpkg --fsys-tarfile "$CACHE/$(basename "$INITRAMFS_DEB_URL")" |
         tar --wildcards -xf - './usr/lib/ubuntu-core-initramfs/efi/linux*.efi.stub'
 
     cp "$SNAPD_BINPATH"/snap-bootstrap initrd/main/usr/lib/snapd/
@@ -409,18 +463,15 @@ replace_images_files() {
     # TODO we should also repack kernel snap and replace the one in the rootfs too, and also re-sign
     cp -a "$CACHE"/snap-pc-kernel/kernel.efi "$MNT"/ubuntu-boot/EFI/ubuntu/"$subpath"
 
-    # when no snapd deb package provided, the prebuilt one from master is used
-    if [ -z "$SNAPD_DEB" ]; then
-        wget -q -c -P "$CACHE" "$DEFAULT_SNAPD_DEB_URL"
-        tar -xvf "$CACHE"/"$(basename "$DEFAULT_SNAPD_DEB_URL")" -C "$CACHE"
-        SNAPD_DEB="$CACHE"/"$(find "$CACHE" -maxdepth 1 -name "snapd_*.deb" -printf "%f\n")"
-    fi
-    # replace snapd in data partition with the one passed as parameter
     local data_mnt="$loop"p5
     sudo mount /dev/mapper/"$data_mnt" "$MNT"/data
-    sudo cp "$SNAPD_DEB" "$MNT"/data/snapd.deb
-    sudo chroot "$MNT"/data apt install -qq -y --no-install-recommends ./snapd.deb < /dev/null > /dev/null
-    sudo rm "$MNT"/data/snapd.deb
+    # replace snapd in data partition with the one passed as parameter, when
+    # there is one, or else keep the one from the archive
+    if [ -n "$SNAPD_DEB" ]; then
+        sudo cp "$SNAPD_DEB" "$MNT"/data/snapd.deb
+        sudo chroot "$MNT"/data apt install -qq -y --no-install-recommends ./snapd.deb < /dev/null > /dev/null
+        sudo rm "$MNT"/data/snapd.deb
+    fi
     # enable debug traces
     sudo mkdir -p "$MNT"/data/etc/systemd/system/snapd.service.d/
     sudo tee "$MNT"/data/etc/systemd/system/snapd.service.d/override.conf <<'EOF'
