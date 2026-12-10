@@ -1,0 +1,139 @@
+summary: Check that preseeding with --seccomp-actions-file works.
+
+details: |
+  This test checks that snap prepare-image --preseed honours
+  --seccomp-actions-file: the actions of the target kernel are used when
+  computing the system key and generating the seccomp filter sources of
+  the preseeded system, instead of the actions of the kernel of the build
+  host.
+
+  The actions file passed leaves out the "log" action, which the host
+  kernel supports. A snap on the base of the model is preseeded, so that
+  seccomp filters are generated during preseeding. A second image is
+  preseeded without the option as a control.
+
+# This test cannot be executed in arm architecture because the model
+# assertion is made for amd64
+systems:
+    - ubuntu-20.04-64
+    - ubuntu-22.04-64
+    - ubuntu-24.04-64
+
+environment:
+  PREPARE_IMAGE_DIR: uc20image
+  CONTROL_IMAGE_DIR: uc20image-control
+  STORE_ADDR: localhost:11028
+  STORE_DIR: $(pwd)/fake-store-blobdir
+
+skip:
+    - reason: This test needs test keys to be trusted
+      if: |
+        [ "$TRUST_TEST_KEYS" = "false" ]
+    - reason: The log action is needed to tell both images apart
+      if: |
+        ! grep -qw log /proc/sys/kernel/seccomp/actions_avail
+
+prepare: |
+  #shellcheck source=tests/lib/prepare.sh
+  . "$TESTSLIB"/prepare.sh
+  mkdir -p /tmp/tweaked-snapd-snap
+  build_snapd_snap_with_run_mode_firstboot_tweaks /tmp/tweaked-snapd-snap
+
+  # a snap on core20, the base of the model, so that no other base snap has
+  # to be fetched
+  snap pack test-snap
+
+  mkdir -p "$STORE_DIR/asserts"
+  echo Expose the needed assertions through the fakestore
+  cp "$TESTSLIB"/assertions/developer1.account "$STORE_DIR/asserts"
+  cp "$TESTSLIB"/assertions/developer1.account-key "$STORE_DIR/asserts"
+  cp "$TESTSLIB"/assertions/testrootorg-store.account-key "$STORE_DIR/asserts"
+
+  "$TESTSTOOLS"/store-state setup-fake-store "$STORE_DIR"
+
+  echo "Creating a new key without a password"
+  mkdir -p ~/.snap/gnupg
+  gendeveloper1 show-key | gpg --homedir=~/.snap/gnupg --import
+
+restore: |
+  rm -rf /tmp/tweaked-snapd-snap
+  rm -rf "$PREPARE_IMAGE_DIR" "$CONTROL_IMAGE_DIR"
+  rm -f test-snap_*.snap
+  "$TESTSTOOLS"/store-state teardown-fake-store "$STORE_DIR"
+
+debug: |
+  cat preseed.log || true
+  cat preseed-control.log || true
+
+execute: |
+  # have snap use the fakestore for assertions (but nothing else)
+  export SNAPPY_FORCE_SAS_URL=http://$STORE_ADDR
+
+  for f in /tmp/tweaked-snapd-snap/snapd*.snap; do
+    if [ "${SNAPD_SNAP:+set}" = set ]; then
+      echo "found multiple snaps in /tmp/tweaked-snapd-snap" 1>&2
+      exit 1
+    fi
+    SNAPD_SNAP="${f}"
+  done
+
+  # an actions file for a target kernel that does not support the log
+  # action: the actions of the host kernel, minus log
+  sed 's/^log //; s/ log$//; s/ log / /' /proc/sys/kernel/seccomp/actions_avail > actions_avail
+  # check that the result is still a canonical list of actions
+  grep -Exq '[a-z_]+( [a-z_]+)*' actions_avail
+  NOMATCH 'log' < actions_avail
+
+  echo "Running pre-seeding with the actions of a target kernel without log"
+  # XXX: confusingly, the name of our test key is actually " (test)".
+  SNAPD_DEBUG=1 snap prepare-image --preseed --preseed-sign-key=" (test)" --channel=stable \
+      --seccomp-actions-file "$(pwd)/actions_avail" \
+      --snap="$SNAPD_SNAP" --snap test-snap_1.0_*.snap \
+      "$TESTSLIB"/assertions/developer1-20-dangerous.model "$PREPARE_IMAGE_DIR" > preseed.log 2>&1
+
+  echo "Running pre-seeding of a control image with the host kernel actions"
+  SNAPD_DEBUG=1 snap prepare-image --preseed --preseed-sign-key=" (test)" --channel=stable \
+      --snap="$SNAPD_SNAP" --snap test-snap_1.0_*.snap \
+      "$TESTSLIB"/assertions/developer1-20-dangerous.model "$CONTROL_IMAGE_DIR" > preseed-control.log 2>&1
+
+  for log in preseed.log preseed-control.log; do
+    echo "Make sure no umount errors were reported during preseeding cleanup ($log)"
+    NOMATCH "umount.*failed" < "$log"
+    NOMATCH "target is busy" < "$log"
+  done
+
+  artifact() {
+    local dir="$1"
+    local label
+    label=$(ls "$dir"/system-seed/systems/)
+    echo "$dir/system-seed/systems/$label/preseed.tgz"
+  }
+
+  ARTIFACT=$(artifact "$PREPARE_IMAGE_DIR")
+  CONTROL_ARTIFACT=$(artifact "$CONTROL_IMAGE_DIR")
+
+  mkdir unpacked control-unpacked
+  # the archive holds paths relative to system-data
+  tar -xzf "$ARTIFACT" -C unpacked \
+      var/lib/snapd/system-key \
+      var/lib/snapd/seccomp/bpf/snap.test-snap.read-dev.src
+  tar -xzf "$CONTROL_ARTIFACT" -C control-unpacked \
+      var/lib/snapd/system-key \
+      var/lib/snapd/seccomp/bpf/snap.test-snap.read-dev.src
+
+  echo "The system key records the actions of the target kernel"
+  gojq -r '."seccomp-features" | sort | join(" ")' unpacked/var/lib/snapd/system-key > system-key-actions
+  gojq -r '."seccomp-features" | sort | join(" ")' control-unpacked/var/lib/snapd/system-key > control-system-key-actions
+  # sort the expected actions the same way
+  tr ' ' '\n' < actions_avail | sort | paste -sd ' ' > actions_avail.sorted
+  diff -u actions_avail.sorted system-key-actions
+  NOMATCH 'log' < system-key-actions
+  MATCH 'log' < control-system-key-actions
+
+  echo "The seccomp filter source of the snap was generated in both images"
+  # a strict snap's filter source does not depend on the actions the
+  # kernel supports, so only its presence is checked here; the effect on
+  # complain mode filters is covered by unit tests
+  for src in unpacked control-unpacked; do
+    MATCH '^# Description:' < "$src/var/lib/snapd/seccomp/bpf/snap.test-snap.read-dev.src"
+  done
