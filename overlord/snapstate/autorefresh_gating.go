@@ -209,10 +209,9 @@ func HoldRefreshesBySystem(st *state.State, level HoldLevel, holdTime string, ho
 // snaps that are effectively held, so that clients are no longer told that the
 // snaps will be refreshed once closed. Monitoring of the snaps is left running,
 // as it checks for holds once the snaps close.
-func clearRefreshInhibition(st *state.State, snaps map[naming.InstanceName]*SnapState, snapNames []string) error {
+func clearRefreshInhibition(st *state.State, snaps map[naming.InstanceName]*SnapState, snapNames []naming.InstanceName) error {
 	var held map[string][]string
-	for _, name := range snapNames {
-		instanceName := naming.InstanceName(name)
+	for _, instanceName := range snapNames {
 		snapst := snaps[instanceName]
 		if snapst.RefreshInhibitedTime == nil {
 			continue
@@ -224,7 +223,7 @@ func clearRefreshInhibition(st *state.State, snaps map[naming.InstanceName]*Snap
 				return err
 			}
 		}
-		if _, ok := held[name]; !ok {
+		if _, ok := held[instanceName.String()]; !ok {
 			// the hold isn't effective (e.g. its deadline is in the past)
 			continue
 		}
