@@ -271,13 +271,22 @@ func (*featureSuite) TestPermanentlyDisabledFeatures(c *C) {
 }
 
 func (*featureSuite) TestWIPFeatures(c *C) {
-	f := features.SeedRefresh
-	c.Check(f.IsWIP(), Equals, true)
-	c.Check(f.String(), Equals, "seed-refresh")
-	c.Check(f.IsExported(), Equals, false)
-	c.Check(f.IsEnabledWhenUnset(), Equals, false)
-	for _, known := range features.KnownFeatures() {
-		c.Check(known, Not(Equals), f)
+	for _, tc := range []struct {
+		feature features.SnapdFeature
+		name    string
+	}{
+		{features.SeedRefresh, "seed-refresh"},
+		{features.Workloads, "workloads"},
+	} {
+		f := tc.feature
+		comment := Commentf("feature %q", tc.name)
+		c.Check(f.IsWIP(), Equals, true, comment)
+		c.Check(f.String(), Equals, tc.name)
+		c.Check(f.IsExported(), Equals, false, comment)
+		c.Check(f.IsEnabledWhenUnset(), Equals, false, comment)
+		for _, known := range features.KnownFeatures() {
+			c.Check(known, Not(Equals), f, comment)
+		}
 	}
 }
 
