@@ -13279,7 +13279,7 @@ func (s *snapmgrTestSuite) TestHoldKeepsMonitoringButDoesNotRefreshOnClose(c *C)
 	closeSnap := s.setupMonitoredPreDownload(c)
 	c.Assert(snapstate.IsSnapMonitored(s.state, "foo"), Equals, true)
 
-	err := snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldGeneral, "forever", []string{"foo"})
+	err := snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldGeneral, "forever", []naming.InstanceName{"foo"})
 	c.Assert(err, IsNil)
 
 	// monitoring is left to the goroutine, which checks holds once the snap
@@ -13306,9 +13306,9 @@ func (s *snapmgrTestSuite) TestHoldThenUnholdContinuesRefreshOnClose(c *C) {
 
 	closeSnap := s.setupMonitoredPreDownload(c)
 
-	err := snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldGeneral, "forever", []string{"foo"})
+	err := snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldGeneral, "forever", []naming.InstanceName{"foo"})
 	c.Assert(err, IsNil)
-	c.Assert(snapstate.ProceedWithRefresh(s.state, "system", []string{"foo"}), IsNil)
+	c.Assert(snapstate.ProceedWithRefresh(s.state, "system", []naming.InstanceName{"foo"}), IsNil)
 
 	// the original monitoring is still running and continues the refresh
 	c.Check(snapstate.IsSnapMonitored(s.state, "foo"), Equals, true)
@@ -13343,7 +13343,7 @@ func (s *snapmgrTestSuite) TestHoldWithPastDeadlineKeepsInhibition(c *C) {
 	snapstate.Set(s.state, "foo", &snapst)
 
 	pastDeadline := time.Now().Add(-time.Hour).Format(time.RFC3339)
-	err := snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldGeneral, pastDeadline, []string{"foo"})
+	err := snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldGeneral, pastDeadline, []naming.InstanceName{"foo"})
 	c.Assert(err, IsNil)
 
 	// the hold isn't effective so the snap is still reported as inhibited
@@ -13410,7 +13410,7 @@ func (s *snapmgrTestSuite) TestHardCheckDoesNotInhibitHeldSnap(c *C) {
 
 	// the snap is held after the auto-refresh was created but before the
 	// hard check runs
-	err = snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldGeneral, "forever", []string{"some-snap"})
+	err = snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldGeneral, "forever", []naming.InstanceName{"some-snap"})
 	c.Assert(err, IsNil)
 
 	s.settle(c)
@@ -13576,7 +13576,7 @@ func (s *snapmgrTestSuite) TestHoldClearsRefreshInhibition(c *C) {
 	checkLastRecordedInhibitedSnaps(c, s.state, []string{"some-snap", "some-other-snap"})
 	checkRefreshInhibitWarning(c, s.state, []string{"some-snap", "some-other-snap"}, time.Time{})
 
-	err := snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldGeneral, "forever", []string{"some-snap"})
+	err := snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldGeneral, "forever", []naming.InstanceName{"some-snap"})
 	c.Assert(err, IsNil)
 
 	// the held snap is no longer reported as inhibited, while its monitoring
@@ -13598,14 +13598,14 @@ func (s *snapmgrTestSuite) TestHoldClearsRefreshInhibition(c *C) {
 	checkRefreshInhibitWarning(c, s.state, []string{"some-other-snap"}, time.Time{})
 
 	// holding the remaining snap clears the warning too
-	err = snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldAutoRefresh, "forever", []string{"some-other-snap"})
+	err = snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldAutoRefresh, "forever", []naming.InstanceName{"some-other-snap"})
 	c.Assert(err, IsNil)
 	checkRefreshInhibitNotice(c, s.state, 3)
 	checkLastRecordedInhibitedSnaps(c, s.state, nil)
 	checkNoRefreshInhibitWarning(c, s.state)
 
 	// holding a snap that isn't inhibited doesn't record a new notice
-	err = snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldGeneral, "forever", []string{"some-snap"})
+	err = snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldGeneral, "forever", []naming.InstanceName{"some-snap"})
 	c.Assert(err, IsNil)
 	checkRefreshInhibitNotice(c, s.state, 3)
 
