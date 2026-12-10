@@ -246,6 +246,19 @@ const kubernetesSupportConnectedPlugSeccompAutobindUnix = `
 bind
 `
 
+const kubernetesSupportConnectedPlugAppArmorCilium = `
+# Allow using Cilium as the CNI
+
+# Cilium's CNI plugin queues endpoint deletions under /run/cilium/deleteQueue
+# and locks it while the agent is unavailable. Removing a node also deletes
+# Cilium's runtime state and pinned BPF objects, or the next install inherits
+# a broken datapath.
+/{,var/}run/cilium/{,**} rwk,
+/sys/fs/bpf/{,**} r,
+/sys/fs/bpf/cilium/{,**} rw,
+/sys/fs/bpf/tc/globals/{,**} rw,
+`
+
 const kubernetesSupportConnectedPlugSeccompKubelet = `
 # Allow running as the kubelet service
 mount
@@ -293,16 +306,21 @@ var kubernetesSupportConnectedPlugKmodKubeProxy = []string{
 	`stp`,
 }
 
+var kubernetesSupportConnectedPlugKmodCilium = []string{
+	`iptable_raw`,
+	`xt_socket`,
+}
+
 type kubernetesSupportInterface struct {
 	commonInterface
 }
 
 func (iface *kubernetesSupportInterface) ServicePermanentPlug(plug *snap.PlugInfo) []interfaces.PlugServicesSnippet {
-	// only autobind-unix flavor does not get Delegate=true, all other flavors
-	// are usable to manage control groups of processes/containers, and thus
-	// need Delegate=true
+	// autobind-unix and cilium flavors do not get Delegate=true, all other
+	// flavors are usable to manage control groups of processes/containers, and
+	// thus need Delegate=true
 	flavor := k8sFlavor(plug)
-	if flavor == "autobind-unix" {
+	if flavor == "autobind-unix" || flavor == "cilium" {
 		return nil
 	}
 
@@ -335,6 +353,8 @@ func (iface *kubernetesSupportInterface) AppArmorConnectedPlug(spec *apparmor.Sp
 		snippet += kubernetesSupportConnectedPlugAppArmorAutobindUnix
 	case "autobind-unix":
 		snippet = kubernetesSupportConnectedPlugAppArmorAutobindUnix
+	case "cilium":
+		snippet = kubernetesSupportConnectedPlugAppArmorCilium
 	default:
 		systemd_run_extra = kubernetesSupportConnectedPlugAppArmorKubeletSystemdRun
 		snippet += kubernetesSupportConnectedPlugAppArmorKubelet
@@ -349,10 +369,13 @@ func (iface *kubernetesSupportInterface) AppArmorConnectedPlug(spec *apparmor.Sp
 }
 
 func (iface *kubernetesSupportInterface) SecCompConnectedPlug(spec *seccomp.Specification, plug *interfaces.ConnectedPlug, slot *interfaces.ConnectedSlot) error {
-	// All flavors should include the autobind-unix rules, but we add the
-	// privileged kubelet rules conditionally.
-	snippet := kubernetesSupportConnectedPlugSeccompAutobindUnix
+	// All flavors except cilium should include the autobind-unix rules, but we
+	// add the privileged kubelet rules conditionally.
 	flavor := k8sFlavor(plug)
+	if flavor == "cilium" {
+		return nil
+	}
+	snippet := kubernetesSupportConnectedPlugSeccompAutobindUnix
 	if flavor == "kubelet" || flavor == "" {
 		snippet += kubernetesSupportConnectedPlugSeccompKubelet
 	}
@@ -371,12 +394,16 @@ func (iface *kubernetesSupportInterface) UDevConnectedPlug(spec *udev.Specificat
 }
 
 func (iface *kubernetesSupportInterface) KModConnectedPlug(spec *kmod.Specification, plug *interfaces.ConnectedPlug, slot *interfaces.ConnectedSlot) error {
-	flavor := k8sFlavor(plug)
-	if flavor == "kubeproxy" || flavor == "" {
-		for _, m := range kubernetesSupportConnectedPlugKmodKubeProxy {
-			if err := spec.AddModule(m); err != nil {
-				return err
-			}
+	var modules []string
+	switch k8sFlavor(plug) {
+	case "kubeproxy", "":
+		modules = kubernetesSupportConnectedPlugKmodKubeProxy
+	case "cilium":
+		modules = kubernetesSupportConnectedPlugKmodCilium
+	}
+	for _, m := range modules {
+		if err := spec.AddModule(m); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -384,9 +411,9 @@ func (iface *kubernetesSupportInterface) KModConnectedPlug(spec *kmod.Specificat
 
 func (iface *kubernetesSupportInterface) BeforePreparePlug(plug *snap.PlugInfo) error {
 	// It's fine if flavor isn't specified, but if it is, it needs to be
-	// either "kubelet", "kubeproxy" or "autobind-unix"
-	if t, ok := plug.Attrs["flavor"]; ok && t != "kubelet" && t != "kubeproxy" && t != "autobind-unix" {
-		return fmt.Errorf(`kubernetes-support plug requires "flavor" to be either "kubelet", "kubeproxy" or "autobind-unix"`)
+	// either "kubelet", "kubeproxy", "autobind-unix" or "cilium"
+	if t, ok := plug.Attrs["flavor"]; ok && t != "kubelet" && t != "kubeproxy" && t != "autobind-unix" && t != "cilium" {
+		return fmt.Errorf(`kubernetes-support plug requires "flavor" to be either "kubelet", "kubeproxy", "autobind-unix" or "cilium"`)
 	}
 
 	return nil
