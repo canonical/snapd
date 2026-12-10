@@ -235,6 +235,21 @@ func chooseTargetSnapdVersion() (*targetSnapdInfo, error) {
 	return &targetSnapdInfo{path: snapdPath, preseedPath: preseedPath, version: whichVer}, nil
 }
 
+// checkSeccompActionsSupport checks that snapd of the given version, which
+// is the one preseeding runs, can generate seccomp profiles for a target
+// kernel described by a seccomp actions file.
+func checkSeccompActionsSupport(snapdVersion string) error {
+	res, err := strutil.VersionCompare(snapdVersion, snapdSeccompActionsVer)
+	if err != nil {
+		return err
+	}
+	if res < 0 {
+		return fmt.Errorf("cannot use the seccomp actions file: snapd %s from the target system does not support it, the minimum required version is %s",
+			snapdVersion, snapdSeccompActionsVer)
+	}
+	return nil
+}
+
 // seccompActionsAvailPath is the path, relative to the root of the chroot,
 // of the kernel file listing the seccomp actions supported by the running
 // kernel. It is read by snapd, when computing the system key and deciding
@@ -540,6 +555,20 @@ func prepareCore20Chroot(opts *CoreOptions) (popts *preseedCoreOptions, cleanup 
 		}
 	}
 
+	if opts.SeccompActionsFile != "" {
+		// preseeding runs snapd from the snapd snap of the seed, so it is
+		// the one that has to support the seccomp actions file
+		snapdInfoDir := filepath.Join(snapdMountPath, dirs.CoreLibExecDir)
+		ver, _, err := snapdtool.SnapdVersionFromInfoFile(snapdInfoDir)
+		if err == nil {
+			err = checkSeccompActionsSupport(ver)
+		}
+		if err != nil {
+			cleanup()
+			return nil, nil, err
+		}
+	}
+
 	return popts, cleanup, nil
 }
 
@@ -735,13 +764,8 @@ func prepareClassicChroot(preseedChroot string, reset bool, label string, seccom
 	}
 
 	if seccompActions != "" {
-		res, err := strutil.VersionCompare(targetSnapd.version, snapdSeccompActionsVer)
-		if err != nil {
+		if err := checkSeccompActionsSupport(targetSnapd.version); err != nil {
 			return nil, nil, err
-		}
-		if res < 0 {
-			return nil, nil, fmt.Errorf("cannot use the seccomp actions file: snapd %s from the target system does not support it, the minimum required version is %s",
-				targetSnapd.version, snapdSeccompActionsVer)
 		}
 
 		// write the copy from inside the chroot, so that a symlink planted
