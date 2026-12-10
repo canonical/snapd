@@ -802,10 +802,6 @@ func inhibitRefresh(st *state.State, snapst *SnapState, snapsup *SnapSetup, info
 		return false, err
 	}
 	if held {
-		busyErr.timeRemaining = maxInhibitionDurationValue.Truncate(time.Second)
-		if snapst.RefreshInhibitedTime != nil {
-			busyErr.timeRemaining = (maxInhibitionDurationValue - now.Sub(*snapst.RefreshInhibitedTime)).Truncate(time.Second)
-		}
 		return false, busyErr
 	}
 
