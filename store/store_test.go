@@ -4534,7 +4534,7 @@ func (s *storeTestSuite) TestStoreNoAccess(c *C) {
 	_, err = sto.SnapInfo(s.ctx, store.SnapSpec{Name: "snap"}, s.user)
 	c.Check(err, testutil.ErrorIs, store.ErrStoreOffline)
 
-	err = sto.UploadConfdbControl(s.ctx, makeConfdbControl())
+	err = sto.UploadConfdbControl(s.ctx, makeConfdbControl(), makeSerial(c))
 	c.Check(err, testutil.ErrorIs, store.ErrStoreOffline)
 
 	_, err = sto.UserInfo("me@example.com")

@@ -66,7 +66,7 @@ type mockStore struct {
 	assertion   func(assertType *asserts.AssertionType, key []string) (asserts.Assertion, error)
 
 	exchangeMessages    func(ctx context.Context, req *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error)
-	uploadConfdbControl func(ctx context.Context, cc *asserts.ConfdbControl) error
+	uploadConfdbControl func(ctx context.Context, cc *asserts.ConfdbControl, serial *asserts.Serial) error
 }
 
 func (s *mockStore) Assertion(assertType *asserts.AssertionType, key []string, _ *auth.UserState) (asserts.Assertion, error) {
@@ -82,18 +82,22 @@ func (s *mockStore) ExchangeMessages(ctx context.Context, req *store.MessageExch
 	return s.exchangeMessages(ctx, req)
 }
 
-func (s *mockStore) UploadConfdbControl(ctx context.Context, cc *asserts.ConfdbControl) error {
-	return s.uploadConfdbControl(ctx, cc)
+func (s *mockStore) UploadConfdbControl(ctx context.Context, cc *asserts.ConfdbControl, serial *asserts.Serial) error {
+	return s.uploadConfdbControl(ctx, cc, serial)
 }
 
 type mockDeviceBackend struct {
-	serial        *asserts.Serial
+	serial        func() (*asserts.Serial, error)
 	confdbControl func() (*asserts.ConfdbControl, error)
 	sign          func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error)
 }
 
 func (m *mockDeviceBackend) Serial() (*asserts.Serial, error) {
-	return m.serial, nil
+	if m.serial != nil {
+		return m.serial()
+	}
+
+	return nil, state.ErrNoState
 }
 
 func (m *mockDeviceBackend) ConfdbControl() (*asserts.ConfdbControl, error) {
@@ -156,6 +160,9 @@ type deviceMgmtMgrSuite struct {
 	mgr        *devicemgmtstate.DeviceMgmtManager
 	store      *mockStore
 	logbuf     *bytes.Buffer
+
+	serial        *asserts.Serial
+	confdbControl *asserts.ConfdbControl
 }
 
 var _ = Suite(&deviceMgmtMgrSuite{})
@@ -226,8 +233,11 @@ func (s *deviceMgmtMgrSuite) SetUpTest(c *C) {
 		},
 	})
 
+	s.serial = s.makeSerial(c, "serial-1")
+	s.confdbControl = s.makeConfdbControl()
+
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign:   s.makeResponseMessage,
 	})
 }
@@ -269,6 +279,10 @@ func (s *deviceMgmtMgrSuite) makeSerial(c *C, serial string) *asserts.Serial {
 	return as.(*asserts.Serial)
 }
 
+func (s *deviceMgmtMgrSuite) deviceSerial() (*asserts.Serial, error) {
+	return s.serial, nil
+}
+
 func (s *deviceMgmtMgrSuite) makeConfdbControl() *asserts.ConfdbControl {
 	return assertstest.FakeAssertion(map[string]any{
 		"type":     "confdb-control",
@@ -277,6 +291,10 @@ func (s *deviceMgmtMgrSuite) makeConfdbControl() *asserts.ConfdbControl {
 		"serial":   "serial-1",
 		"groups":   []any{},
 	}).(*asserts.ConfdbControl)
+}
+
+func (s *deviceMgmtMgrSuite) deviceConfdbControl() (*asserts.ConfdbControl, error) {
+	return s.confdbControl, nil
 }
 
 func (s *deviceMgmtMgrSuite) mockStore(exchangeMessages func(context.Context, *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error)) *mockStore {
@@ -1158,7 +1176,7 @@ func (s *deviceMgmtMgrSuite) TestDoDispatchMessagesEvictedSequenceRejected(c *C)
 
 	signed := make(map[string]asserts.MessageStatus)
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			signed[messageID] = status
 
@@ -1253,7 +1271,7 @@ func (s *deviceMgmtMgrSuite) TestDoDispatchMessagesBlockedSequenceRejected(c *C)
 
 	signed := make(map[string]asserts.MessageStatus)
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			signed[messageID] = status
 
@@ -1619,7 +1637,9 @@ func (s *deviceMgmtMgrSuite) TestDoValidateMessageDeviceNotTargeted(c *C) {
 		}, nil
 	})
 
-	s.mgr.MockBackend(&mockDeviceBackend{serial: s.makeSerial(c, "other-serial")})
+	s.mgr.MockBackend(&mockDeviceBackend{
+		serial: func() (*asserts.Serial, error) { return s.makeSerial(c, "other-serial"), nil },
+	})
 
 	s.runner.AddHandler("queue-mgmt-response", noopTask, nil)
 
@@ -2334,7 +2354,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseSequencedOK(c *C) {
 	})
 
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			c.Check(accountID, Equals, "operator")
 			c.Check(messageID, Equals, "mesg-1")
@@ -2424,7 +2444,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseStatusAlreadyKnown(c *C) {
 	})
 
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			c.Check(messageID, Equals, "mesg-1")
 			c.Check(status, Equals, asserts.MessageStatusRejected)
@@ -2451,7 +2471,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseIdempotent(c *C) {
 
 	signCalls := 0
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			signCalls++
 			return s.makeResponseMessage(accountID, messageID, status, body)
@@ -2520,7 +2540,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseResultFromChangeError(c *C) {
 	})
 
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			c.Check(messageID, Equals, "mesg-1")
 			c.Check(status, Equals, asserts.MessageStatusError)
@@ -2629,7 +2649,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseSubsystemChangeError(c *C) {
 		})
 
 		s.mgr.MockBackend(&mockDeviceBackend{
-			serial: s.makeSerial(c, "serial-1"),
+			serial: s.deviceSerial,
 			sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 				c.Check(messageID, Equals, msgID, cmt)
 				c.Check(status, Equals, asserts.MessageStatusError, cmt)
@@ -2669,7 +2689,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseNoHandlerForMessageKind(c *C) {
 	s.mgr.SetState(ms)
 
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			c.Check(accountID, Equals, "operator")
 			c.Check(messageID, Equals, "msg1")
@@ -2791,7 +2811,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseSubsystemChangeNeverReady(c *C) 
 	})
 
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			c.Check(status, Equals, asserts.MessageStatusError)
 			c.Check(string(body), Equals, fmt.Sprintf(
@@ -2841,7 +2861,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseSigningError(c *C) {
 	})
 
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(_, _ string, _ asserts.MessageStatus, _ []byte) (*asserts.ResponseMessage, error) {
 			return nil, fmt.Errorf("device key not found")
 		},
@@ -2954,7 +2974,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseRejectedSequenceEvicted(c *C) {
 
 	signed := make(map[string]asserts.MessageStatus)
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			signed[messageID] = status
 
@@ -3201,21 +3221,21 @@ func (s *deviceMgmtMgrSuite) TestDoUploadConfdbControlOK(c *C) {
 	s.st.Lock()
 	defer s.st.Unlock()
 
-	cc := s.makeConfdbControl()
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial:        s.makeSerial(c, "serial-1"),
-		confdbControl: func() (*asserts.ConfdbControl, error) { return cc, nil },
+		serial:        s.deviceSerial,
+		confdbControl: s.deviceConfdbControl,
 		sign:          s.makeResponseMessage,
 	})
 
 	calls := 0
-	s.store.uploadConfdbControl = func(_ context.Context, uploaded *asserts.ConfdbControl) error {
+	s.store.uploadConfdbControl = func(_ context.Context, uploaded *asserts.ConfdbControl, uploadedSerial *asserts.Serial) error {
 		// The handler must not hold the state lock during the upload.
 		s.st.Lock()
 		defer s.st.Unlock()
 
 		calls++
-		c.Check(uploaded, Equals, cc)
+		c.Check(uploaded, Equals, s.confdbControl)
+		c.Check(uploadedSerial, Equals, s.serial)
 		return nil
 	}
 
@@ -3234,7 +3254,7 @@ func (s *deviceMgmtMgrSuite) TestDoUploadConfdbControlNoConfdbControl(c *C) {
 	s.st.Lock()
 	defer s.st.Unlock()
 
-	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl) error {
+	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl, *asserts.Serial) error {
 		c.Error("unexpected upload without a confdb-control assertion")
 		return nil
 	}
@@ -3248,19 +3268,70 @@ func (s *deviceMgmtMgrSuite) TestDoUploadConfdbControlNoConfdbControl(c *C) {
 	c.Check(changes[0].Status(), Equals, state.DoneStatus)
 }
 
+func (s *deviceMgmtMgrSuite) TestDoUploadConfdbControlNoSerial(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	s.mgr.MockBackend(&mockDeviceBackend{
+		serial:        func() (*asserts.Serial, error) { return nil, state.ErrNoState },
+		confdbControl: s.deviceConfdbControl,
+		sign:          s.makeResponseMessage,
+	})
+
+	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl, *asserts.Serial) error {
+		c.Error("unexpected upload without a serial")
+		return nil
+	}
+
+	devicemgmtstate.RequestConfdbControlUpload(s.st)
+
+	s.settle(c)
+
+	changes := changesOfKind(s.st.Changes(), "upload-confdb-control")
+	c.Assert(changes, HasLen, 1)
+	c.Check(changes[0].Status(), Equals, state.DoneStatus)
+}
+
+func (s *deviceMgmtMgrSuite) TestDoUploadConfdbControlSerialError(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	s.mgr.MockBackend(&mockDeviceBackend{
+		serial:        func() (*asserts.Serial, error) { return nil, fmt.Errorf("database unavailable") },
+		confdbControl: s.deviceConfdbControl,
+		sign:          s.makeResponseMessage,
+	})
+
+	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl, *asserts.Serial) error {
+		c.Error("unexpected upload after a serial lookup error")
+		return nil
+	}
+
+	devicemgmtstate.RequestConfdbControlUpload(s.st)
+
+	s.settle(c)
+
+	changes := changesOfKind(s.st.Changes(), "upload-confdb-control")
+	c.Assert(changes, HasLen, 1)
+	tasks := changes[0].Tasks()
+	c.Assert(tasks, HasLen, 1)
+	c.Check(tasks[0].Status(), Equals, state.ErrorStatus)
+	c.Check(strings.Join(tasks[0].Log(), "\n"), testutil.Contains, "database unavailable")
+}
+
 func (s *deviceMgmtMgrSuite) TestDoUploadConfdbControlDatabaseError(c *C) {
 	s.st.Lock()
 	defer s.st.Unlock()
 
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		confdbControl: func() (*asserts.ConfdbControl, error) {
 			return nil, fmt.Errorf("database unavailable")
 		},
 		sign: s.makeResponseMessage,
 	})
 
-	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl) error {
+	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl, *asserts.Serial) error {
 		c.Error("unexpected upload after a database error")
 		return nil
 	}
@@ -3282,12 +3353,12 @@ func (s *deviceMgmtMgrSuite) TestDoUploadConfdbControlStoreError(c *C) {
 	defer s.st.Unlock()
 
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial:        s.makeSerial(c, "serial-1"),
-		confdbControl: func() (*asserts.ConfdbControl, error) { return s.makeConfdbControl(), nil },
+		serial:        s.deviceSerial,
+		confdbControl: s.deviceConfdbControl,
 		sign:          s.makeResponseMessage,
 	})
 
-	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl) error {
+	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl, *asserts.Serial) error {
 		return fmt.Errorf("store unavailable")
 	}
 
@@ -3308,13 +3379,13 @@ func (s *deviceMgmtMgrSuite) TestDoUploadConfdbControlRetriesOnContextCancellati
 	defer s.st.Unlock()
 
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial:        s.makeSerial(c, "serial-1"),
-		confdbControl: func() (*asserts.ConfdbControl, error) { return s.makeConfdbControl(), nil },
+		serial:        s.deviceSerial,
+		confdbControl: s.deviceConfdbControl,
 		sign:          s.makeResponseMessage,
 	})
 
 	tb := &tomb.Tomb{}
-	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl) error {
+	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl, *asserts.Serial) error {
 		// Kill the tomb mid-call to simulate a shutdown racing with the upload.
 		tb.Kill(fmt.Errorf("shutting down"))
 		return context.Canceled

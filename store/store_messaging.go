@@ -144,15 +144,22 @@ func (s *Store) ExchangeMessages(ctx context.Context, req *MessageExchangeReques
 }
 
 // UploadConfdbControl calls the store's /v2/messages/confdb-control endpoint to
-// upload the device's confdb-control assertion.
-func (s *Store) UploadConfdbControl(ctx context.Context, cc *asserts.ConfdbControl) error {
+// upload the device's confdb-control assertion along with its serial assertion.
+func (s *Store) UploadConfdbControl(ctx context.Context, cc *asserts.ConfdbControl, serial *asserts.Serial) error {
 	if cc == nil {
 		return fmt.Errorf("confdb-control assertion cannot be nil")
 	}
+	if serial == nil {
+		return fmt.Errorf("serial assertion cannot be nil")
+	}
 
 	reqData, err := json.Marshal(struct {
-		Assertion string `json:"assertion"`
-	}{Assertion: string(asserts.Encode(cc))})
+		ConfdbControl string `json:"confdb-control"`
+		Serial        string `json:"serial"`
+	}{
+		ConfdbControl: string(asserts.Encode(cc)),
+		Serial:        string(asserts.Encode(serial)),
+	})
 	if err != nil {
 		return fmt.Errorf("cannot marshal confdb-control upload: %w", err)
 	}

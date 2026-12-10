@@ -1152,6 +1152,15 @@ func (m *DeviceMgmtManager) doUploadConfdbControl(t *state.Task, tomb *tomb.Tomb
 	m.state.Lock()
 	defer m.state.Unlock()
 
+	serial, err := m.device.Serial()
+	if err != nil {
+		if errors.Is(err, state.ErrNoState) {
+			return nil
+		}
+
+		return err
+	}
+
 	cc, err := m.device.ConfdbControl()
 	if err != nil {
 		if errors.Is(err, state.ErrNoState) {
@@ -1169,7 +1178,7 @@ func (m *DeviceMgmtManager) doUploadConfdbControl(t *state.Task, tomb *tomb.Tomb
 
 	ctx := tomb.Context(nil)
 	m.state.Unlock()
-	err = sto.UploadConfdbControl(ctx, cc)
+	err = sto.UploadConfdbControl(ctx, cc, serial)
 	m.state.Lock()
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return &state.Retry{}

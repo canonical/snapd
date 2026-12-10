@@ -139,6 +139,6 @@ func (Store) ExchangeMessages(ctx context.Context, req *store.MessageExchangeReq
 	panic("ExchangeMessages not expected")
 }
 
-func (Store) UploadConfdbControl(ctx context.Context, cc *asserts.ConfdbControl) error {
+func (Store) UploadConfdbControl(ctx context.Context, cc *asserts.ConfdbControl, serial *asserts.Serial) error {
 	panic("UploadConfdbControl not expected")
 }

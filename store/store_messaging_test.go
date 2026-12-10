@@ -32,6 +32,22 @@ import (
 	. "gopkg.in/check.v1"
 )
 
+func makeSerial(c *C) *asserts.Serial {
+	devKey, _ := assertstest.GenerateKey(752)
+	encDevKey, err := asserts.EncodePublicKey(devKey.PublicKey())
+	c.Assert(err, IsNil)
+
+	return assertstest.FakeAssertion(map[string]any{
+		"type":                "serial",
+		"authority-id":        "can0nical",
+		"brand-id":            "can0nical",
+		"model":               "generic-classic",
+		"serial":              "serial-serial",
+		"device-key":          string(encDevKey),
+		"device-key-sha3-384": devKey.PublicKey().ID(),
+	}).(*asserts.Serial)
+}
+
 func makeConfdbControl() *asserts.ConfdbControl {
 	return assertstest.FakeAssertion(map[string]any{
 		"type":     "confdb-control",
@@ -190,6 +206,7 @@ func (s *storeMessagingSuite) TestExchangeMessagesServerError(c *C) {
 
 func (s *storeMessagingSuite) TestUploadConfdbControlOK(c *C) {
 	cc := makeConfdbControl()
+	serial := makeSerial(c)
 
 	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c.Check(r.Method, Equals, "POST")
@@ -201,12 +218,13 @@ func (s *storeMessagingSuite) TestUploadConfdbControlOK(c *C) {
 		body, err := io.ReadAll(r.Body)
 		c.Assert(err, IsNil)
 
-		var req struct {
-			Assertion string `json:"assertion"`
-		}
+		var req map[string]string
 		err = json.Unmarshal(body, &req)
 		c.Assert(err, IsNil)
-		c.Check(req.Assertion, Equals, string(asserts.Encode(cc)))
+		c.Check(req, DeepEquals, map[string]string{
+			"confdb-control": string(asserts.Encode(cc)),
+			"serial":         string(asserts.Encode(serial)),
+		})
 
 		w.WriteHeader(200)
 	}))
@@ -218,19 +236,28 @@ func (s *storeMessagingSuite) TestUploadConfdbControlOK(c *C) {
 		StoreBaseURL: mockServerURL,
 	}, dauthCtx)
 
-	err := sto.UploadConfdbControl(s.ctx, cc)
+	err := sto.UploadConfdbControl(s.ctx, cc, serial)
 	c.Assert(err, IsNil)
 }
 
-func (s *storeMessagingSuite) TestUploadConfdbControlNilAssertion(c *C) {
+func (s *storeMessagingSuite) TestUploadConfdbControlNilArguments(c *C) {
 	mockServerURL, _ := url.Parse("http://store.example.com")
 	dauthCtx := &testDauthContext{c: c, device: s.device}
 	sto := store.New(&store.Config{
 		StoreBaseURL: mockServerURL,
 	}, dauthCtx)
 
-	err := sto.UploadConfdbControl(s.ctx, nil)
-	c.Assert(err, ErrorMatches, "confdb-control assertion cannot be nil")
+	for _, t := range []struct {
+		cc     *asserts.ConfdbControl
+		serial *asserts.Serial
+		err    string
+	}{
+		{nil, makeSerial(c), "confdb-control assertion cannot be nil"},
+		{makeConfdbControl(), nil, "serial assertion cannot be nil"},
+	} {
+		err := sto.UploadConfdbControl(s.ctx, t.cc, t.serial)
+		c.Check(err, ErrorMatches, t.err)
+	}
 }
 
 func (s *storeMessagingSuite) TestUploadConfdbControlEndpointDisabled(c *C) {
@@ -257,7 +284,7 @@ func (s *storeMessagingSuite) TestUploadConfdbControlEndpointDisabled(c *C) {
 		StoreBaseURL: mockServerURL,
 	}, dauthCtx)
 
-	err := sto.UploadConfdbControl(s.ctx, cc)
+	err := sto.UploadConfdbControl(s.ctx, cc, makeSerial(c))
 	c.Assert(
 		err,
 		ErrorMatches,
@@ -280,6 +307,6 @@ func (s *storeMessagingSuite) TestUploadConfdbControlServerError(c *C) {
 		StoreBaseURL: mockServerURL,
 	}, dauthCtx)
 
-	err := sto.UploadConfdbControl(s.ctx, cc)
+	err := sto.UploadConfdbControl(s.ctx, cc, makeSerial(c))
 	c.Assert(err, ErrorMatches, "cannot upload confdb-control assertion: got unexpected HTTP status code 500 via POST to .*")
 }
