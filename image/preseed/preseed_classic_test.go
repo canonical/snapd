@@ -449,9 +449,10 @@ func (s *preseedSuite) TestRunPreseedSeccompActionsHappy(c *C) {
 	c.Assert(mockTargetSnapd.Calls(), HasLen, 1)
 
 	// the actions file is copied into the chroot and bind-mounted over the
-	// chroot's actions_avail; a procfs of our own is mounted over the
-	// chroot's /proc first and made private, so that the bind mount cannot
-	// propagate out of the chroot
+	// chroot's actions_avail; the chroot's /proc is first made to receive
+	// mounts only, so that no mount on top of it can propagate to the host's
+	// /proc, and a procfs of our own is mounted over it to hold the bind
+	// mount
 	c.Check(mockMountCmd.Calls(), DeepEquals, [][]string{
 		{"mount", "-t", "proc", "none", filepath.Join(tmpDir, "/proc")},
 		{"mount", "-t", "devtmpfs", "none", filepath.Join(tmpDir, "/dev")},
@@ -459,8 +460,8 @@ func (s *preseedSuite) TestRunPreseedSeccompActionsHappy(c *C) {
 		// and mocking dirs.RootDir
 		{"mount", "-t", "squashfs", "-o", "ro,x-gdu.hide,x-gvfs-hide", "/a/core.snap", filepath.Join(tmpDir, targetSnapdRoot)},
 		// the seccomp mounts are made once the version of the snapd to run is known
+		{"mount", "--make-slave", filepath.Join(tmpDir, "/proc")}, // wokeignore:rule=slave
 		{"mount", "-t", "proc", "none", filepath.Join(tmpDir, "/proc")},
-		{"mount", "--make-private", filepath.Join(tmpDir, "/proc")},
 		{"mount", "--bind", filepath.Join(tmpDir, chrootSeccompActionsPath), filepath.Join(tmpDir, seccompActionsAvailPath)},
 	})
 	// order of umounts is reversed, and the copy of the actions file is
@@ -475,9 +476,9 @@ func (s *preseedSuite) TestRunPreseedSeccompActionsHappy(c *C) {
 	c.Check(filepath.Join(tmpDir, chrootSeccompActionsPath), testutil.FileAbsent)
 }
 
-// If /proc cannot be made private, preseeding must not go on: the bind
-// mount over actions_avail could then be visible from the host.
-func (s *preseedSuite) TestRunPreseedSeccompActionsMakePrivateFailure(c *C) {
+// If mount propagation from /proc cannot be stopped, preseeding must not go
+// on: mounts on top of it could then be visible from the host.
+func (s *preseedSuite) TestRunPreseedSeccompActionsStopPropagationFailure(c *C) {
 	tmpDir := c.MkDir()
 	dirs.SetRootDir(tmpDir)
 	defer mockChrootDirs(c, tmpDir, true)()
@@ -486,7 +487,7 @@ func (s *preseedSuite) TestRunPreseedSeccompActionsMakePrivateFailure(c *C) {
 	defer restoreSyscallChroot()
 
 	mockMountCmd := testutil.MockCommand(c, "mount", `
-if [ "$1" = --make-private ]; then
+if [ "$1" = --make-slave ]; then # wokeignore:rule=slave
   echo "nope" 1>&2
   exit 33
 fi
@@ -502,14 +503,12 @@ fi
 	c.Assert(os.WriteFile(actionsFile, []byte("allow\n"), 0644), IsNil)
 
 	c.Check(preseed.Classic(tmpDir, &preseed.ClassicOptions{SeccompActionsFile: actionsFile}), ErrorMatches,
-		fmt.Sprintf("cannot prepare chroot: cannot make /proc private: exit status 33\noutput: nope\n"))
+		fmt.Sprintf("cannot prepare chroot: cannot stop mount propagation from /proc: exit status 33\noutput: nope\n"))
 
-	// everything mounted before the failure was unmounted again, the
-	// procfs of the seccomp actions code first, and actions_avail was not
-	// bind-mounted
+	// everything mounted before the failure was unmounted again, and
+	// neither a procfs of our own nor actions_avail was mounted
 	targetSnapdRoot := filepath.Join(tmpDir, "target-core-mounted-here")
 	c.Check(mockUmountCmd.Calls(), DeepEquals, [][]string{
-		{"umount", filepath.Join(tmpDir, "/proc")},
 		{"umount", filepath.Join(tmpDir, targetSnapdRoot)},
 		{"umount", "--lazy", filepath.Join(tmpDir, "/dev")},
 		{"umount", filepath.Join(tmpDir, "/proc")},

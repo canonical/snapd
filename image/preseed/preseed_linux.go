@@ -780,13 +780,22 @@ func prepareClassicChroot(preseedChroot string, reset bool, label string, seccom
 			}
 		})
 
-		// Mount a procfs of our own over whatever is mounted at /proc and
-		// stop mounts made under it from propagating. If /proc in the chroot
-		// is a bind mount of the host's /proc, the bind mount over
-		// actions_avail below would otherwise be visible from the host.
-		// Unmounting the procfs again in cleanup reveals the mount below.
+		// If /proc in the chroot is a bind mount of the host's /proc, it
+		// is usually shared with it, and mounts made on top of it would
+		// propagate to the host's /proc. Make it receive mounts only first,
+		// so that mounts no longer propagate from it to the host, while it
+		// still receives mounts from there. This is not undone in cleanup: a
+		// mount cannot be put back into its old peer group.
 		procPath := filepath.Join(rootDir, "/proc")
-		cmd := exec.Command("mount", "-t", "proc", "none", procPath)
+		cmd := exec.Command("mount", "--make-slave", procPath) // wokeignore:rule=slave
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return nil, nil, fmt.Errorf("cannot stop mount propagation from /proc: %v\noutput: %s", err, out)
+		}
+
+		// Mount a procfs of our own over whatever is mounted at /proc, to
+		// hold the bind mount over actions_avail below. Unmounting the
+		// procfs again in cleanup reveals the mount below.
+		cmd = exec.Command("mount", "-t", "proc", "none", procPath)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return nil, nil, fmt.Errorf("cannot mount proc: %v\noutput: %s", err, out)
 		}
@@ -796,10 +805,6 @@ func prepareClassicChroot(preseedChroot string, reset bool, label string, seccom
 				fmt.Fprintf(Stdout, "cannot unmount /proc: %s\noutput: %s\n", err, out)
 			}
 		})
-		cmd = exec.Command("mount", "--make-private", procPath)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return nil, nil, fmt.Errorf("cannot make /proc private: %v\noutput: %s", err, out)
-		}
 
 		cmd = exec.Command("mount", "--bind", filepath.Join(rootDir, chrootSeccompActionsPath), filepath.Join(rootDir, seccompActionsAvailPath))
 		if out, err := cmd.CombinedOutput(); err != nil {
