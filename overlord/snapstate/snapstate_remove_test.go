@@ -1596,10 +1596,10 @@ func (s *snapmgrTestSuite) TestRemoveMany(c *C) {
 		SnapType: string(snap.TypeApp),
 	})
 
-	removed, tts, err := snapstate.RemoveMany(s.state, []string{"one", "two"}, nil)
+	removed, tts, err := snapstate.RemoveMany(s.state, []naming.InstanceName{"one", "two"}, nil)
 	c.Assert(err, IsNil)
 	c.Assert(tts, HasLen, 2)
-	c.Check(removed, DeepEquals, []string{"one", "two"})
+	c.Check(removed, DeepEquals, []naming.InstanceName{"one", "two"})
 
 	// snaps of app type will also have snapshots taken if the purge is not set
 	c.Assert(s.state.TaskCount(), Equals, 9*2)
@@ -1691,7 +1691,7 @@ func (s *snapmgrTestSuite) testRemoveManyDiskSpaceCheck(c *C, checkEnabled, auto
 		Current: snap.R(1),
 	})
 
-	_, _, err := snapstate.RemoveMany(s.state, []string{"one", "two"}, nil)
+	_, _, err := snapstate.RemoveMany(s.state, []naming.InstanceName{"one", "two"}, nil)
 	if checkEnabled && automaticSnapshot {
 		c.Check(snapshotSizeCall, Equals, 2)
 		c.Check(checkFreeSpaceCall, Equals, 1)
@@ -1754,14 +1754,14 @@ func (s *snapmgrTestSuite) TestRemoveConfigureDiskSpaceReservation(c *C) {
 		Current: snap.R(1),
 	})
 
-	_, _, err := snapstate.RemoveMany(s.state, []string{"one"}, nil)
+	_, _, err := snapstate.RemoveMany(s.state, []naming.InstanceName{"one"}, nil)
 	c.Assert(err, FitsTypeOf, &snapstate.InsufficientSpaceError{})
 
 	tr = config.NewTransaction(s.state)
 	tr.Set("core", "disk-reservation.size", "1000")
 	tr.Commit()
 
-	_, _, err = snapstate.RemoveMany(s.state, []string{"one"}, nil)
+	_, _, err = snapstate.RemoveMany(s.state, []naming.InstanceName{"one"}, nil)
 	c.Assert(err, IsNil)
 	c.Check(requiredSizes, DeepEquals, []uint64{2123, 1123})
 }
@@ -1831,7 +1831,7 @@ func (s *snapmgrTestSuite) TestRemoveManyDiskSpaceReservationZeroChecksSnapshotS
 		Current: snap.R(1),
 	})
 
-	_, _, err := snapstate.RemoveMany(s.state, []string{"one"}, nil)
+	_, _, err := snapstate.RemoveMany(s.state, []naming.InstanceName{"one"}, nil)
 	c.Assert(err, IsNil)
 	c.Check(automaticSnapshotCalled, Equals, true)
 	// 0B reservation means checks run with just the snapshot size, no buffer
@@ -2434,7 +2434,7 @@ func (s *snapmgrTestSuite) TestRemoveFailsWithInvalidSnapName(c *C) {
 	s.state.Lock()
 	defer s.state.Unlock()
 
-	removed, ts, err := snapstate.RemoveMany(s.state, []string{"some-snap", "rev=", "123"}, nil)
+	removed, ts, err := snapstate.RemoveMany(s.state, []naming.InstanceName{"some-snap", "rev=", "123"}, nil)
 	c.Check(removed, HasLen, 0)
 	c.Check(ts, HasLen, 0)
 	c.Check(err.Error(), Equals, "cannot remove invalid snap names: rev=, 123")
@@ -2444,7 +2444,7 @@ func (s *snapmgrTestSuite) TestRemoveSucceedsWithInstanceName(c *C) {
 	s.state.Lock()
 	defer s.state.Unlock()
 
-	removed, ts, err := snapstate.RemoveMany(s.state, []string{"some-snap", "ab_c"}, nil)
+	removed, ts, err := snapstate.RemoveMany(s.state, []naming.InstanceName{"some-snap", "ab_c"}, nil)
 	c.Check(removed, NotNil)
 	c.Check(ts, NotNil)
 	c.Check(err, IsNil)
@@ -2476,9 +2476,9 @@ func (s *snapmgrTestSuite) TestRemoveDeduplicatesSnapNames(c *C) {
 		SnapType: string(snap.TypeApp),
 	})
 
-	removed, ts, err := snapstate.RemoveMany(s.state, []string{"some-snap", "some-other-snap", "some-snap", "some-other-snap"}, nil)
+	removed, ts, err := snapstate.RemoveMany(s.state, []naming.InstanceName{"some-snap", "some-other-snap", "some-snap", "some-other-snap"}, nil)
 	c.Assert(err, IsNil)
-	c.Check(removed, testutil.DeepUnsortedMatches, []string{"some-snap", "some-other-snap"})
+	c.Check(removed, testutil.DeepUnsortedMatches, []naming.InstanceName{"some-snap", "some-other-snap"})
 	c.Check(ts, HasLen, 2)
 }
 
@@ -2514,19 +2514,19 @@ func (s *snapmgrTestSuite) TestRemoveAppGadgetAndBase(c *C) {
 
 	// removing the base should only succeed when both some-snap and some-gadget
 	// are also removed
-	_, _, err := snapstate.RemoveMany(s.state, []string{"some-base"}, nil)
+	_, _, err := snapstate.RemoveMany(s.state, []naming.InstanceName{"some-base"}, nil)
 	c.Check(err, ErrorMatches, "snap \"some-base\" is not removable: snap is being used by snaps some-gadget and some-snap.")
 
-	_, _, err = snapstate.RemoveMany(s.state, []string{"some-base", "some-snap"}, nil)
+	_, _, err = snapstate.RemoveMany(s.state, []naming.InstanceName{"some-base", "some-snap"}, nil)
 	c.Check(err, ErrorMatches, "snap \"some-base\" is not removable: snap is being used by snap some-gadget.")
 
-	_, _, err = snapstate.RemoveMany(s.state, []string{"some-base", "some-gadget"}, nil)
+	_, _, err = snapstate.RemoveMany(s.state, []naming.InstanceName{"some-base", "some-gadget"}, nil)
 	c.Check(err, ErrorMatches, "snap \"some-base\" is not removable: snap is being used by snap some-snap.")
 
-	removed, tss, err := snapstate.RemoveMany(s.state, []string{"some-base", "some-snap", "some-gadget"}, nil)
+	removed, tss, err := snapstate.RemoveMany(s.state, []naming.InstanceName{"some-base", "some-snap", "some-gadget"}, nil)
 	c.Check(err, IsNil)
 
-	c.Check(removed, testutil.DeepUnsortedMatches, []string{"some-snap", "some-base", "some-gadget"})
+	c.Check(removed, testutil.DeepUnsortedMatches, []naming.InstanceName{"some-snap", "some-base", "some-gadget"})
 	c.Check(tss, HasLen, 3)
 
 	// check that the tasks for the bases depend on the tasks for the app and gadget
@@ -2560,13 +2560,13 @@ func (s *snapmgrTestSuite) TestRemoveAppAndCore16(c *C) {
 	})
 
 	// some-app should fall back to using core as base
-	_, _, err := snapstate.RemoveMany(s.state, []string{"core"}, nil)
+	_, _, err := snapstate.RemoveMany(s.state, []naming.InstanceName{"core"}, nil)
 	c.Check(err, ErrorMatches, "snap \"core\" is not removable: snap is being used by snap some-snap.")
 
 	// removing core should succeed when removing some-app as well
-	removed, tss, err := snapstate.RemoveMany(s.state, []string{"core", "some-snap"}, nil)
+	removed, tss, err := snapstate.RemoveMany(s.state, []naming.InstanceName{"core", "some-snap"}, nil)
 	c.Check(err, IsNil)
-	c.Check(removed, testutil.DeepUnsortedMatches, []string{"some-snap", "core"})
+	c.Check(removed, testutil.DeepUnsortedMatches, []naming.InstanceName{"some-snap", "core"})
 	// check that the tasks for the bases depend on the tasks for the app
 	baseFirstTask := tss[0].Tasks()[0]
 	appLastTask := tss[1].Tasks()[len(tss[1].Tasks())-1]
@@ -2581,13 +2581,13 @@ func (s *snapmgrTestSuite) TestRemoveAppAndCore16(c *C) {
 	})
 
 	// some-app should not fall back to using core as base since core16 is installed
-	_, _, err = snapstate.RemoveMany(s.state, []string{"core16"}, nil)
+	_, _, err = snapstate.RemoveMany(s.state, []naming.InstanceName{"core16"}, nil)
 	c.Check(err, ErrorMatches, "snap \"core16\" is not removable: snap is being used by snap some-snap.")
 
 	// removing core16 should succeed when removing some-app as well
-	removed, tss, err = snapstate.RemoveMany(s.state, []string{"core16", "some-snap"}, nil)
+	removed, tss, err = snapstate.RemoveMany(s.state, []naming.InstanceName{"core16", "some-snap"}, nil)
 	c.Check(err, IsNil)
-	c.Check(removed, testutil.DeepUnsortedMatches, []string{"some-snap", "core16"})
+	c.Check(removed, testutil.DeepUnsortedMatches, []naming.InstanceName{"some-snap", "core16"})
 	// check that the tasks for the bases depend on the tasks for the app
 	baseFirstTask = tss[0].Tasks()[0]
 	appLastTask = tss[1].Tasks()[len(tss[1].Tasks())-1]
@@ -2628,15 +2628,15 @@ func (s *snapmgrTestSuite) TestRemoveManyAppRevisionsWithDifferentBases(c *C) {
 
 	// removing both core16 and some-base should fail since they are used
 	// by some-snap
-	_, _, err := snapstate.RemoveMany(s.state, []string{"core16"}, nil)
+	_, _, err := snapstate.RemoveMany(s.state, []naming.InstanceName{"core16"}, nil)
 	c.Check(err, ErrorMatches, "snap \"core16\" is not removable: snap is being used by snap some-snap.")
 
-	_, _, err = snapstate.RemoveMany(s.state, []string{"some-base"}, nil)
+	_, _, err = snapstate.RemoveMany(s.state, []naming.InstanceName{"some-base"}, nil)
 	c.Check(err, ErrorMatches, "snap \"some-base\" is not removable: snap is being used by snap some-snap.")
 
-	removed, tss, err := snapstate.RemoveMany(s.state, []string{"some-base", "core16", "some-snap"}, nil)
+	removed, tss, err := snapstate.RemoveMany(s.state, []naming.InstanceName{"some-base", "core16", "some-snap"}, nil)
 	c.Check(err, IsNil)
-	c.Check(removed, testutil.DeepUnsortedMatches, []string{"some-base", "core16", "some-snap"})
+	c.Check(removed, testutil.DeepUnsortedMatches, []naming.InstanceName{"some-base", "core16", "some-snap"})
 	c.Check(tss, HasLen, 3)
 
 	base1FirstTask := tss[0].Tasks()[0]
@@ -2668,8 +2668,8 @@ func (s *snapmgrTestSuite) TestRemoveManyWithPurge(c *C) {
 		Active:   true,
 	})
 
-	removed, tss, err := snapstate.RemoveMany(s.state, []string{"some-snap", "foo"}, &snapstate.RemoveFlags{Purge: true})
-	c.Check(removed, DeepEquals, []string{"some-snap", "foo"})
+	removed, tss, err := snapstate.RemoveMany(s.state, []naming.InstanceName{"some-snap", "foo"}, &snapstate.RemoveFlags{Purge: true})
+	c.Check(removed, DeepEquals, []naming.InstanceName{"some-snap", "foo"})
 	c.Check(tss, NotNil)
 	c.Check(err, IsNil)
 
@@ -3032,7 +3032,7 @@ func (s *snapmgrTestSuite) TestRemoveParallelInstanceWithComps(c *C) {
 		InstanceKey: "key",
 	})
 
-	ts, err := snapstate.Remove(s.state, instanceName.String(), snap.R(0), nil)
+	ts, err := snapstate.Remove(s.state, naming.InstanceName(instanceName.String()), snap.R(0), nil)
 	c.Assert(err, IsNil)
 
 	chg := s.state.NewChange("remove", "remove a snap")
@@ -3136,8 +3136,8 @@ func (s *snapmgrTestSuite) TestRemoveManyWithTerminate(c *C) {
 		Active:   true,
 	})
 
-	removed, tss, err := snapstate.RemoveMany(s.state, []string{"some-snap", "foo"}, &snapstate.RemoveFlags{Terminate: true})
-	c.Check(removed, DeepEquals, []string{"some-snap", "foo"})
+	removed, tss, err := snapstate.RemoveMany(s.state, []naming.InstanceName{"some-snap", "foo"}, &snapstate.RemoveFlags{Terminate: true})
+	c.Check(removed, DeepEquals, []naming.InstanceName{"some-snap", "foo"})
 	c.Check(tss, NotNil)
 	c.Check(err, IsNil)
 
@@ -3178,7 +3178,7 @@ func (s *snapmgrTestSuite) TestRemoveWithNFSSnapDirMustPurge(c *C) {
 		})
 	}
 
-	_, _, err := snapstate.RemoveMany(s.state, []string{"some-snap", "foo"}, nil)
+	_, _, err := snapstate.RemoveMany(s.state, []naming.InstanceName{"some-snap", "foo"}, nil)
 	c.Assert(err, ErrorMatches, "cannot snapshot user data directories in NFS mounts: use --purge to skip taking a snapshot")
 
 	_, err = snapstate.Remove(s.state, "some-snap", snap.Revision{}, nil)
@@ -3188,7 +3188,7 @@ func (s *snapmgrTestSuite) TestRemoveWithNFSSnapDirMustPurge(c *C) {
 	_, err = snapstate.Remove(s.state, "some-snap", snap.Revision{}, flags)
 	c.Assert(err, IsNil)
 
-	_, _, err = snapstate.RemoveMany(s.state, []string{"some-snap", "foo"}, flags)
+	_, _, err = snapstate.RemoveMany(s.state, []naming.InstanceName{"some-snap", "foo"}, flags)
 	c.Assert(err, IsNil)
 
 	warns, _ := s.state.PendingWarnings()
