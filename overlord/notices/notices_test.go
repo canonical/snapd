@@ -217,6 +217,19 @@ func (s *noticesSuite) TestRegisterBackend(c *C) {
 	c.Assert(validateErr, IsNil)
 }
 
+func (s *noticesSuite) TestReportLastNoticeTimestamp(c *C) {
+	nm := notices.NewNoticeManager(s.st)
+	// Future timestamps make allocations advance by exactly one nanosecond,
+	// without needing to mock the clock or register any backends.
+	timestamp := time.Now().UTC().Add(time.Hour)
+	nm.ReportLastNoticeTimestamp(timestamp)
+	c.Check(nm.NextNoticeTimestamp(), Equals, timestamp.Add(time.Nanosecond))
+	nm.ReportLastNoticeTimestamp(timestamp.Add(-time.Hour))
+	c.Check(nm.NextNoticeTimestamp(), Equals, timestamp.Add(2*time.Nanosecond))
+	nm.ReportLastNoticeTimestamp(timestamp.Add(time.Hour))
+	c.Check(nm.NextNoticeTimestamp(), Equals, timestamp.Add(time.Hour+time.Nanosecond))
+}
+
 func (s *noticesSuite) TestRegisterBackendReportLastNoticeTimestamp(c *C) {
 	nm := notices.NewNoticeManager(s.st)
 
