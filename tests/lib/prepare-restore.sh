@@ -234,9 +234,16 @@ install_dependencies_gce_bucket(){
 ###
 
 prepare_project() {
+    # shellcheck source=tests/lib/prepare.sh
+    . "$TESTSLIB"/prepare.sh
+
+    # Make apt download through pkgproxy before installing anything via apt,
+    # so that build dependencies are covered too. apt is a classic-only thing.
+    if os.query is-classic; then
+        setup_apt_pkgproxy
+    fi
+
     if os.query is-classic && [ -n "$TAG_FEATURES" ]; then
-        # shellcheck source=tests/lib/prepare.sh
-        . "$TESTSLIB"/prepare.sh
         add_to_grub_kernel_cmdline "tag.features=1"
     fi
     if [ "$SNAPD_SKIP_EARLY_REFRESH" = true ] && command -v snap >/dev/null 2>&1; then

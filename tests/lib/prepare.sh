@@ -614,7 +614,6 @@ prepare_classic() {
     # it here too. Otherwise we end up hitting systemd restart limit.
     setup_snapd_proxy false
     setup_snapd_pkgproxy
-    setup_apt_pkgproxy
 
     setup_systemd_snapd_overrides
 
