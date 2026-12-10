@@ -19,6 +19,7 @@
 #include <regex.h>
 #include <stdarg.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -123,8 +124,8 @@ void write_string_to_file(const char *filepath, const char *buf) {
 
 // TODO drop completely, not used by current code
 sc_identity sc_set_effective_identity(sc_identity identity) {
-    debug("set_effective_identity uid:%d (change: %s), gid:%d (change: %s)", identity.uid,
-          identity.change_uid ? "yes" : "no", identity.gid, identity.change_gid ? "yes" : "no");
+    debug("set_effective_identity uid:%ju (change: %s), gid:%ju (change: %s)", (uintmax_t)identity.uid,
+          identity.change_uid ? "yes" : "no", (uintmax_t)identity.gid, identity.change_gid ? "yes" : "no");
     /* We are being careful not to return a value instructing us to change GID
      * or UID by accident. */
     sc_identity old = {
@@ -136,20 +137,20 @@ sc_identity sc_set_effective_identity(sc_identity identity) {
         old.gid = getegid();
         old.change_gid = true;
         if (setegid(identity.gid) < 0) {
-            die("cannot set effective group to %d", identity.gid);
+            die("cannot set effective group to %ju", (uintmax_t)identity.gid);
         }
         if (getegid() != identity.gid) {
-            die("effective group change from %d to %d has failed", old.gid, identity.gid);
+            die("effective group change from %ju to %ju has failed", (uintmax_t)old.gid, (uintmax_t)identity.gid);
         }
     }
     if (identity.change_uid) {
         old.uid = geteuid();
         old.change_uid = true;
         if (seteuid(identity.uid) < 0) {
-            die("cannot set effective user to %d", identity.uid);
+            die("cannot set effective user to %ju", (uintmax_t)identity.uid);
         }
         if (geteuid() != identity.uid) {
-            die("effective user change from %d to %d has failed", old.uid, identity.uid);
+            die("effective user change from %ju to %ju has failed", (uintmax_t)old.uid, (uintmax_t)identity.uid);
         }
     }
     return old;
