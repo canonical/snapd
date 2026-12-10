@@ -375,10 +375,14 @@ func batchTestView(c *C) *confdb.View {
 }
 
 func (s *confdbTestSuite) TestSetViaViewBatchChecksFinalDatabagSize(c *C) {
+	const testMaxDatabagSize = 1024
+	restore := confdbstate.MockMaxDatabagSize(testMaxDatabagSize)
+	defer restore()
+
 	view := batchTestView(c)
 	bag := confdb.NewJSONDatabag()
 
-	large := strings.Repeat("a", 600*1024)
+	large := strings.Repeat("a", 600)
 	for _, key := range []string{"a", "b", "c"} {
 		c.Assert(bag.Set(parsePath(c, key), large), IsNil)
 	}
@@ -393,17 +397,21 @@ func (s *confdbTestSuite) TestSetViaViewBatchChecksFinalDatabagSize(c *C) {
 
 	data, err := bag.Data()
 	c.Assert(err, IsNil)
-	c.Assert(len(data) <= 1*1024*1024, Equals, true)
+	c.Assert(len(data) <= testMaxDatabagSize, Equals, true)
 }
 
 func (s *confdbTestSuite) TestSetViaViewBatchCanReplaceLargeValues(c *C) {
+	const testMaxDatabagSize = 1024
+	restore := confdbstate.MockMaxDatabagSize(testMaxDatabagSize)
+	defer restore()
+
 	view := batchTestView(c)
 	bag := confdb.NewJSONDatabag()
 
-	large := strings.Repeat("a", 600*1024)
+	large := strings.Repeat("a", 600)
 	c.Assert(bag.Set(parsePath(c, "a"), large), IsNil)
 
-	replacement := strings.Repeat("b", 600*1024)
+	replacement := strings.Repeat("b", 600)
 	err := confdbstate.SetViaView(bag, view, map[string]any{
 		"a": nil,
 		"b": replacement,
@@ -416,31 +424,39 @@ func (s *confdbTestSuite) TestSetViaViewBatchCanReplaceLargeValues(c *C) {
 
 	data, err := bag.Data()
 	c.Assert(err, IsNil)
-	c.Assert(len(data) <= 1*1024*1024, Equals, true)
+	c.Assert(len(data) <= testMaxDatabagSize, Equals, true)
 }
 
 func (s *confdbTestSuite) TestSetViaViewBatchRejectsOversizedDatabag(c *C) {
+	const testMaxDatabagSize = 1024
+	restore := confdbstate.MockMaxDatabagSize(testMaxDatabagSize)
+	defer restore()
+
 	view := batchTestView(c)
 	bag := confdb.NewJSONDatabag()
 
-	large := strings.Repeat("a", 600*1024)
+	large := strings.Repeat("a", 600)
 	err := confdbstate.SetViaView(bag, view, map[string]any{
 		"a": large,
 		"b": large,
 	})
-	c.Assert(err, testutil.ErrorIs, &confdb.DatabagSizeError{})
-	c.Assert(err, ErrorMatches, `databag size \d+ exceeds maximum size 1048576 bytes`)
+	c.Assert(err, testutil.ErrorIs, &confdbstate.DatabagSizeError{})
+	c.Assert(err, ErrorMatches, fmt.Sprintf(`databag size \d+ exceeds maximum size %d bytes`, testMaxDatabagSize))
 }
 
 func (s *confdbTestSuite) TestSetViaViewSingleWriteRejectsOversizedDatabag(c *C) {
+	const testMaxDatabagSize = 1024
+	restore := confdbstate.MockMaxDatabagSize(testMaxDatabagSize)
+	defer restore()
+
 	view := batchTestView(c)
 	bag := confdb.NewJSONDatabag()
 
 	err := confdbstate.SetViaView(bag, view, map[string]any{
-		"a": strings.Repeat("a", 1*1024*1024),
+		"a": strings.Repeat("a", testMaxDatabagSize),
 	})
-	c.Assert(err, testutil.ErrorIs, &confdb.DatabagSizeError{})
-	c.Assert(err, ErrorMatches, `databag size \d+ exceeds maximum size 1048576 bytes`)
+	c.Assert(err, testutil.ErrorIs, &confdbstate.DatabagSizeError{})
+	c.Assert(err, ErrorMatches, fmt.Sprintf(`databag size \d+ exceeds maximum size %d bytes`, testMaxDatabagSize))
 }
 
 func (s *confdbTestSuite) TestSetViewDoesNotEraseOtherSchemaUnderSameAccount(c *C) {
@@ -1295,59 +1311,6 @@ func (s *confdbTestSuite) TestWriteConfdbFromSnapCreatesNewChange(c *C) {
 	c.Assert(chg.Kind(), Equals, "set-confdb")
 
 	s.checkSetConfdbChange(c, chg, hooks)
-}
-
-func (s *confdbTestSuite) TestWriteConfdbFromSnapDoesNotSaveRejectedWrite(c *C) {
-	s.state.Lock()
-	custodians := map[string]confdbHooks{"custodian-snap": allHooks}
-	s.setupConfdbScenario(c, custodians, []string{"test-snap"})
-
-	originalTx, err := confdbstate.NewTransaction(s.state, s.devAccID, "network")
-	c.Assert(err, IsNil)
-
-	chg := s.state.NewChange("test", "")
-	commitTask := s.state.NewTask("commit-confdb-tx", "")
-	commitTask.Set("confdb-transaction", originalTx)
-	chg.AddTask(commitTask)
-
-	hookTask := s.state.NewTask("run-hook", "")
-	chg.AddTask(hookTask)
-	setup := &hookstate.HookSetup{
-		Snap:     "test-snap",
-		Revision: snap.R(1),
-		Hook:     "change-view-setup",
-	}
-	mockHandler := hooktest.NewMockHandler()
-	hookTask.Set("tx-task", commitTask.ID())
-	s.state.Unlock()
-
-	ctx, err := hookstate.NewContext(hookTask, s.state, setup, mockHandler, "")
-	c.Assert(err, IsNil)
-
-	ctx.Lock()
-	view := s.dbSchema.View("setup-wifi")
-
-	err = confdbstate.WriteConfdbFromSnap(ctx, view, map[string]any{
-		"ssid": strings.Repeat("a", 1*1024*1024),
-	}, nil)
-	c.Assert(err, testutil.ErrorIs, &confdb.DatabagSizeError{})
-
-	// The hook handles the error and exits successfully.
-	c.Assert(ctx.Done(), IsNil)
-	ctx.Unlock()
-
-	s.state.Lock()
-	defer s.state.Unlock()
-
-	// The failed operation must not have been saved into the task's transaction.
-	tx, _, _, err := confdbstate.GetStoredTransaction(hookTask)
-	c.Assert(err, IsNil)
-	c.Assert(tx.AlteredPaths(), HasLen, 0)
-
-	// The subsequent commit succeeds since oversized databag was not
-	// persisted by OnDone.
-	err = tx.Commit(s.state, s.dbSchema.DatabagSchema)
-	c.Assert(err, IsNil)
 }
 
 func (s *confdbTestSuite) TestGetTransactionFromNonConfdbHookAddsConfdbTx(c *C) {

@@ -61,7 +61,33 @@ var (
 	}
 
 	transactionTimeout = 2 * time.Minute
+
+	// maxDatabagSize is the maximum size of a databag.
+	maxDatabagSize = 1 * 1024 * 1024
 )
+
+// DatabagSizeError is returned when a databag exceeds the maximum allowed size.
+type DatabagSizeError struct {
+	size int
+}
+
+func (e *DatabagSizeError) Is(err error) bool {
+	_, ok := err.(*DatabagSizeError)
+	return ok
+}
+
+func (e *DatabagSizeError) Error() string {
+	return fmt.Sprintf("databag size %d exceeds maximum size %d bytes", e.size, maxDatabagSize)
+}
+
+// validateDatabagSize checks that data, the JSON encoding of a databag, does
+// not exceed the maximum allowed size.
+func validateDatabagSize(data []byte) error {
+	if size := len(data); size > maxDatabagSize {
+		return &DatabagSizeError{size: size}
+	}
+	return nil
+}
 
 // setViaView uses the view to set the requests in the transaction's databag.
 func setViaView(bag confdb.Databag, view *confdb.View, requests map[string]any) error {
@@ -83,7 +109,7 @@ func setViaView(bag confdb.Databag, view *confdb.View, requests map[string]any) 
 		return err
 	}
 
-	if err := confdb.ValidateDatabagSize(data); err != nil {
+	if err := validateDatabagSize(data); err != nil {
 		return err
 	}
 

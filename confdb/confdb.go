@@ -1256,31 +1256,6 @@ func validateSetValue(initial any) error {
 	return nil
 }
 
-const maxDatabagSize = 1 * 1024 * 1024
-
-// DatabagSizeError is returned when a databag exceeds the maximum allowed size.
-type DatabagSizeError struct {
-	size int
-}
-
-func (e *DatabagSizeError) Is(err error) bool {
-	_, ok := err.(*DatabagSizeError)
-	return ok
-}
-
-func (e *DatabagSizeError) Error() string {
-	return fmt.Sprintf("databag size %d exceeds maximum size %d bytes", e.size, maxDatabagSize)
-}
-
-// ValidateDatabagSize checks that data, the JSON encoding of a databag, does
-// not exceed the maximum allowed size.
-func ValidateDatabagSize(data []byte) error {
-	if size := len(data); size > maxDatabagSize {
-		return &DatabagSizeError{size: size}
-	}
-	return nil
-}
-
 // Set sets the named view to a specified non-nil value. Matches that cannot
 // extract their data from the provided value will be considered as being unset.
 func (v *View) Set(databag Databag, request string, value any) error {

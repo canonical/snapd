@@ -77,6 +77,10 @@ func MockDefaultWaitTimeout(dur time.Duration) func() {
 	return testutil.Mock(&defaultWaitTimeout, dur)
 }
 
+func MockMaxDatabagSize(size int) func() {
+	return testutil.Mock(&maxDatabagSize, size)
+}
+
 func SetBlockingSignal(key string, signalChan chan struct{}) {
 	if blockingSignals == nil {
 		blockingSignals = make(map[string]chan struct{})
