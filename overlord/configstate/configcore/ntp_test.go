@@ -378,6 +378,61 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 				"NTP=" + hostnameMaxLength,
 			},
 		},
+		// 21a: an absolute (fully-qualified) name with a trailing dot is
+		// valid and is written verbatim, preserving the dot.
+		{
+			newConfig: map[string]any{
+				"system.ntp": map[string]any{
+					"servers": []any{
+						"ntp.ubuntu.com.",
+					},
+				},
+			},
+			expectServiceRestart: true,
+			expectedFileContent: []string{
+				"[Time]",
+				"NTP=ntp.ubuntu.com.",
+			},
+		},
+		// 21b: a name of exactly 253 characters plus the trailing root dot is
+		// valid, as the dot is not part of the length limit.
+		{
+			newConfig: map[string]any{
+				"system.ntp": map[string]any{
+					"servers": []any{
+						hostnameMaxLength + ".",
+					},
+				},
+			},
+			expectServiceRestart: true,
+			expectedFileContent: []string{
+				"[Time]",
+				"NTP=" + hostnameMaxLength + ".",
+			},
+		},
+		// 21c: the 253-character limit applies to the name without the
+		// trailing root dot, so a too-long name with a dot is still rejected.
+		{
+			newConfig: map[string]any{
+				"system.ntp": map[string]any{
+					"servers": []any{
+						hostnameTooLong + ".",
+					},
+				},
+			},
+			expectedError: fmt.Sprintf("invalid NTP configuration: %q is not a valid server name", hostnameTooLong+"."),
+		},
+		// 21d: more than one trailing dot is not a valid absolute name.
+		{
+			newConfig: map[string]any{
+				"system.ntp": map[string]any{
+					"servers": []any{
+						"example.com..",
+					},
+				},
+			},
+			expectedError: `invalid NTP configuration: "example.com.." is not a valid server name`,
+		},
 	}
 
 	for i, test := range getConfigurationTests {

@@ -188,10 +188,12 @@ func validateNTPServers(servers []any) error {
 }
 
 func validateServerName(serverAddress string) error {
-	// A hostname is limited to 253 characters in textual form (255 octets in
-	// DNS wire format). The regex only limits the length of each label, not
-	// the total length of the name.
-	if net.ParseIP(serverAddress) == nil && (len(serverAddress) > 253 || !validHostname(serverAddress)) {
+	// An absolute (fully-qualified) DNS name may end in a single dot. systemd
+	// accepts it and does not count it toward the 253-character limit, so
+	// validate the name without it while preserving the original for writing.
+	// The regex only limits the length of each label, not the total length.
+	hostname := strings.TrimSuffix(serverAddress, ".")
+	if net.ParseIP(serverAddress) == nil && (len(hostname) > 253 || !validHostname(hostname)) {
 		return fmt.Errorf("%q is not a valid server name", serverAddress)
 	}
 	return nil
