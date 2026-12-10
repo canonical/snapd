@@ -44,6 +44,22 @@ func mockVersionFiles(c *C, rootDir1, version1, rootDir2, version2 string) {
 	}
 }
 
+// mockTargetSnapd sets up what prepareClassicChroot needs to reach the
+// point where it runs the snapd of the target system: a core snap in the
+// seed, the path where it is mounted, and version files for both snapd
+// candidates that pass every version check. The returned function restores
+// the mocked variables.
+func mockTargetSnapd(c *C, tmpDir string) func() {
+	targetSnapdRoot := filepath.Join(tmpDir, "target-core-mounted-here")
+	restoreMountPath := preseed.MockSnapdMountPath(targetSnapdRoot)
+	restoreSystemSnapFromSeed := preseed.MockSystemSnapFromSeed(func(string, string) (string, string, error) { return "/a/core.snap", "", nil })
+	mockVersionFiles(c, targetSnapdRoot, "2.79", tmpDir, "2.41.0")
+	return func() {
+		restoreMountPath()
+		restoreSystemSnapFromSeed()
+	}
+}
+
 func (s *preseedSuite) TestChrootDoesntExist(c *C) {
 	c.Assert(preseed.Classic("/non-existing-dir", nil), ErrorMatches, `chroot verification failed: cannot verify "/non-existing-dir": is not a directory`)
 }
@@ -380,6 +396,264 @@ func (s *preseedSuite) TestRunPreseedUnsupportedVersion(c *C) {
 
 	c.Check(preseed.Classic(tmpDir, nil), ErrorMatches,
 		`cannot prepare chroot: snapd 2.43.0 from the target system does not support preseeding, the minimum required version is 2.43.3\+`)
+}
+
+const chrootSeccompActionsPath = "/tmp/snapd-preseed-seccomp-actions"
+const seccompActionsAvailPath = "/proc/sys/kernel/seccomp/actions_avail"
+
+func (s *preseedSuite) TestRunPreseedSeccompActionsHappy(c *C) {
+	tmpDir := c.MkDir()
+	dirs.SetRootDir(tmpDir)
+	defer mockChrootDirs(c, tmpDir, true)()
+
+	restoreSyscallChroot := preseed.MockSyscallChroot(func(path string) error { return nil })
+	defer restoreSyscallChroot()
+
+	mockMountCmd := testutil.MockCommand(c, "mount", "")
+	defer mockMountCmd.Restore()
+
+	mockUmountCmd := testutil.MockCommand(c, "umount", "")
+	defer mockUmountCmd.Restore()
+
+	targetSnapdRoot := filepath.Join(tmpDir, "target-core-mounted-here")
+	restoreMountPath := preseed.MockSnapdMountPath(targetSnapdRoot)
+	defer restoreMountPath()
+
+	restoreSystemSnapFromSeed := preseed.MockSystemSnapFromSeed(func(string, string) (string, string, error) { return "/a/core.snap", "", nil })
+	defer restoreSystemSnapFromSeed()
+
+	copyPath := filepath.Join(tmpDir, chrootSeccompActionsPath)
+	mockTargetSnapd := testutil.MockCommand(c, filepath.Join(targetSnapdRoot, "usr/lib/snapd/snapd"), fmt.Sprintf(`#!/bin/sh
+	set -eu
+	[ "${SNAPD_PRESEED}" = "1" ]
+	# the copy of the actions file is what is bind-mounted over the chroot's actions_avail
+	[ "$(cat %[1]s)" = "kill_process errno allow" ]
+`, copyPath))
+	defer mockTargetSnapd.Restore()
+
+	mockSnapdFromDeb := testutil.MockCommand(c, filepath.Join(tmpDir, "usr/lib/snapd/snapd"), `#!/bin/sh
+	exit 1
+`)
+	defer mockSnapdFromDeb.Restore()
+
+	// the snapd run during preseeding must be new enough for its
+	// snap-seccomp to honor the marker for a kernel without the log action
+	mockVersionFiles(c, targetSnapdRoot, "2.79", tmpDir, "2.41.0")
+
+	actionsFile := filepath.Join(c.MkDir(), "actions_avail")
+	c.Assert(os.WriteFile(actionsFile, []byte("kill_process errno allow\n"), 0644), IsNil)
+
+	// 2.79 is the minimum version, and is accepted
+	c.Check(preseed.Classic(tmpDir, &preseed.ClassicOptions{SeccompActionsFile: actionsFile}), IsNil)
+
+	c.Assert(mockTargetSnapd.Calls(), HasLen, 1)
+
+	// the actions file is copied into the chroot and bind-mounted over the
+	// chroot's actions_avail; a procfs of our own is mounted over the
+	// chroot's /proc first and made private, so that the bind mount cannot
+	// propagate out of the chroot
+	c.Check(mockMountCmd.Calls(), DeepEquals, [][]string{
+		{"mount", "-t", "proc", "none", filepath.Join(tmpDir, "/proc")},
+		{"mount", "-t", "devtmpfs", "none", filepath.Join(tmpDir, "/dev")},
+		// note, tmpDir, targetSnapdRoot are concatenated again because we're not really chrooting in the test
+		// and mocking dirs.RootDir
+		{"mount", "-t", "squashfs", "-o", "ro,x-gdu.hide,x-gvfs-hide", "/a/core.snap", filepath.Join(tmpDir, targetSnapdRoot)},
+		// the seccomp mounts are made once the version of the snapd to run is known
+		{"mount", "-t", "proc", "none", filepath.Join(tmpDir, "/proc")},
+		{"mount", "--make-private", filepath.Join(tmpDir, "/proc")},
+		{"mount", "--bind", filepath.Join(tmpDir, chrootSeccompActionsPath), filepath.Join(tmpDir, seccompActionsAvailPath)},
+	})
+	// order of umounts is reversed, and the copy of the actions file is
+	// removed as well
+	c.Check(mockUmountCmd.Calls(), DeepEquals, [][]string{
+		{"umount", filepath.Join(tmpDir, seccompActionsAvailPath)},
+		{"umount", filepath.Join(tmpDir, "/proc")},
+		{"umount", filepath.Join(tmpDir, targetSnapdRoot)},
+		{"umount", "--lazy", filepath.Join(tmpDir, "/dev")},
+		{"umount", filepath.Join(tmpDir, "/proc")},
+	})
+	c.Check(filepath.Join(tmpDir, chrootSeccompActionsPath), testutil.FileAbsent)
+}
+
+// If /proc cannot be made private, preseeding must not go on: the bind
+// mount over actions_avail could then be visible from the host.
+func (s *preseedSuite) TestRunPreseedSeccompActionsMakePrivateFailure(c *C) {
+	tmpDir := c.MkDir()
+	dirs.SetRootDir(tmpDir)
+	defer mockChrootDirs(c, tmpDir, true)()
+
+	restoreSyscallChroot := preseed.MockSyscallChroot(func(path string) error { return nil })
+	defer restoreSyscallChroot()
+
+	mockMountCmd := testutil.MockCommand(c, "mount", `
+if [ "$1" = --make-private ]; then
+  echo "nope" 1>&2
+  exit 33
+fi
+`)
+	defer mockMountCmd.Restore()
+
+	mockUmountCmd := testutil.MockCommand(c, "umount", "")
+	defer mockUmountCmd.Restore()
+
+	defer mockTargetSnapd(c, tmpDir)()
+
+	actionsFile := filepath.Join(c.MkDir(), "actions_avail")
+	c.Assert(os.WriteFile(actionsFile, []byte("allow\n"), 0644), IsNil)
+
+	c.Check(preseed.Classic(tmpDir, &preseed.ClassicOptions{SeccompActionsFile: actionsFile}), ErrorMatches,
+		fmt.Sprintf("cannot prepare chroot: cannot make /proc private: exit status 33\noutput: nope\n"))
+
+	// everything mounted before the failure was unmounted again, the
+	// procfs of the seccomp actions code first, and actions_avail was not
+	// bind-mounted
+	targetSnapdRoot := filepath.Join(tmpDir, "target-core-mounted-here")
+	c.Check(mockUmountCmd.Calls(), DeepEquals, [][]string{
+		{"umount", filepath.Join(tmpDir, "/proc")},
+		{"umount", filepath.Join(tmpDir, targetSnapdRoot)},
+		{"umount", "--lazy", filepath.Join(tmpDir, "/dev")},
+		{"umount", filepath.Join(tmpDir, "/proc")},
+	})
+	for _, call := range mockMountCmd.Calls() {
+		c.Check(call, Not(DeepEquals), []string{"mount", "--bind", filepath.Join(tmpDir, chrootSeccompActionsPath), filepath.Join(tmpDir, seccompActionsAvailPath)})
+	}
+}
+
+// The snapd run during preseeding must be new enough for its snap-seccomp
+// to honor the marker for a kernel without the log action.
+func (s *preseedSuite) TestRunPreseedSeccompActionsSnapdTooOld(c *C) {
+	tmpDir := c.MkDir()
+	dirs.SetRootDir(tmpDir)
+	defer mockChrootDirs(c, tmpDir, true)()
+
+	restoreSyscallChroot := preseed.MockSyscallChroot(func(path string) error { return nil })
+	defer restoreSyscallChroot()
+
+	mockMountCmd := testutil.MockCommand(c, "mount", "")
+	defer mockMountCmd.Restore()
+
+	mockUmountCmd := testutil.MockCommand(c, "umount", "")
+	defer mockUmountCmd.Restore()
+
+	targetSnapdRoot := filepath.Join(tmpDir, "target-core-mounted-here")
+	restoreMountPath := preseed.MockSnapdMountPath(targetSnapdRoot)
+	defer restoreMountPath()
+
+	restoreSystemSnapFromSeed := preseed.MockSystemSnapFromSeed(func(string, string) (string, string, error) { return "/a/core.snap", "", nil })
+	defer restoreSystemSnapFromSeed()
+
+	// both snapd candidates are older than the minimum
+	mockVersionFiles(c, targetSnapdRoot, "2.78.5", tmpDir, "2.70")
+
+	mockTargetSnapd := testutil.MockCommand(c, filepath.Join(targetSnapdRoot, "usr/lib/snapd/snapd"), "")
+	defer mockTargetSnapd.Restore()
+
+	actionsFile := filepath.Join(c.MkDir(), "actions_avail")
+	c.Assert(os.WriteFile(actionsFile, []byte("allow\n"), 0644), IsNil)
+
+	c.Check(preseed.Classic(tmpDir, &preseed.ClassicOptions{SeccompActionsFile: actionsFile}), ErrorMatches,
+		"cannot prepare chroot: cannot use the seccomp actions file: snapd 2.78.5 from the target system does not support it, the minimum required version is 2.79")
+
+	c.Check(mockTargetSnapd.Calls(), HasLen, 0)
+	// nothing was bind-mounted over actions_avail
+	for _, call := range mockMountCmd.Calls() {
+		c.Check(call, Not(DeepEquals), []string{"mount", "--bind", filepath.Join(tmpDir, chrootSeccompActionsPath), filepath.Join(tmpDir, seccompActionsAvailPath)})
+	}
+}
+
+func (s *preseedSuite) TestRunPreseedSeccompActionsChrootFailure(c *C) {
+	restoreSyscallChroot := preseed.MockSyscallChroot(func(path string) error {
+		return fmt.Errorf("FAIL: %s", path)
+	})
+	defer restoreSyscallChroot()
+
+	tmpDir := c.MkDir()
+	dirs.SetRootDir(tmpDir)
+	defer mockChrootDirs(c, tmpDir, true)()
+
+	actionsFile := filepath.Join(c.MkDir(), "actions_avail")
+	c.Assert(os.WriteFile(actionsFile, []byte("allow\n"), 0644), IsNil)
+
+	c.Check(preseed.Classic(tmpDir, &preseed.ClassicOptions{SeccompActionsFile: actionsFile}), ErrorMatches,
+		fmt.Sprintf("cannot prepare chroot: cannot chroot into %s: FAIL: %s", tmpDir, tmpDir))
+
+	// nothing is written into the image when the chroot fails
+	c.Check(filepath.Join(tmpDir, chrootSeccompActionsPath), testutil.FileAbsent)
+}
+
+// A symlink at the copy path must not redirect the write to a file outside
+// the chroot.
+func (s *preseedSuite) TestRunPreseedSeccompActionsSymlink(c *C) {
+	tmpDir := c.MkDir()
+	dirs.SetRootDir(tmpDir)
+	defer mockChrootDirs(c, tmpDir, true)()
+
+	restoreSyscallChroot := preseed.MockSyscallChroot(func(path string) error { return nil })
+	defer restoreSyscallChroot()
+
+	mockMountCmd := testutil.MockCommand(c, "mount", "")
+	defer mockMountCmd.Restore()
+
+	mockUmountCmd := testutil.MockCommand(c, "umount", "")
+	defer mockUmountCmd.Restore()
+
+	defer mockTargetSnapd(c, tmpDir)()
+
+	actionsFile := filepath.Join(c.MkDir(), "actions_avail")
+	c.Assert(os.WriteFile(actionsFile, []byte("allow\n"), 0644), IsNil)
+
+	// a file outside the chroot that the image points the copy path at
+	victim := filepath.Join(c.MkDir(), "victim")
+	c.Assert(os.WriteFile(victim, []byte("do not touch\n"), 0644), IsNil)
+
+	c.Assert(os.MkdirAll(filepath.Join(tmpDir, "tmp"), 0755), IsNil)
+	c.Assert(os.Symlink(victim, filepath.Join(tmpDir, chrootSeccompActionsPath)), IsNil)
+
+	c.Check(preseed.Classic(tmpDir, &preseed.ClassicOptions{SeccompActionsFile: actionsFile}), ErrorMatches,
+		"cannot prepare chroot: cannot copy seccomp actions into the chroot: .*")
+
+	contents, err := os.ReadFile(victim)
+	c.Assert(err, IsNil)
+	c.Check(contents, DeepEquals, []byte("do not touch\n"))
+	// the symlink is still there, as created by the image
+	link, err := os.Readlink(filepath.Join(tmpDir, chrootSeccompActionsPath))
+	c.Assert(err, IsNil)
+	c.Check(link, Equals, victim)
+}
+
+func (s *preseedSuite) TestRunPreseedSeccompActionsFileErrors(c *C) {
+	restoreSyscallChroot := preseed.MockSyscallChroot(func(path string) error {
+		c.Fatalf("unexpected chroot")
+		return nil
+	})
+	defer restoreSyscallChroot()
+
+	tmpDir := c.MkDir()
+	dirs.SetRootDir(tmpDir)
+	defer mockChrootDirs(c, tmpDir, true)()
+
+	missing := filepath.Join(tmpDir, "missing")
+	c.Check(preseed.Classic(tmpDir, &preseed.ClassicOptions{SeccompActionsFile: missing}), ErrorMatches,
+		`cannot read seccomp actions file: open .*/missing: no such file or directory`)
+
+	empty := filepath.Join(tmpDir, "empty")
+	c.Assert(os.WriteFile(empty, []byte(""), 0644), IsNil)
+	c.Check(preseed.Classic(tmpDir, &preseed.ClassicOptions{SeccompActionsFile: empty}), ErrorMatches,
+		`cannot use seccomp actions file ".*/empty": no actions listed`)
+
+	// noncanonical whitespace is rejected, as snapd would split the
+	// mounted file into bogus actions
+	for i, contents := range []string{
+		"kill_process errno  allow\n", // repeated separator
+		" allow errno\n",              // leading space
+		"allow errno \n",              // trailing space
+		"allow\terrno\n",              // tab
+	} {
+		noncanonical := filepath.Join(tmpDir, fmt.Sprintf("noncanonical-%d", i))
+		c.Assert(os.WriteFile(noncanonical, []byte(contents), 0644), IsNil)
+		c.Check(preseed.Classic(tmpDir, &preseed.ClassicOptions{SeccompActionsFile: noncanonical}), ErrorMatches,
+			`cannot use seccomp actions file ".*": actions must be separated by exactly one space`)
+	}
 }
 
 func (s *preseedSuite) TestReset(c *C) {

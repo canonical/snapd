@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -170,6 +171,16 @@ var systemSnapFromSeed = func(seedDir, sysLabel string) (systemSnap string, base
 }
 
 const snapdPreseedSupportVer = `2.43.3+`
+
+// snapdSeccompActionsVer is the first snapd version whose snap-seccomp
+// honors the marker comment that snapd writes into a @complain profile
+// when the kernel the profile is generated for has no log action. An older
+// snap-seccomp compiles such a profile with SECCOMP_RET_LOG, which a
+// kernel without the log action treats as a kill action, so every syscall
+// of a devmode snap on the target would kill the process. The version is
+// provisional, as the change that introduces the marker handling has not
+// been released yet.
+const snapdSeccompActionsVer = `2.79`
 const snapdPreseedResetReexec = `2.59`
 
 // chooseTargetSnapdVersion checks if the version of snapd under chroot env
@@ -222,6 +233,37 @@ func chooseTargetSnapdVersion() (*targetSnapdInfo, error) {
 	}
 
 	return &targetSnapdInfo{path: snapdPath, preseedPath: preseedPath, version: whichVer}, nil
+}
+
+// seccompActionsAvailPath is the path, relative to the root of the chroot,
+// of the kernel file listing the seccomp actions supported by the running
+// kernel. It is read by snapd, when computing the system key and deciding
+// whether @complain profiles can use the log action. libseccomp does not
+// read it: it asks the kernel which actions it supports with a syscall, so
+// the compiled filters always match the kernel of the build host.
+const seccompActionsAvailPath = "/proc/sys/kernel/seccomp/actions_avail"
+
+// readSeccompActions reads the seccomp actions available in the target kernel
+// from a file in the format of /proc/sys/kernel/seccomp/actions_avail. The
+// actions are returned as a single space-separated line, without the
+// trailing newline.
+func readSeccompActions(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("cannot read seccomp actions file: %v", err)
+	}
+	// snapd reads the mounted file by splitting on single spaces, so the
+	// file must already be in the canonical form of actions_avail: action
+	// names separated by exactly one space, with at most one trailing
+	// newline.
+	contents := strings.TrimSuffix(string(data), "\n")
+	if strings.ContainsAny(contents, "\t\n\v\f\r") || strings.Contains(contents, "  ") || strings.HasPrefix(contents, " ") || strings.HasSuffix(contents, " ") {
+		return "", fmt.Errorf("cannot use seccomp actions file %q: actions must be separated by exactly one space", path)
+	}
+	if contents == "" {
+		return "", fmt.Errorf("cannot use seccomp actions file %q: no actions listed", path)
+	}
+	return contents, nil
 }
 
 func prepareCore20Mountpoints(opts *preseedCoreOptions) (cleanupMounts func(), err error) {
@@ -400,6 +442,10 @@ func prepareCore20Mountpoints(opts *preseedCoreOptions) (cleanupMounts func(), e
 		mounts = append(mounts, []string{"--bind", opts.AppArmorKernelFeaturesDir, underPreseed("sys/kernel/security/apparmor/features")})
 	}
 
+	if opts.SeccompActionsFile != "" {
+		mounts = append(mounts, []string{"--bind", opts.SeccompActionsCopyPath, underPreseed(seccompActionsAvailPath)})
+	}
+
 	for _, mountArgs := range mounts {
 		cmd := exec.Command("mount", mountArgs...)
 		if out, err = cmd.CombinedOutput(); err != nil {
@@ -458,6 +504,22 @@ func prepareCore20Chroot(opts *CoreOptions) (popts *preseedCoreOptions, cleanup 
 	popts.WritableDir, err = makeWritableTempDir()
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot prepare uc20 chroot: %v", err)
+	}
+
+	if opts.SeccompActionsFile != "" {
+		// bind-mount a copy with canonical contents rather than the file
+		// itself; the copy must live outside PreseedChrootDir, over which
+		// the base snap is mounted, and outside WritableDir/system-data,
+		// which is packed into the preseed artifact. It is removed with
+		// WritableDir.
+		popts.SeccompActionsCopyPath = filepath.Join(popts.WritableDir, "seccomp-actions")
+		actions, err := readSeccompActions(opts.SeccompActionsFile)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := os.WriteFile(popts.SeccompActionsCopyPath, []byte(actions+"\n"), 0644); err != nil {
+			return nil, nil, fmt.Errorf("cannot copy seccomp actions file: %v", err)
+		}
 	}
 
 	cleanupMounts, err := prepareCore20Mountpoints(popts)
@@ -538,7 +600,41 @@ func getSnapdVersion(rootDir, label string) (string, error) {
 	return ver, nil
 }
 
-func prepareClassicChroot(preseedChroot string, reset bool, label string) (*targetSnapdInfo, func(), error) {
+// chrootSeccompActionsPath is where the seccomp actions of the target kernel
+// are copied to inside the chroot.
+const chrootSeccompActionsPath = "/tmp/snapd-preseed-seccomp-actions"
+
+// writeSeccompActionsCopy writes the seccomp actions of the target kernel
+// into the chroot at chrootSeccompActionsPath. It must be called from inside
+// the chroot (rootDir is then the root of the chroot, or "/"). The file is
+// created exclusively, so an existing file is never truncated; if it cannot
+// be written completely, the newly created file is removed again.
+func writeSeccompActionsCopy(rootDir, seccompActions string) error {
+	path := filepath.Join(rootDir, chrootSeccompActionsPath)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return fmt.Errorf("cannot copy seccomp actions into the chroot: %v", err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		return fmt.Errorf("cannot copy seccomp actions into the chroot: %v", err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(seccompActions + "\n"); err != nil {
+		os.Remove(path)
+		return fmt.Errorf("cannot copy seccomp actions into the chroot: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(path)
+		return fmt.Errorf("cannot copy seccomp actions into the chroot: %v", err)
+	}
+	return nil
+}
+
+// prepareClassicChroot chroots into preseedChroot and prepares it for running
+// snapd in preseed mode. If seccompActions is set, it is written into the
+// chroot and bind-mounted over the chroot's actions_avail, so that snapd and
+// the tools it runs use the seccomp actions of the target kernel.
+func prepareClassicChroot(preseedChroot string, reset bool, label string, seccompActions string) (*targetSnapdInfo, func(), error) {
 	if err := syscallChroot(preseedChroot); err != nil {
 		return nil, nil, fmt.Errorf("cannot chroot into %s: %v", preseedChroot, err)
 	}
@@ -636,6 +732,61 @@ func prepareClassicChroot(preseedChroot string, reset bool, label string) (*targ
 	targetSnapd, err := chooseTargetSnapdVersion()
 	if err != nil {
 		return nil, nil, err
+	}
+
+	if seccompActions != "" {
+		res, err := strutil.VersionCompare(targetSnapd.version, snapdSeccompActionsVer)
+		if err != nil {
+			return nil, nil, err
+		}
+		if res < 0 {
+			return nil, nil, fmt.Errorf("cannot use the seccomp actions file: snapd %s from the target system does not support it, the minimum required version is %s",
+				targetSnapd.version, snapdSeccompActionsVer)
+		}
+
+		// write the copy from inside the chroot, so that a symlink planted
+		// in the image cannot redirect the write to a host file; create it
+		// exclusively, so an existing file is never truncated
+		if err := writeSeccompActionsCopy(rootDir, seccompActions); err != nil {
+			return nil, nil, err
+		}
+		addCleanup(func() {
+			if err := os.Remove(filepath.Join(rootDir, chrootSeccompActionsPath)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				fmt.Fprintf(Stdout, "cannot remove seccomp actions copy: %v\n", err)
+			}
+		})
+
+		// Mount a procfs of our own over whatever is mounted at /proc and
+		// stop mounts made under it from propagating. If /proc in the chroot
+		// is a bind mount of the host's /proc, the bind mount over
+		// actions_avail below would otherwise be visible from the host.
+		// Unmounting the procfs again in cleanup reveals the mount below.
+		procPath := filepath.Join(rootDir, "/proc")
+		cmd := exec.Command("mount", "-t", "proc", "none", procPath)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return nil, nil, fmt.Errorf("cannot mount proc: %v\noutput: %s", err, out)
+		}
+		addCleanup(func() {
+			cmd := exec.Command("umount", procPath)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				fmt.Fprintf(Stdout, "cannot unmount /proc: %s\noutput: %s\n", err, out)
+			}
+		})
+		cmd = exec.Command("mount", "--make-private", procPath)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return nil, nil, fmt.Errorf("cannot make /proc private: %v\noutput: %s", err, out)
+		}
+
+		cmd = exec.Command("mount", "--bind", filepath.Join(rootDir, chrootSeccompActionsPath), filepath.Join(rootDir, seccompActionsAvailPath))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return nil, nil, fmt.Errorf("cannot bind mount seccomp actions: %v\noutput: %s", err, out)
+		}
+		addCleanup(func() {
+			cmd := exec.Command("umount", filepath.Join(rootDir, seccompActionsAvailPath))
+			if out, err := cmd.CombinedOutput(); err != nil {
+				fmt.Fprintf(Stdout, "cannot unmount seccomp actions: %s\noutput: %s\n", err, out)
+			}
+		})
 	}
 
 	stolenCleanup := cleanup
@@ -768,6 +919,14 @@ func Core20(opts *CoreOptions) error {
 		return err
 	}
 
+	// validate the actions file before setting up the chroot, so that a bad
+	// file fails without creating any mounts
+	if opts.SeccompActionsFile != "" {
+		if _, err := readSeccompActions(opts.SeccompActionsFile); err != nil {
+			return err
+		}
+	}
+
 	popts, cleanup, err := prepareCore20Chroot(opts)
 	if err != nil {
 		return err
@@ -784,6 +943,20 @@ func classicLikePreseed(chrootDir, label string, opts *ClassicOptions) error {
 		return err
 	}
 
+	var seccompActionsFile string
+	if opts != nil {
+		seccompActionsFile = opts.SeccompActionsFile
+	}
+
+	// validate the seccomp actions of the target kernel up front
+	var seccompActions string
+	if seccompActionsFile != "" {
+		seccompActions, err = readSeccompActions(seccompActionsFile)
+		if err != nil {
+			return err
+		}
+	}
+
 	if err := checkChroot(chrootDir); err != nil {
 		return fmt.Errorf("chroot verification failed: %w", err)
 	}
@@ -794,7 +967,7 @@ func classicLikePreseed(chrootDir, label string, opts *ClassicOptions) error {
 	// runPreseedMode/runUC20PreseedMode function that handles both classic
 	// and core20.
 	const reset = false
-	targetSnapd, cleanup, err := prepareClassicChroot(chrootDir, reset, label)
+	targetSnapd, cleanup, err := prepareClassicChroot(chrootDir, reset, label, seccompActions)
 	if err != nil {
 		return fmt.Errorf("cannot prepare chroot: %w", err)
 	}
@@ -839,7 +1012,7 @@ func classicLikeReset(chrootDir, label string) error {
 	}
 
 	const reset = true
-	targetSnapd, cleanup, err := prepareClassicChroot(chrootDir, reset, label)
+	targetSnapd, cleanup, err := prepareClassicChroot(chrootDir, reset, label, "")
 	if err != nil {
 		return err
 	}
