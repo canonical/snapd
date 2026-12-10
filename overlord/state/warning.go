@@ -193,21 +193,6 @@ func (w *Warning) expireAfter() time.Duration {
 	return w.notice.expireAfter
 }
 
-func (w *Warning) showAfter() (time.Duration, error) {
-	// use "show-after" instead of "repeat-after" to make it clear that this is
-	// about "show" in the warnings sense, unrelated to notices repeatAfter.
-	showAfterStr, ok := w.notice.lastData["show-after"]
-	if !ok || showAfterStr == "" {
-		// no "show-after"
-		return 0, nil
-	}
-	showAfter, err := time.ParseDuration(showAfterStr)
-	if err != nil {
-		return 0, fmt.Errorf("cannot parse show-after duration from string: %w", err)
-	}
-	return showAfter, nil
-}
-
 func (w *Warning) Expired(now time.Time) bool {
 	return w.notice.Expired(now)
 }
@@ -221,6 +206,21 @@ func (w *Warning) ShowAfter(t time.Time) bool {
 	// Treat invalid "show-after" as the same as showAfter of 0
 	showAfter, _ := w.showAfter()
 	return lastShown.Add(showAfter).Before(t)
+}
+
+func (w *Warning) showAfter() (time.Duration, error) {
+	// use "show-after" instead of "repeat-after" to make it clear that this is
+	// about "show" in the warnings sense, unrelated to notices repeatAfter.
+	showAfterStr, ok := w.notice.lastData["show-after"]
+	if !ok || showAfterStr == "" {
+		// no "show-after"
+		return 0, nil
+	}
+	showAfter, err := time.ParseDuration(showAfterStr)
+	if err != nil {
+		return 0, fmt.Errorf("cannot parse show-after duration from string: %w", err)
+	}
+	return showAfter, nil
 }
 
 // Warnf records a warning notice using the default warning show-after
