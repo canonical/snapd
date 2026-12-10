@@ -112,11 +112,17 @@ func openBootSnapAssertions(root string, model *asserts.Model) (*bootSnapAsserti
 	trustedDB, err := asserts.OpenDatabase(&asserts.DatabaseConfig{
 		Backstore: asserts.NewMemoryBackstore(), Trusted: sysdb.Trusted(),
 		OtherPredefined: append(sysdb.Generic(), asserts.Builtin()...),
+		// Check the signed timestamp, not the current time: expiry after
+		// installation must not prevent an already admitted snap from booting.
+		Checkers: []asserts.Checker{
+			asserts.CheckSignature,
+			asserts.CheckTimestampVsSigningKeyValidity,
+			asserts.CheckCrossConsistency,
+		},
 	})
 	if err != nil {
 		return nil, err
 	}
-	trustedDB.SetEarliestTime(timeNow())
 	f := asserts.NewFetcher(trustedDB, func(ref *asserts.Ref) (asserts.Assertion, error) {
 		a, err := ref.Resolve(source.Find)
 		if err != nil {
@@ -127,7 +133,7 @@ func openBootSnapAssertions(root string, model *asserts.Model) (*bootSnapAsserti
 	// During a remodel, ubuntu-data may already contain the next model
 	// revision. This boot still uses the model from ubuntu-boot.
 	if err := f.Save(model); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cannot verify boot model: %w", err)
 	}
 	verifiedModel, err := model.Ref().Resolve(trustedDB.Find)
 	if err != nil {

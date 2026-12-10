@@ -25,10 +25,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	. "gopkg.in/check.v1"
 
 	"github.com/snapcore/snapd/asserts"
+	"github.com/snapcore/snapd/asserts/assertstest"
 	"github.com/snapcore/snapd/asserts/sysdb"
 	main "github.com/snapcore/snapd/cmd/snap-bootstrap"
 	"github.com/snapcore/snapd/dirs"
@@ -39,9 +41,8 @@ import (
 
 // Import the installation seed's signed assertions into a real filesystem
 // store, as snapd would before clearing the recovery system label.
-func (s *initramfsMountsSuite) installBootAssertions(c *C, root string) asserts.Backstore {
-	// The system DB already trusts the canonical account. Add the test root
-	// key, but not the store or brand signing keys: those must be fetched.
+func (s *initramfsMountsSuite) installBootAssertions(c *C, root string) *asserts.Database {
+	// Only the test root is predefined; boot must verify intermediate keys.
 	s.AddCleanup(sysdb.InjectTrusted([]asserts.Assertion{s.StoreSigning.TrustedKey}))
 	bs, err := asserts.OpenFSBackstore(filepath.Join(dirs.SnapdStateDir(root), "assertions"))
 	c.Assert(err, IsNil)
@@ -50,7 +51,7 @@ func (s *initramfsMountsSuite) installBootAssertions(c *C, root string) asserts.
 	sd, err := seed.Open(s.seedDir, s.sysLabel)
 	c.Assert(err, IsNil)
 	c.Assert(sd.LoadAssertions(db, func(batch *asserts.Batch) error { return batch.CommitTo(db, nil) }), IsNil)
-	return bs
+	return db
 }
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegritySources(c *C) {
@@ -114,6 +115,91 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityPredefinedModelMismatch(c
 	c.Check(err, ErrorMatches, `boot model differs from verified assertion`)
 }
 
+func (s *initramfsMountsSuite) TestRunBootSnapIntegrityAfterKeyExpiry(c *C) {
+	root := c.MkDir()
+	db := s.installBootAssertions(c, root)
+	// Model admission in the past so the real boot-time clock is after expiry.
+	installedAt := time.Date(2020, 1, 2, 0, 0, 0, 0, time.UTC)
+	until := installedAt.Add(24 * time.Hour)
+	key, _ := assertstest.GenerateKey(752)
+	c.Assert(s.StoreSigning.ImportKey(key), IsNil)
+	expiringKey := assertstest.NewAccountKey(s.StoreSigning.RootSigning, s.StoreSigning.TrustedAccount, map[string]any{
+		"name": "retired-store", "since": installedAt.Format(time.RFC3339), "until": until.Format(time.RFC3339),
+	}, key.PublicKey(), "")
+	c.Assert(db.Add(expiringKey), IsNil)
+	id := asserts.IntegrityData{Type: "dm-verity", Version: 1, HashAlg: "sha256", DataBlockSize: 4096, HashBlockSize: 4096, Digest: strings.Repeat("d", 64), Salt: strings.Repeat("f", 64)}
+	_, template := s.MakeAssertedSnapWithIntegrityData(c, "name: core20\nversion: 2\ntype: base", nil, snap.R(2), []asserts.IntegrityData{id}, "canonical")
+	h := template.Headers()
+	h["timestamp"] = installedAt.Format(time.RFC3339)
+	rev, err := s.StoreSigning.Sign(asserts.SnapRevisionType, h, nil, expiringKey.PublicKeyID())
+	c.Assert(err, IsNil)
+	db.SetEarliestTime(installedAt)
+	c.Assert(db.Add(rev), IsNil)
+
+	db.SetEarliestTime(time.Time{}) // use the current clock again
+	c.Assert(db.Check(rev), ErrorMatches, `.*expired.*`)
+	// The same revision remains bootable after its signing key expires.
+	got, err := main.RunBootSnapIntegrity(s.model, "", root, map[snap.Type]snap.PlaceInfo{snap.TypeBase: s.core20r2})
+	c.Assert(err, IsNil)
+	c.Assert(got[snap.TypeBase], NotNil)
+	c.Check(got[snap.TypeBase].Digest, Equals, id.Digest)
+}
+
+func (s *initramfsMountsSuite) TestRunBootSnapIntegrityRejectsInvalidSignatures(c *C) {
+	root := c.MkDir()
+	s.installBootAssertions(c, root)
+	mounts := map[snap.Type]snap.PlaceInfo{snap.TypeBase: s.core20}
+	model, err := asserts.Decode(bytes.Replace(asserts.Encode(s.model), []byte("model: "+s.model.Model()+"\n"), []byte("model: modified-model\n"), 1))
+	c.Assert(err, IsNil)
+	_, err = main.RunBootSnapIntegrity(model.(*asserts.Model), "", root, mounts)
+	c.Check(err, ErrorMatches, `cannot verify boot model: .*signature verification.*`)
+
+	// Simulate an installed record changed after admission, retaining its signature.
+	id := asserts.IntegrityData{Type: "dm-verity", Version: 1, HashAlg: "sha256", DataBlockSize: 4096, HashBlockSize: 4096, Digest: strings.Repeat("d", 64), Salt: strings.Repeat("f", 64)}
+	_, rev := s.MakeAssertedSnapWithIntegrityData(c, "name: core20\nversion: 2\ntype: base", nil, snap.R(2), []asserts.IntegrityData{id}, "canonical")
+	modified, err := asserts.Decode(bytes.Replace(asserts.Encode(rev), []byte(id.Digest), []byte(strings.Repeat("a", 64)), 1))
+	c.Assert(err, IsNil)
+	bs, err := asserts.OpenFSBackstore(filepath.Join(dirs.SnapdStateDir(root), "assertions"))
+	c.Assert(err, IsNil)
+	c.Assert(bs.Put(modified.Type(), modified), IsNil)
+	mounts[snap.TypeBase] = s.core20r2
+	_, err = main.RunBootSnapIntegrity(s.model, "", root, mounts)
+	c.Check(err, ErrorMatches, `cannot verify installed base "core20_2.snap": .*signature verification.*`)
+}
+
+func (s *initramfsMountsSuite) TestRunBootSnapIntegrityRejectsInvalidRevisionSigningKey(c *C) {
+	root := c.MkDir()
+	db := s.installBootAssertions(c, root)
+	// Give just the selected revision its own key, so verifying the model
+	// and snap declaration cannot encounter the broken chain first.
+	key, _ := assertstest.GenerateKey(752)
+	c.Assert(s.StoreSigning.ImportKey(key), IsNil)
+	orig := s.AssertedSnapRevision("core20")
+	signer := assertstest.NewAccountKey(s.StoreSigning.RootSigning, s.StoreSigning.TrustedAccount, map[string]any{
+		"name": "revision-signer", "since": "2020-01-01T00:00:00Z",
+	}, key.PublicKey(), "")
+	c.Assert(db.Add(signer), IsNil)
+	h := orig.Headers()
+	h["revision"] = "1"
+	rev, err := s.StoreSigning.Sign(asserts.SnapRevisionType, h, nil, signer.PublicKeyID())
+	c.Assert(err, IsNil)
+	c.Assert(db.Add(rev), IsNil)
+	mounts := map[snap.Type]snap.PlaceInfo{snap.TypeBase: s.core20}
+	_, err = main.RunBootSnapIntegrity(s.model, "", root, mounts)
+	c.Assert(err, IsNil)
+
+	// Bump the account-key revision without re-signing it. Its public key
+	// still verifies the snap-revision, but its root signature is now invalid.
+	modified, err := asserts.Decode(bytes.Replace(asserts.Encode(signer), []byte("name: revision-signer\n"), []byte("name: revision-signer\nrevision: 1\n"), 1))
+	c.Assert(err, IsNil)
+	bs, err := asserts.OpenFSBackstore(filepath.Join(dirs.SnapdStateDir(root), "assertions"))
+	c.Assert(err, IsNil)
+	c.Assert(bs.Put(modified.Type(), modified), IsNil)
+	c.Assert(db.Check(rev), IsNil)
+	_, err = main.RunBootSnapIntegrity(s.model, "", root, mounts)
+	c.Check(err, ErrorMatches, `cannot verify installed base "core20_1.snap": .*signature verification.*`)
+}
+
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityMissingModelBase(c *C) {
 	root := c.MkDir()
 	s.installBootAssertions(c, root)
@@ -130,7 +216,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityMissingModelBase(c *C) {
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityDelegatedProvenance(c *C) {
 	root := c.MkDir()
-	bs := s.installBootAssertions(c, root)
+	db := s.installBootAssertions(c, root)
 	decl, rev := s.MakeAssertedDelegatedSnap(c, "name: core20\nversion: 2\ntype: base\nprovenance: delegated", nil, snap.R(2), "canonical", "my-brand", "delegated", "", map[string]any{
 		"account-id": "my-brand",
 		"provenance": []any{"delegated"},
@@ -140,22 +226,46 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityDelegatedProvenance(c *C)
 	h["revision"] = "1"
 	updated, err := s.StoreSigning.Sign(asserts.SnapDeclarationType, h, nil, "")
 	c.Assert(err, IsNil)
-	c.Assert(bs.Put(updated.Type(), updated), IsNil)
-	c.Assert(bs.Put(rev.Type(), rev), IsNil)
+	c.Assert(db.Add(updated), IsNil)
+	c.Assert(db.Add(rev), IsNil)
+	// During a remodel the installed DB can already contain the next model.
+	// Only the model selected for this boot can authorize the delegate.
+	h = s.model.Headers()
+	h["revision"] = "1"
+	h["store"] = "brand-store"
+	model := s.Brands.Model(s.model.BrandID(), s.model.Model(), h)
+	c.Assert(db.Add(model), IsNil)
 	mounts := map[snap.Type]snap.PlaceInfo{snap.TypeBase: s.core20r2}
 	_, err = main.RunBootSnapIntegrity(s.model, "", root, mounts)
 	c.Check(err, ErrorMatches, `cannot verify installed base "core20_2.snap": snap "core20" revision assertion with provenance "delegated" is not signed by an authority authorized on this device: my-brand`)
 
-	h = s.model.Headers()
-	h["store"] = "brand-store"
-	model := s.Brands.Model(s.model.BrandID(), s.model.Model(), h)
 	_, err = main.RunBootSnapIntegrity(model, "", root, mounts)
 	c.Check(err, IsNil)
+
+	h["store"] = "device-store"
+	model = s.Brands.Model(s.model.BrandID(), s.model.Model(), h)
+	store, err := s.StoreSigning.Sign(asserts.StoreType, map[string]any{
+		"store": model.Store(), "operator-id": model.BrandID(), "timestamp": h["timestamp"],
+		"friendly-stores": []any{"brand-store"},
+	}, nil, "")
+	c.Assert(err, IsNil)
+	c.Assert(db.Add(store), IsNil)
+	_, err = main.RunBootSnapIntegrity(model, "", root, mounts)
+	c.Check(err, IsNil)
+
+	// The related-store authorization must itself have a valid signature.
+	modified, err := asserts.Decode(bytes.Replace(asserts.Encode(store), []byte("store: device-store\n"), []byte("revision: 1\nstore: device-store\n"), 1))
+	c.Assert(err, IsNil)
+	bs, err := asserts.OpenFSBackstore(filepath.Join(dirs.SnapdStateDir(root), "assertions"))
+	c.Assert(err, IsNil)
+	c.Assert(bs.Put(modified.Type(), modified), IsNil)
+	_, err = main.RunBootSnapIntegrity(model, "", root, mounts)
+	c.Check(err, ErrorMatches, `.*signature verification.*`)
 }
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityInstalledSelection(c *C) {
 	root := c.MkDir()
-	bs := s.installBootAssertions(c, root)
+	db := s.installBootAssertions(c, root)
 	mounts := map[snap.Type]snap.PlaceInfo{snap.TypeBase: s.core20}
 	got, err := main.RunBootSnapIntegrity(s.model, "", root, mounts)
 	c.Assert(err, IsNil)
@@ -171,7 +281,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityInstalledSelection(c *C) 
 	// revision 2 has verity parameters. Selecting 1 again models rollback.
 	id := asserts.IntegrityData{Type: "dm-verity", Version: 1, HashAlg: "sha256", DataBlockSize: 4096, HashBlockSize: 4096, Digest: strings.Repeat("a", 64), Salt: strings.Repeat("b", 64)}
 	_, rev := s.MakeAssertedSnapWithIntegrityData(c, "name: core20\nversion: 2\ntype: base", nil, snap.R(2), []asserts.IntegrityData{id}, "canonical")
-	c.Assert(bs.Put(rev.Type(), rev), IsNil)
+	c.Assert(db.Add(rev), IsNil)
 	mounts[snap.TypeBase] = s.core20r2
 	got, err = main.RunBootSnapIntegrity(s.model, "", root, mounts)
 	c.Assert(err, IsNil)
@@ -183,47 +293,9 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityInstalledSelection(c *C) 
 	c.Check(got, DeepEquals, map[snap.Type]*integrity.IntegrityDataParams{snap.TypeBase: nil})
 }
 
-func (s *initramfsMountsSuite) TestRunBootSnapIntegrityRejectsInvalidSignature(c *C) {
-	root := c.MkDir()
-	bs := s.installBootAssertions(c, root)
-	h := s.model.Headers()
-	h["store"] = "my-store"
-	model := s.Brands.Model("my-brand", "my-model", h)
-	mounts := map[snap.Type]snap.PlaceInfo{snap.TypeBase: s.core20}
-	// The model can name a store without an installed store assertion.
-	_, err := main.RunBootSnapIntegrity(model, "", root, mounts)
-	c.Assert(err, IsNil)
-	store, err := s.StoreSigning.Sign(asserts.StoreType, map[string]any{
-		"store":       model.Store(),
-		"operator-id": model.BrandID(),
-		"timestamp":   h["timestamp"],
-	}, nil, "")
-	c.Assert(err, IsNil)
-	c.Assert(bs.Put(store.Type(), store), IsNil)
-	_, err = main.RunBootSnapIntegrity(model, "", root, mounts)
-	c.Assert(err, IsNil)
-
-	// Put bypasses admission checks, as corruption of ubuntu-data would.
-	orig := asserts.Encode(s.AssertedSnapRevision("core20"))
-	a, err := asserts.Decode(bytes.Replace(orig, []byte("snap-revision: 1\n"), []byte("revision: 1\nsnap-revision: 2\n"), 1))
-	c.Assert(err, IsNil)
-	c.Assert(bs.Put(a.Type(), a), IsNil)
-	mounts[snap.TypeBase] = s.core20r2
-	_, err = main.RunBootSnapIntegrity(model, "", root, mounts)
-	c.Check(err, ErrorMatches, `.*signature verification.*`)
-
-	// Even with a valid snap revision, a tampered store assertion is fatal.
-	a, err = asserts.Decode(bytes.Replace(asserts.Encode(store), []byte("store: my-store\n"), []byte("revision: 1\nstore: my-store\n"), 1))
-	c.Assert(err, IsNil)
-	c.Assert(bs.Put(a.Type(), a), IsNil)
-	mounts[snap.TypeBase] = s.core20
-	_, err = main.RunBootSnapIntegrity(model, "", root, mounts)
-	c.Check(err, ErrorMatches, `.*signature verification.*`)
-}
-
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityDangerousModel(c *C) {
 	root := c.MkDir()
-	bs := s.installBootAssertions(c, root)
+	db := s.installBootAssertions(c, root)
 	h := s.model.Headers()
 	h["grade"] = "dangerous"
 	for _, entry := range h["snaps"].([]any) {
@@ -245,7 +317,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityDangerousModel(c *C) {
 	h["snap-id"] = strings.Repeat("z", 32)
 	other, err := s.StoreSigning.Sign(asserts.SnapDeclarationType, h, nil, "")
 	c.Assert(err, IsNil)
-	c.Assert(bs.Put(other.Type(), other), IsNil)
+	c.Assert(db.Add(other), IsNil)
 	_, err = main.RunBootSnapIntegrity(model, "", root, mounts)
 	c.Check(err, ErrorMatches, `.*ambiguous snap declaration for "pc"`)
 
@@ -260,12 +332,12 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityDangerousModel(c *C) {
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityAmbiguousRevision(c *C) {
 	root := c.MkDir()
-	bs := s.installBootAssertions(c, root)
+	db := s.installBootAssertions(c, root)
 	h := s.AssertedSnapRevision("pc").Headers()
 	h["snap-sha3-384"] = strings.Repeat("A", 64)
 	other, err := s.StoreSigning.Sign(asserts.SnapRevisionType, h, nil, "")
 	c.Assert(err, IsNil)
-	c.Assert(bs.Put(other.Type(), other), IsNil)
+	c.Assert(db.Add(other), IsNil)
 	_, err = main.RunBootSnapIntegrity(s.model, "", root, map[snap.Type]snap.PlaceInfo{snap.TypeGadget: s.gadget})
 	c.Check(err, ErrorMatches, `.*multiple snap-revision assertions found.*`)
 }
