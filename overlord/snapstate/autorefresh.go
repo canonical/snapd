@@ -20,12 +20,12 @@
 package snapstate
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/snapcore/snapd/httputil"
@@ -913,19 +913,12 @@ func maybeAddRefreshInhibitWarningFallback(st *state.State, inhibitedSnaps map[s
 	// marker snap-refresh-observe interface connected.
 
 	// building warning message
-	snaps := make([]string, len(inhibitedSnaps))
+	snaps := make([]string, 0, len(inhibitedSnaps))
 	for snap := range inhibitedSnaps {
 		snaps = append(snaps, snap)
 	}
 	sort.Strings(snaps)
-	var snapsBuf bytes.Buffer
-	for i, snap := range snaps {
-		if i > 0 {
-			snapsBuf.WriteString(", ")
-		}
-		snapsBuf.WriteString(snap)
-	}
-	details := fmt.Sprintf("cannot refresh (%s) due running apps; close running apps to continue refresh.", snapsBuf.String())
+	details := fmt.Sprintf("cannot refresh (%s) due to running apps; close running apps to continue refresh.", strings.Join(snaps, ", "))
 
 	// wait some time before showing the same warning to the user again after okaying.
 	st.AddWarning(refreshInhibitWarningKey, &state.AddWarningOptions{Details: details, ShowAfter: 24 * time.Hour})

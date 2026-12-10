@@ -145,7 +145,7 @@ type Warning struct {
 
 func (w *Warning) String() string {
 	if details := w.notice.lastData["details"]; details != "" {
-		return details
+		return w.notice.key + ": " + details
 	}
 	return w.notice.key
 }
@@ -250,8 +250,8 @@ func (s *State) Warnf(template string, args ...any) {
 
 // AddWarningOptions holds optional parameters for an AddWarning call.
 type AddWarningOptions struct {
-	// Details gives a more detailed message which will be shown in place of the
-	// more generic warning message which can be common across warnings of a
+	// Details gives a more detailed message which will be shown suffixed after
+	// the more generic warning message which can be common across warnings of a
 	// given type.
 	Details string
 

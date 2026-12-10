@@ -98,7 +98,7 @@ func (stateSuite) TestMarshalWarningWithDetail(c *check.C) {
 
 	ws := st.AllWarnings()
 	c.Assert(ws, check.HasLen, 1)
-	c.Check(ws[0].String(), check.Equals, detail)
+	c.Check(ws[0].String(), check.Equals, key+": "+detail)
 
 	// The API/marshalled message is the details, but the backing notice
 	// remains keyed by the generic warning message.
@@ -107,7 +107,7 @@ func (stateSuite) TestMarshalWarningWithDetail(c *check.C) {
 	var v []map[string]string
 	c.Assert(json.Unmarshal(buf, &v), check.IsNil)
 	c.Assert(v, check.HasLen, 1)
-	c.Check(v[0]["message"], check.Equals, detail)
+	c.Check(v[0]["message"], check.Equals, key+": "+detail)
 	c.Check(ws[0].BackingNotice().Key(), check.Equals, key)
 }
 
@@ -144,7 +144,7 @@ func (s stateSuite) TestAddWarningWithDetail(c *check.C) {
 
 	ws := st.AllWarnings()
 	c.Check(ws, check.HasLen, 1)
-	c.Check(ws[0].String(), check.Equals, detail)
+	c.Check(ws[0].String(), check.Equals, key+": "+detail)
 }
 
 func (stateSuite) TestAddWarningDetailChangeResetsLastShown(c *check.C) {
@@ -170,7 +170,7 @@ func (stateSuite) TestAddWarningDetailChangeResetsLastShown(c *check.C) {
 
 	ws := st.AllWarnings()
 	c.Assert(ws, check.HasLen, 1)
-	c.Check(ws[0].String(), check.Equals, "second detail")
+	c.Check(ws[0].String(), check.Equals, key+": second detail")
 	c.Check(ws[0].BackingNotice().Key(), check.Equals, key)
 	c.Check(ws[0].BackingNotice().NoticeFirstOccurred().Equal(t0), check.Equals, true)
 	c.Check(ws[0].LastAdded().Equal(t1), check.Equals, true)
@@ -184,7 +184,7 @@ func (stateSuite) TestAddWarningDetailChangeResetsLastShown(c *check.C) {
 	// Consequently it is pending again immediately.
 	pending, _ := st.PendingWarnings()
 	c.Assert(pending, check.HasLen, 1)
-	c.Check(pending[0].String(), check.Equals, "second detail")
+	c.Check(pending[0].String(), check.Equals, key+": second detail")
 
 	// Still a single notice, keyed by the generic message.
 	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
@@ -219,7 +219,7 @@ func (stateSuite) TestAddWarningSameDetailPreservesLastShown(c *check.C) {
 
 	ws := st.AllWarnings()
 	c.Assert(ws, check.HasLen, 1)
-	c.Check(ws[0].String(), check.Equals, detail)
+	c.Check(ws[0].String(), check.Equals, key+": "+detail)
 	c.Check(ws[0].LastAdded().Equal(t1), check.Equals, true)
 
 	// Repeating the same details must keep the last-shown value.
@@ -254,7 +254,7 @@ func (stateSuite) TestAddWarningAddingDetailResetsLastShown(c *check.C) {
 
 	ws := st.AllWarnings()
 	c.Assert(ws, check.HasLen, 1)
-	c.Check(ws[0].String(), check.Equals, "new detail")
+	c.Check(ws[0].String(), check.Equals, key+": new detail")
 	c.Check(ws[0].BackingNotice().Key(), check.Equals, key)
 
 	// Going from no details to details is a content change.
@@ -264,7 +264,7 @@ func (stateSuite) TestAddWarningAddingDetailResetsLastShown(c *check.C) {
 
 	pending, _ := st.PendingWarnings()
 	c.Assert(pending, check.HasLen, 1)
-	c.Check(pending[0].String(), check.Equals, "new detail")
+	c.Check(pending[0].String(), check.Equals, key+": new detail")
 }
 
 func (stateSuite) TestAddWarningRemovingDetailResetsLastShown(c *check.C) {
@@ -462,7 +462,7 @@ func (stateSuite) TestWarningWithDetailCheckpointData(c *check.C) {
 
 	ws := st2.AllWarnings()
 	c.Assert(ws, check.HasLen, 1)
-	c.Check(ws[0].String(), check.Equals, detail)
+	c.Check(ws[0].String(), check.Equals, key+": "+detail)
 	lastShown, err := ws[0].LastShown()
 	c.Assert(err, check.IsNil)
 	c.Check(lastShown.Equal(t.UTC()), check.Equals, true)

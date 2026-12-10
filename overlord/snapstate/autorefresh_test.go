@@ -30,7 +30,6 @@ import (
 	"strings"
 	"time"
 
-	"gopkg.in/check.v1"
 	. "gopkg.in/check.v1"
 
 	"github.com/snapcore/snapd/asserts"
@@ -1538,10 +1537,16 @@ func checkRefreshInhibitWarning(c *C, st *state.State, snaps []string, warningTi
 	// There is always one warning
 	c.Assert(inhibitionWarning, NotNil)
 	w := warningToMap(c, inhibitionWarning)
-	c.Check(w["message"], Matches, "cannot refresh (.*) due running apps; close running apps to continue refresh.")
+	warningMessage := inhibitionWarning.String()
+	snapsCopy := make([]string, 0, len(snaps))
 	for _, snap := range snaps {
-		c.Check(w["message"], testutil.Contains, snap)
+		snapsCopy = append(snapsCopy, snap)
 	}
+	sort.Strings(snapsCopy)
+	snapsStr := strings.Join(snapsCopy, ", ")
+	expectedDetails := fmt.Sprintf("cannot refresh (%s) due to running apps; close running apps to continue refresh.", snapsStr)
+	c.Check(w["message"], Equals, "cannot refresh due to running apps: "+expectedDetails)
+	c.Check(warningMessage, Equals, "cannot refresh due to running apps: "+expectedDetails)
 	c.Check(w["repeat-after"], Equals, "24h0m0s")
 	if !warningTime.IsZero() {
 		c.Check(w["last-added"], Equals, warningTime.UTC().Format(time.RFC3339Nano))
@@ -1553,7 +1558,7 @@ func checkRefreshInhibitWarning(c *C, st *state.State, snaps []string, warningTi
 		Keys:  []string{"cannot refresh due to running apps"},
 	})
 	c.Assert(notices, HasLen, 1)
-	c.Check(notices[0].LastData()["details"], check.Equals, inhibitionWarning.String())
+	c.Check(notices[0].LastData()["details"], Equals, expectedDetails)
 }
 
 // warningToMap converts a Warning to a map using a JSON marshal-unmarshal round trip.
