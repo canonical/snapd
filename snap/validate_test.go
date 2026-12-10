@@ -284,6 +284,32 @@ func (s *ValidateSuite) TestValidateAppSocketsPkcs11SlotSocket(c *C) {
 	c.Assert(ValidateApp(app), IsNil)
 }
 
+func (s *ValidateSuite) TestValidateAppSocketsPkcs11SlotSocketNotString(c *C) {
+	// a pkcs11 slot without a string pkcs11-socket has no socket to match:
+	// the pkcs11 interface refuses such a slot, until then the socket is
+	// checked as any other
+	for _, attrs := range []map[string]any{
+		nil,
+		{},
+		{"pkcs11-socket": 1},
+		{"pkcs11-socket": []any{"/run/p11-kit/optee-slot-0"}},
+		{"pkcs11-socket": map[string]any{"path": "/run/p11-kit/optee-slot-0"}},
+	} {
+		app := createSampleApp()
+		app.Slots = map[string]*SlotInfo{
+			"pkcs11-optee-slot-0": {
+				Name:      "pkcs11-optee-slot-0",
+				Interface: "pkcs11",
+				Attrs:     attrs,
+			},
+		}
+		app.Sockets["sock"].ListenStream = "/run/p11-kit/optee-slot-0"
+		c.Check(ValidateApp(app), ErrorMatches,
+			`invalid definition of socket "sock": invalid "listen-stream": system daemon sockets must have a prefix of .*`,
+			Commentf("%v", attrs))
+	}
+}
+
 func (s *ValidateSuite) TestValidateAppSocketsPkcs11SlotSocketNotClean(c *C) {
 	// the socket is clean, the slot's socket is the same path written
 	// differently: the pkcs11 interface refuses such a slot, but until it
