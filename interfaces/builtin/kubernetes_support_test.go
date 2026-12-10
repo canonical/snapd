@@ -48,6 +48,8 @@ type KubernetesSupportInterfaceSuite struct {
 	plugKubeproxy        *interfaces.ConnectedPlug
 	plugKubeAutobindInfo *snap.PlugInfo
 	plugKubeAutobind     *interfaces.ConnectedPlug
+	plugCiliumInfo       *snap.PlugInfo
+	plugCilium           *interfaces.ConnectedPlug
 	plugBadInfo          *snap.PlugInfo
 	plugBad              *interfaces.ConnectedPlug
 }
@@ -66,6 +68,9 @@ plugs:
   k8s-autobind-unix:
     interface: kubernetes-support
     flavor: autobind-unix
+  k8s-cilium:
+    interface: kubernetes-support
+    flavor: cilium
   k8s-bad:
     interface: kubernetes-support
     flavor: bad
@@ -78,6 +83,8 @@ apps:
   plugs: [k8s-kubeproxy]
  kube-autobind-unix:
   plugs: [k8s-autobind-unix]
+ cilium:
+  plugs: [k8s-cilium]
 `
 
 var _ = Suite(&KubernetesSupportInterfaceSuite{
@@ -110,6 +117,9 @@ func (s *KubernetesSupportInterfaceSuite) SetUpTest(c *C) {
 	s.plugKubeAutobindInfo = plugSnap.Plugs["k8s-autobind-unix"]
 	s.plugKubeAutobind = interfaces.NewConnectedPlug(s.plugKubeAutobindInfo, plugAppSet, nil, nil)
 
+	s.plugCiliumInfo = plugSnap.Plugs["k8s-cilium"]
+	s.plugCilium = interfaces.NewConnectedPlug(s.plugCiliumInfo, plugAppSet, nil, nil)
+
 	s.plugBadInfo = plugSnap.Plugs["k8s-bad"]
 	s.plugBad = interfaces.NewConnectedPlug(s.plugBadInfo, plugAppSet, nil, nil)
 }
@@ -126,7 +136,9 @@ func (s *KubernetesSupportInterfaceSuite) TestSanitizePlug(c *C) {
 	c.Assert(interfaces.BeforePreparePlug(s.iface, s.plugInfo), IsNil)
 	c.Assert(interfaces.BeforePreparePlug(s.iface, s.plugKubeletInfo), IsNil)
 	c.Assert(interfaces.BeforePreparePlug(s.iface, s.plugKubeproxyInfo), IsNil)
-	c.Assert(interfaces.BeforePreparePlug(s.iface, s.plugBadInfo), ErrorMatches, `kubernetes-support plug requires "flavor" to be either "kubelet", "kubeproxy" or "autobind-unix"`)
+	c.Assert(interfaces.BeforePreparePlug(s.iface, s.plugKubeAutobindInfo), IsNil)
+	c.Assert(interfaces.BeforePreparePlug(s.iface, s.plugCiliumInfo), IsNil)
+	c.Assert(interfaces.BeforePreparePlug(s.iface, s.plugBadInfo), ErrorMatches, `kubernetes-support plug requires "flavor" to be either "kubelet", "kubeproxy", "autobind-unix" or "cilium"`)
 }
 
 func (s *KubernetesSupportInterfaceSuite) TestKModConnectedPlug(c *C) {
@@ -161,6 +173,15 @@ func (s *KubernetesSupportInterfaceSuite) TestKModConnectedPlug(c *C) {
 	err = spec.AddConnectedPlug(s.iface, s.plugKubelet, s.slot)
 	c.Assert(err, IsNil)
 	c.Assert(spec.Modules(), DeepEquals, map[string]bool{})
+
+	// cilium should have only its modules
+	spec = &kmod.Specification{}
+	err = spec.AddConnectedPlug(s.iface, s.plugCilium, s.slot)
+	c.Assert(err, IsNil)
+	c.Assert(spec.Modules(), DeepEquals, map[string]bool{
+		"iptable_raw": true,
+		"xt_socket":   true,
+	})
 }
 
 func (s *KubernetesSupportInterfaceSuite) TestAppArmorConnectedPlug(c *C) {
@@ -215,6 +236,27 @@ func (s *KubernetesSupportInterfaceSuite) TestAppArmorConnectedPlug(c *C) {
 	c.Check(spec.SnippetForTag("snap.kubernetes-support.kube-autobind-unix"), Not(testutil.Contains), "# kubelet mount rules\n")
 	c.Check(spec.SnippetForTag("snap.kubernetes-support.kube-autobind-unix"), testutil.Contains, "# Allow using the 'autobind' feature of bind() (eg, for journald via go-systemd)\n")
 	c.Check(spec.UsesPtraceTrace(), Equals, false)
+
+	// cilium should have only its own rules
+	spec = apparmor.NewSpecification(s.plugCilium.AppSet())
+	err = spec.AddConnectedPlug(s.iface, s.plugCilium, s.slot)
+	c.Assert(err, IsNil)
+	c.Assert(spec.SecurityTags(), DeepEquals, []string{"snap.kubernetes-support.cilium"})
+	c.Check(spec.SnippetForTag("snap.kubernetes-support.cilium"), testutil.Contains, "# Allow using Cilium as the CNI\n")
+	c.Check(spec.SnippetForTag("snap.kubernetes-support.cilium"), testutil.Contains, "/{,var/}run/cilium/{,**} rwk,\n")
+	c.Check(spec.SnippetForTag("snap.kubernetes-support.cilium"), Not(testutil.Contains), "# Common rules for running as a kubernetes node\n")
+	c.Check(spec.SnippetForTag("snap.kubernetes-support.cilium"), Not(testutil.Contains), "# Allow using the 'autobind' feature of bind() (eg, for journald via go-systemd)\n")
+	c.Check(spec.UsesPtraceTrace(), Equals, false)
+
+	// no other flavor gets the cilium rules
+	for _, plug := range []*interfaces.ConnectedPlug{s.plug, s.plugKubelet, s.plugKubeproxy, s.plugKubeAutobind} {
+		spec = apparmor.NewSpecification(plug.AppSet())
+		err = spec.AddConnectedPlug(s.iface, plug, s.slot)
+		c.Assert(err, IsNil)
+		for _, tag := range spec.SecurityTags() {
+			c.Check(spec.SnippetForTag(tag), Not(testutil.Contains), "# Allow using Cilium as the CNI\n")
+		}
+	}
 }
 
 func (s *KubernetesSupportInterfaceSuite) TestSecCompConnectedPlug(c *C) {
@@ -253,6 +295,12 @@ func (s *KubernetesSupportInterfaceSuite) TestSecCompConnectedPlug(c *C) {
 	c.Check(spec.SnippetForTag("snap.kubernetes-support.kube-autobind-unix"), Not(testutil.Contains), "# Allow running as the kubelet service\n")
 	c.Check(spec.SnippetForTag("snap.kubernetes-support.kube-autobind-unix"), testutil.Contains, "# Allow using the 'autobind' feature of bind() (eg, for journald).\n")
 	c.Check(spec.SnippetForTag("snap.kubernetes-support.kube-autobind-unix"), Not(testutil.Contains), "lsm_get_self_attr\n")
+
+	// cilium should not have any rules
+	spec = seccomp.NewSpecification(s.plugCilium.AppSet())
+	err = spec.AddConnectedPlug(s.iface, s.plugCilium, s.slot)
+	c.Assert(err, IsNil)
+	c.Assert(spec.SecurityTags(), HasLen, 0)
 }
 
 func (s *KubernetesSupportInterfaceSuite) TestUDevConnectedPlug(c *C) {
@@ -279,6 +327,12 @@ KERNEL=="kmsg", TAG+="snap_kubernetes-support_default"`)
 	c.Assert(spec.Snippets(), testutil.Contains, `# kubernetes-support
 KERNEL=="kmsg", TAG+="snap_kubernetes-support_kubelet"`)
 	c.Assert(spec.Snippets(), testutil.Contains, fmt.Sprintf(`TAG=="snap_kubernetes-support_kubelet", SUBSYSTEM!="module", SUBSYSTEM!="subsystem", RUN+="%v/snap-device-helper $env{ACTION} snap_kubernetes-support_kubelet $devpath $major:$minor"`, dirs.DistroLibExecDir))
+
+	// cilium should not have any rules
+	spec = udev.NewSpecification(s.plugCilium.AppSet())
+	err = spec.AddConnectedPlug(s.iface, s.plugCilium, s.slot)
+	c.Assert(err, IsNil)
+	c.Assert(spec.Snippets(), HasLen, 0)
 }
 
 func (s *KubernetesSupportInterfaceSuite) TestInterfaces(c *C) {
@@ -293,8 +347,9 @@ func (s *KubernetesSupportInterfaceSuite) TestPermanentPlugServiceSnippets(c *C)
 		{s.plugInfo, []interfaces.PlugServicesSnippet{interfaces.PlugServicesServiceSectionSnippet("Delegate=true")}},
 		{s.plugKubeletInfo, []interfaces.PlugServicesSnippet{interfaces.PlugServicesServiceSectionSnippet("Delegate=true")}},
 		{s.plugKubeproxyInfo, []interfaces.PlugServicesSnippet{interfaces.PlugServicesServiceSectionSnippet("Delegate=true")}},
-		// only autobind-unix flavor does not get Delegate=true
+		// autobind-unix and cilium flavors do not get Delegate=true
 		{s.plugKubeAutobindInfo, nil},
+		{s.plugCiliumInfo, nil},
 	} {
 		snips, err := interfaces.PermanentPlugServiceSnippets(s.iface, t.plug)
 		c.Assert(err, IsNil)
