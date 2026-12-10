@@ -184,7 +184,7 @@ Prerequisites
 
 Create a branch named `release/<version-number>` from the master branch on [github.com/canonical/snapd](https://github.com/canonical/snapd). If you are creating a patch release, do not create a new branch; use the corresponding `release/2.XX` branch instead.
 
-Also create a `release/<version-number>-fips` branch after ensuring the fips branch is up to date with master.
+Also create a `release/<version-number>-fips` branch from `fips` after ensuring `fips` is up to date with master.
 
 #### 2. Create a new SRU tracking bug in Launchpad
 
