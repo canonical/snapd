@@ -337,8 +337,9 @@ The phase begins by testing the PR created against the release branch at the end
 #### 1. Test release PR and merge it
 
 1. Once the PR is approved, rerun tests as many times as necessary to get past intermittent failures.
-2. Once stabilized, analyze test results to ensure all failures are understood and do not have an impact on the release quality. If any failures remain, add a comment on the PR for each failure, explaining its irrelevance.
-3. Use rebase-merge to merge the PR into the `release/<version>` branch.
+2. Ensure that the FIPS snap and deb spread are executed as part of the `release/2.XX` branch CI. 
+3. Once stabilized, analyze test results to ensure all failures are understood and do not have an impact on the release quality. If any failures remain, add a comment on the PR for each failure, explaining its irrelevance.
+4. Use rebase-merge to merge the PR into the `release/<version>` branch.
 
 #### 2. Add tag to commit in canonical/snapd repo
 
@@ -381,22 +382,43 @@ The following steps document how to build a snapd snap artifact which will be pu
 
 ##### 4.2 FIPS builds (`fips-updates/beta/<version>`)
 
-The following steps document how to build the FIPS-enabled snapd artifact which will be published to `fips-updates/beta/<version>` branch.
+The FIPS artifacts published to `fips-updates/beta/<version>` are built from a dedicated FIPS release branch named `release/2.XX-fips`. The stating point of the branch is the release tag on non-FIPS `release/2.xx` branch created in previous steps. The FIPS release branch carries a single commit which replaces `snapcraft.yaml` with `local/snapcraft-fips.yaml`. That commit is tagged as `2.XX+fips`. A new FIPS release, repeating the copy-commit-tag process is created for every non-FIPS release tag.
+
+The versions `2.80` and `2.80.1` below are examples illustrating the branch and tags setup:
+
+```text
+  o---o---A---o---o---B    release/2.80 branch
+           \           \
+            F1          F2
+```
+
+`A` is tagged `2.80` and `B` is tagged `2.80.1`. `F1` is the single snapcraft-copy commit on `release/2.80-fips`, tagged `2.80+fips`; `F2` is the corresponding commit on `release/2.80.1-fips`, tagged `2.80.1+fips`. Given that builds and tests targeting FIPS are part of the regular release branch CI, all FIPS specific fixes should already be included in the regular release branches and no additional commits need to be made in FIPS specific branch
 
 Prerequisites:
 - You are a member of [Ubuntu Core/Snapd FIPS team](https://launchpad.net/~uc-snapd-fips) - if not, ask for an invite.
 - You have access to a FIPS enabled Ubuntu 24.04 or 22.04 system. An LXD VM which you can set up by running `pro attach <my-token> && pro enable fips-updates` is sufficient.
 
-Repeat steps 1-4 from section 4.1, then:
-5. In yet another window open the [snapd-fips package edit page](https://launchpad.net/~ubuntu-advantage/fips-cc-stig/+snap/snapd-fips/+edit) for reference.
-6. Set `snapd-fips-<2.XX>` as the recipe name. The recipe **MUST** be owned by `ubuntu-advantage` and associated with `fips-cc-stig` project. The build **MUST** be done using `~ubuntu-advantage/ubuntu/pro-fips-updates` PPA for FIPS modules to be automatically located at build time. Use the same branch as for the non-FIPS build. Configure automatic store upload to `fips-updates/beta/<version>` branch. Only select `amd64` and `arm64` architectures. Save the package and request builds, double check that the right PPA is used for the builds.
-7. Once the builds have completed, ensure the versions are correct by checking `snapcraft status snapd | grep fips-updates/beta/<version>`. The snap version should be `2.XX+fips`.
+1. After pushing the signed regular `<version>` tag, create the FIPS branch from that tag (not from the current tip of the release branch). Copy the `snapcraft-fips.yaml` into place, commit, and sign the FIPS tag. The tag should be `<version>+fips`. Example illustrating sequence of operations for `2.80` release:
+   ```sh
+   version=2.80
+   git checkout -b "release/${version}-fips" "$version"
+   cp build-aux/snap/local/snapcraft-fips.yaml build-aux/snap/snapcraft.yaml
+   git add build-aux/snap/snapcraft.yaml
+   git commit -s -m "build-aux/snap: set up snapcraft.yaml for ${version}" -- build-aux/snap/snapcraft.yaml
+   git tag -s "${version}+fips" -m "tagging package snapd version ${version}+fips"
+   ```
+   Confirm the diff between `2.XX` and `2.XX+fips` contains only `build-aux/snap/snapcraft.yaml`. Next push the branch and tag upstream: `git push upstream "release/${version}-fips" "${version}+fips"`.
 
-**IMPORTANT: the `+fips` suffix is added automatically at build time once the relevant FIPS modules were found. If the suffix is missing, ensure that a correct PPA was enabled during the build.**
+2. Follow steps 1-2 from section 4.1 to import the source into Launchpad. Confirm that the FIPS branch and signed tag are imported before requesting builds; otherwise the version may contain `+git`.
+3. Open the [snapd-fips package edit page](https://launchpad.net/~ubuntu-advantage/fips-cc-stig/+snap/snapd-fips/+edit) for reference.
+4. Set `snapd-fips-<version>` as the recipe name. The recipe **MUST** be owned by `ubuntu-advantage` and associated with `fips-cc-stig` project. The build **MUST** use the `release/<version>-fips` source branch and the `~ubuntu-advantage/ubuntu/pro-fips-updates` PPA for FIPS modules to be automatically located at build time. Configure automatic store upload to `fips-updates/beta/<version>` branch. Only select `amd64` and `arm64` architectures. Save the package and request builds, double check that the right source branch and PPA are used.
+5. Once the builds have completed, ensure the versions are correct by checking `snapcraft status snapd | grep fips-updates/beta/<version>`. The snap version should be `<version>+fips`.
+
+**IMPORTANT: the FIPS recipe adds `+fips` to the snap version if necessary; the suffix alone does not prove that the FIPS provider is loaded.**
 
 Post-build verification steps:
-8. In a FIPS enabled VM (confirm by `/proc/sys/crypto/fips_enabled` contains `1`), install snapd snap from the build branch.
-9. Confirm snapd snap version. Confirm the FIPS provider module is used at runtime by running: `pmap -p $(pidof snapd) |grep fips.so`.
+6. In a FIPS enabled VM (confirm by `/proc/sys/crypto/fips_enabled` contains `1`), install snapd snap from the build branch.
+7. Confirm snapd snap version. Confirm the FIPS provider module is used at runtime by running: `pmap -p $(pidof snapd) |grep fips.so`.
    Example:
    ```
    root@vu3-2404-pro-fips:~# pmap -p $(pidof snapd) |grep fips.so
