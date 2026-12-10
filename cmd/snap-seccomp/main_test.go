@@ -586,11 +586,6 @@ func (s *snapSeccompSuite) TestCompile(c *C) {
 	}
 }
 
-// TestCompileSocket runs in a separate tests so that only this part
-// can be skipped when "socketcall()" is used instead of "socket()".
-//
-// Some architectures (i386, s390x) use the "socketcall" syscall instead
-// of "socket". This is the case on Ubuntu 14.04, 17.04, 17.10
 // TestComplainLoggingUnavailable checks that a @complain profile marked as
 // generated for a kernel without the log action is compiled without
 // SECCOMP_RET_LOG. Such a kernel treats that action as a kill action.
@@ -630,10 +625,10 @@ func (s *snapSeccompSuite) TestComplainLoggingUnavailable(c *C) {
 		return false
 	}
 
-	// without the marker the log action is used, unless the compiler
-	// cannot produce it at all
+	// without the marker the log action is used, unless the bindings or
+	// libseccomp cannot produce it and compile falls back to allow
 	vals := returnValues("@complain\nwrite\n")
-	c.Assert(has(vals, retLog), Equals, main.ActLogSupported(), Commentf("vals=%#x", vals))
+	c.Assert(has(vals, retLog), Equals, main.ActLogUsable(), Commentf("vals=%#x", vals))
 
 	// with the marker the filter must not contain the log action
 	vals = returnValues("@complain\n# complain mode logging unavailable\nwrite\n")
@@ -641,6 +636,11 @@ func (s *snapSeccompSuite) TestComplainLoggingUnavailable(c *C) {
 	c.Assert(has(vals, retAllow), Equals, true, Commentf("allow filter has no SECCOMP_RET_ALLOW: %v", vals))
 }
 
+// TestCompileSocket runs in a separate tests so that only this part
+// can be skipped when "socketcall()" is used instead of "socket()".
+//
+// Some architectures (i386, s390x) use the "socketcall" syscall instead
+// of "socket". This is the case on Ubuntu 14.04, 17.04, 17.10
 func (s *snapSeccompSuite) TestCompileSocket(c *C) {
 	if release.ReleaseInfo.ID == "ubuntu" && release.ReleaseInfo.VersionID == "14.04" {
 		c.Skip("14.04/i386 uses socketcall which cannot be tested here")

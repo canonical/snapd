@@ -22,18 +22,35 @@ package main
 import (
 	"os"
 
+	seccomp "github.com/seccomp/libseccomp-golang"
+
 	"github.com/snapcore/snapd/testutil"
 )
 
 var (
 	Compile           = compile
-	ActLogSupported   = actLogSupported
 	SeccompResolver   = seccompResolver
 	VersionInfo       = versionInfo
 	GoSeccompFeatures = goSeccompFeatures
 	ExportBPF         = exportBPF
 	Dump              = dump
 )
+
+// ActLogUsable returns whether compile can use the log action for a
+// @complain profile: the bindings must know the action and libseccomp must
+// be able to create a filter with it, otherwise compile falls back to the
+// allow action.
+func ActLogUsable() bool {
+	if !actLogSupported() {
+		return false
+	}
+	filter, err := seccomp.NewFilter(actLog)
+	if err != nil {
+		return false
+	}
+	filter.Release()
+	return true
+}
 
 func MockArchDpkgArchitecture(f func() string) (restore func()) {
 	realArchDpkgArchitecture := archDpkgArchitecture
