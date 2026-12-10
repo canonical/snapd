@@ -542,3 +542,5 @@ func ResetBuildIDDetection() {
 func MockDevicestateReprovision(f func(st *state.State) (*state.Change, error)) (restore func()) {
 	return testutil.Mock(&devicestateReprovision, f)
 }
+
+var InstanceNamesToStringsTODORemove = instanceNamesToStringsTODORemove

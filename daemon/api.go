@@ -34,6 +34,7 @@ import (
 	"github.com/snapcore/snapd/overlord/devicestate"
 	"github.com/snapcore/snapd/overlord/snapstate"
 	"github.com/snapcore/snapd/overlord/state"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/strutil"
 )
 
@@ -241,6 +242,28 @@ func newChangeImpl(st *state.State, kind, summary string, tsets []*state.TaskSet
 		chg.Set("snap-names", snapNames)
 	}
 	return chg
+}
+
+func instanceNamesToStringsTODORemove(names []naming.InstanceName) []string {
+	if names == nil {
+		return nil
+	}
+	strs := make([]string, len(names))
+	for i, n := range names {
+		strs[i] = n.String()
+	}
+	return strs
+}
+
+func stringsToInstanceNamesTODORemove(strs []string) []naming.InstanceName {
+	if strs == nil {
+		return nil
+	}
+	names := make([]naming.InstanceName, len(strs))
+	for i, s := range strs {
+		names[i] = naming.InstanceName(s)
+	}
+	return names
 }
 
 func isTrue(form *Form, key string) bool {

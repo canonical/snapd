@@ -234,7 +234,7 @@ func (u20 *bootStateUpdate20) commit() error {
 	// flag as hint whether to reseal based on whether we
 	// wrote the modeenv
 	if err := resealKeyToModeenv(dirs.GlobalRootDir, u20.writeModeenv, resealOpts, nil); err != nil {
-		return err
+		return fmt.Errorf("cannot reseal encryption keys to new modeenv: %w", err)
 	}
 
 	// finally handle any post-modeenv writing tasks

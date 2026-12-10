@@ -506,6 +506,9 @@ backends:
             - ubuntu-26.04-64:
                   username: ubuntu
                   password: ubuntu
+            - ubuntu-26.10-64:
+                  username: ubuntu
+                  password: ubuntu
             - debian-12-64:
                   username: debian
                   password: debian
@@ -529,7 +532,11 @@ backends:
             fi
             # Spread does not expose any settings to ad-hoc backends.
             export QEMU_MEM_OPTION="-m 6144"
-            export QEMU_SMP_OPTION="-smp 4"
+            smp=$(nproc)
+            if [ "$smp" -gt 4 ]; then
+                smp=4
+            fi
+            export QEMU_SMP_OPTION="-smp $smp"
             exec image-garden allocate "$(.image-garden/remap-name snapd-to-garden "$SPREAD_SYSTEM")"
         discard: |
             # Spread automatically injects /snap/bin to PATH. When we are
@@ -580,6 +587,9 @@ backends:
                   username: root
                   password: root
             - ubuntu-26.04-64:
+                  username: root
+                  password: root
+            - ubuntu-26.10-64:
                   username: root
                   password: root
             - debian-12-64:
@@ -716,6 +726,22 @@ backends:
                   username: ubuntu
                   password: ubuntu
             - ubuntu-26.04-arm64:
+                  username: ubuntu
+                  password: ubuntu
+            # stonking
+            - ubuntu-26.10-amd64:
+                  username: ubuntu
+                  password: ubuntu
+            - ubuntu-26.10-ppc64el:
+                  username: ubuntu
+                  password: ubuntu
+            - ubuntu-26.10-armhf:
+                  username: ubuntu
+                  password: ubuntu
+            - ubuntu-26.10-s390x:
+                  username: ubuntu
+                  password: ubuntu
+            - ubuntu-26.10-arm64:
                   username: ubuntu
                   password: ubuntu
             # Debian Forky

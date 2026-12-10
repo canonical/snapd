@@ -25,6 +25,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	. "gopkg.in/check.v1"
@@ -5853,6 +5854,55 @@ func (s *updateTestSuite) TestBuildVolumeStructureToLocationUC20EMMC(c *C) {
 	)
 
 	c.Check(mockLogBuf.String(), testutil.Contains, "structure 3 on volume pc (/dev/vda3) is not mounted read/write anywhere to be able to update it")
+}
+
+// a gadget refresh writes boot0 at the offset its structure starts at in it
+func (s *updateTestSuite) TestBuildVolumeStructureToLocationUC20EMMCOffset(c *C) {
+	s.mockEMMCDeviceNodes(c)
+
+	traits := map[string]gadget.DiskVolumeDeviceTraits{
+		"pc":      gadgettest.VMSystemVolumeDeviceTraits,
+		"my-emmc": gadgettest.VMEmmcVolumeDeviceTraits,
+	}
+	volMappings := map[string]*disks.MockDiskMapping{
+		"pc":      gadgettest.VMSystemVolumeDiskMapping,
+		"my-emmc": gadgettest.VMEmmcVolumeDiskMapping,
+	}
+	expMap := map[string]map[int]gadget.StructureLocation{
+		"pc": {
+			0: {Device: "/dev/vda", Offset: 0},
+			1: {Device: "/dev/vda", Offset: quantity.OffsetMiB},
+			2: {RootMountPoint: filepath.Join(dirs.GlobalRootDir, "/run/mnt/ubuntu-seed")},
+			3: {RootMountPoint: ""},
+			4: {RootMountPoint: filepath.Join(dirs.GlobalRootDir, "/run/mnt/ubuntu-save")},
+			5: {RootMountPoint: filepath.Join(dirs.GlobalRootDir, "/run/mnt/data")},
+		},
+		"my-emmc": {
+			0: {Device: "/dev/mmcblk0boot0", Offset: 33792},
+			1: {Device: "/dev/mmcblk0boot1"},
+		},
+	}
+
+	_, restore := logger.MockLogger()
+	defer restore()
+	restore = osutil.MockMountInfo(
+		fmt.Sprintf(
+			`
+27 27 600:3 / %[1]s/run/mnt/ubuntu-seed rw,relatime shared:7 - vfat %[1]s/dev/vda2 rw
+29 27 600:5 / %[1]s/run/mnt/ubuntu-save rw,relatime shared:7 - vfat %[1]s/dev/vda4 rw
+30 27 600:6 / %[1]s/run/mnt/data rw,relatime shared:7 - vfat %[1]s/dev/vda5 rw`[1:],
+			dirs.GlobalRootDir,
+		),
+	)
+	defer restore()
+
+	s.testBuildVolumeStructureToLocation(c,
+		uc20Model,
+		strings.Replace(gadgettest.MultiVolumeEmmcUC20GadgetYaml, "      - name: boot0\n", "      - name: boot0\n        offset: 33792\n", 1),
+		traits,
+		volMappings,
+		expMap,
+	)
 }
 
 func (s *updateTestSuite) TestBuildVolumeStructureToLocationUC20EMMCUnsupportedName(c *C) {

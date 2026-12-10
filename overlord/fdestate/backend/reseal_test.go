@@ -775,7 +775,7 @@ func (s *resealTestSuite) TestResealKeyForBootchainsWithSystemFallback(c *C) {
 		{noShim2: true, resealErr: nil, err: ""},
 		{noShim2: true, noGrub2: true, resealErr: nil, err: ""},
 		{resealErr: nil, err: ""},
-		{resealErr: errors.New("reseal error"), err: "reseal error"},
+		{resealErr: errors.New("reseal error"), err: `cannot reseal key in slot "default" for run\+recover: reseal error`},
 		{reuseRunPbc: true, reuseRecoveryPbc: true, resealErr: nil, err: ""},
 		// recovery boot chain is unchanged
 		{reuseRunPbc: false, reuseRecoveryPbc: true, resealErr: nil, err: ""},

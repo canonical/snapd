@@ -201,10 +201,14 @@ prepare: |
 
     unsquashfs -d core "${extra}/${core_name}.snap"
     rm "${extra}/${core_name}.snap"
-    mkdir -p core/usr/lib/systemd/system.conf.d
-    cat <<EOF >core/usr/lib/systemd/system.conf.d/50-fakestore.conf
-    [Manager]
-    DefaultEnvironment=SNAPPY_FORCE_API_URL=${REMOTE_SAS_URL} SNAPPY_FORCE_SAS_URL=${REMOTE_SAS_URL}
+    # Point snapd at the fake store with a drop-in for snapd.service. The
+    # drop-in is a part of the base, so that it survives the factory reset,
+    # and it sorts after the pkgproxy one, which the nested VM setup may add,
+    # so that it takes priority.
+    mkdir -p core/usr/lib/systemd/system/snapd.service.d
+    cat <<EOF >core/usr/lib/systemd/system/snapd.service.d/store.conf
+    [Service]
+    Environment=SNAPPY_FORCE_API_URL=${REMOTE_SAS_URL} SNAPPY_FORCE_SAS_URL=${REMOTE_SAS_URL}
     EOF
     snap pack core --filename="${extra}/${core_name}.snap"
     rm -rf core
@@ -248,6 +252,11 @@ execute: |
     remote.exec "snap version" | MATCH "^snapd *2.67.1$"
 
     remote.push model-new.model
+
+    # The device cannot be remodeled without a serial. The registration may
+    # still be in progress here, as the first attempt can fail and be retried
+    # only once the nested VM setup restarts snapd. Wait up to two minutes.
+    retry -n 60 --wait 2 remote.exec snap model --serial
 
     boot_id="$(tests.nested boot-id)"
     change_id="$(remote.exec sudo snap remodel --no-wait model-new.model)"
