@@ -140,7 +140,7 @@ execute: |
     MATCH '^FallbackNTP=pool.ntp.org$' < "$NTP_CONF"
     MATCH '^RootDistanceMaxSec=5s$' < "$NTP_CONF"
     MATCH '^PollIntervalMinSec=32s$' < "$NTP_CONF"
-    MATCH '^PollIntervalMaxSec=40m$' < "$NTP_CONF"
+    MATCH '^PollIntervalMaxSec=40m0s$' < "$NTP_CONF"
 
     echo "systemd-timesyncd.service was restarted to apply the new configuration"
     [ "$ts_before" != "$(get_restart_ts)" ]
@@ -154,7 +154,7 @@ execute: |
     echo "Updating a single option preserves the other configured options"
     ts_before="$(get_restart_ts)"
     snap set system system.ntp.min-poll-interval=1m
-    MATCH '^PollIntervalMinSec=1m$' < "$NTP_CONF"
+    MATCH '^PollIntervalMinSec=1m0s$' < "$NTP_CONF"
     MATCH '^NTP=192.168.1.1 ntp.ubuntu.com$' < "$NTP_CONF"
     MATCH '^FallbackNTP=pool.ntp.org$' < "$NTP_CONF"
     [ "$ts_before" != "$(get_restart_ts)" ]

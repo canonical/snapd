@@ -152,10 +152,14 @@ func validateSingleNTPSetting(key string, value any) (err error) {
 		if duration < 0 {
 			return fmt.Errorf("%v: duration %q cannot be negative", key, valueStr)
 		}
-		// systemd's minimum resolution is 1µs; nanosecond values would be silently
-		// rounded or rejected by timesyncd.
+		// systemd's minimum resolution is 1µs. Systemd ignores values below it and
+		// silently truncates values above it that have sub-microsecond precision
+		// (e.g. truncate 1500ns to 1us). Reject both cases.
 		if duration != 0 && duration < time.Microsecond {
 			return fmt.Errorf("%v: duration %q is below systemd's minimum resolution of 1µs", key, valueStr)
+		}
+		if duration%time.Microsecond != 0 {
+			return fmt.Errorf("%v: duration %q has precision below systemd's minimum resolution of 1µs", key, valueStr)
 		}
 		if key == "min-poll-interval" && duration < 16*time.Second {
 			return fmt.Errorf("min-poll-interval: cannot be smaller than 16s")
@@ -483,7 +487,16 @@ func mapOptionValueSnapToTimesyncd(option any) (string, error) {
 
 	case string:
 		// Matches timespan fields that are set as a Go duration string (e.g. "min-poll-interval": "32s").
-		return strings.ReplaceAll(option, "µs", "us"), nil
+		// Re-serialize the parsed duration instead of writing the user input
+		// verbatim. Validation guarantees a non-negative whole number of
+		// microseconds, so Duration.String() only emits units systemd
+		// understands ("us", "ms", "s", "m", "h") and never "ns". The micro
+		// sign is replaced with "u" for compatibility.
+		d, err := time.ParseDuration(option)
+		if err != nil {
+			return "", err
+		}
+		return strings.ReplaceAll(d.String(), "µs", "us"), nil
 
 	default:
 		return "", fmt.Errorf("invalid option type: %T", option)

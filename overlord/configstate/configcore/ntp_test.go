@@ -285,6 +285,31 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 			},
 			expectedError: `invalid NTP configuration: max-root-time-distance: duration "500ns" is below systemd's minimum resolution of 1µs`,
 		},
+		// 15a: a whole-microsecond value expressed with the "ns" unit is valid,
+		// but must be re-serialized in a unit that systemd can parse. "1000ns"
+		// is exactly 1µs, while timesyncd rejects the "ns" unit itself.
+		{
+			newConfig: map[string]any{
+				"system.ntp": map[string]any{
+					"max-root-time-distance": "1000ns",
+				},
+			},
+			expectServiceRestart: true,
+			expectedFileContent: []string{
+				"[Time]",
+				"RootDistanceMaxSec=1us",
+			},
+		},
+		// 15b: sub-microsecond precision is rejected even for values above 1µs,
+		// because systemd would silently truncate the fractional part.
+		{
+			newConfig: map[string]any{
+				"system.ntp": map[string]any{
+					"max-root-time-distance": "1500ns",
+				},
+			},
+			expectedError: `invalid NTP configuration: max-root-time-distance: duration "1500ns" has precision below systemd's minimum resolution of 1µs`,
+		},
 		// 16: string contains leading or trailing whitespace
 		{
 			newConfig: map[string]any{
