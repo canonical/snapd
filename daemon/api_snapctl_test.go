@@ -32,6 +32,7 @@ import (
 	"github.com/snapcore/snapd/dirs"
 	"github.com/snapcore/snapd/overlord/hookstate"
 	"github.com/snapcore/snapd/overlord/hookstate/ctlcmd"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 var _ = check.Suite(&snapctlSuite{})
@@ -58,7 +59,9 @@ func (s *snapctlSuite) TestSnapctlGetNoUID(c *check.C) {
 func (s *snapctlSuite) TestSnapctlGetFeatures(c *check.C) {
 	s.daemon(c)
 
-	defer daemon.MockCtlcmdRun(func(ctx *hookstate.Context, args []string, uid uint32, features []string) ([]byte, []byte, string, error) {
+	defer daemon.MockCtlcmdRun(func(ctx *hookstate.Context, args []string, uid uint32, features []string, peer naming.SecurityTag) ([]byte, []byte, string, error) {
+		c.Assert(peer, check.NotNil)
+		c.Check(peer.String(), check.Equals, "snap.some-snap.app")
 		c.Check(features, check.DeepEquals, []string{"feat1", "feat2"})
 		return []byte("stdout output"), nil, "", nil
 	})()
@@ -82,7 +85,7 @@ func (s *snapctlSuite) TestSnapctlGetFeatures(c *check.C) {
 func (s *snapctlSuite) TestSnapctlAsyncFeature(c *check.C) {
 	s.daemon(c)
 
-	defer daemon.MockCtlcmdRun(func(ctx *hookstate.Context, args []string, uid uint32, features []string) ([]byte, []byte, string, error) {
+	defer daemon.MockCtlcmdRun(func(ctx *hookstate.Context, args []string, uid uint32, features []string, _ naming.SecurityTag) ([]byte, []byte, string, error) {
 		c.Check(features, check.DeepEquals, []string{"async"})
 		return []byte("stdout output"), nil, "test-change-id", nil
 	})()
@@ -107,7 +110,7 @@ func (s *snapctlSuite) TestSnapctlAsyncFeature(c *check.C) {
 func (s *snapctlSuite) TestSnapctlForbiddenError(c *check.C) {
 	s.daemon(c)
 
-	defer daemon.MockCtlcmdRun(func(ctx *hookstate.Context, arg []string, uid uint32, features []string) ([]byte, []byte, string, error) {
+	defer daemon.MockCtlcmdRun(func(ctx *hookstate.Context, arg []string, uid uint32, features []string, _ naming.SecurityTag) ([]byte, []byte, string, error) {
 		return nil, nil, "", &ctlcmd.ForbiddenCommandError{}
 	})()
 
@@ -122,7 +125,7 @@ func (s *snapctlSuite) TestSnapctlForbiddenError(c *check.C) {
 func (s *snapctlSuite) TestSnapctlForbiddenErrorWithStdin(c *check.C) {
 	s.daemon(c)
 
-	defer daemon.MockCtlcmdRun(func(ctx *hookstate.Context, arg []string, uid uint32, features []string) ([]byte, []byte, string, error) {
+	defer daemon.MockCtlcmdRun(func(ctx *hookstate.Context, arg []string, uid uint32, features []string, _ naming.SecurityTag) ([]byte, []byte, string, error) {
 		return nil, nil, "", &ctlcmd.ForbiddenCommandError{}
 	})()
 
@@ -138,7 +141,7 @@ func (s *snapctlSuite) TestSnapctlForbiddenErrorWithStdin(c *check.C) {
 func (s *snapctlSuite) TestSnapctlUnsuccesfulError(c *check.C) {
 	s.daemon(c)
 
-	defer daemon.MockCtlcmdRun(func(ctx *hookstate.Context, arg []string, uid uint32, features []string) ([]byte, []byte, string, error) {
+	defer daemon.MockCtlcmdRun(func(ctx *hookstate.Context, arg []string, uid uint32, features []string, _ naming.SecurityTag) ([]byte, []byte, string, error) {
 		return nil, nil, "", &ctlcmd.UnsuccessfulError{ExitCode: 123}
 	})()
 
@@ -159,7 +162,7 @@ func (s *snapctlSuite) TestSnapctlUnsuccesfulError(c *check.C) {
 func (s *snapctlSuite) TestSnapctlGenericError(c *check.C) {
 	s.daemon(c)
 
-	defer daemon.MockCtlcmdRun(func(ctx *hookstate.Context, arg []string, uid uint32, features []string) ([]byte, []byte, string, error) {
+	defer daemon.MockCtlcmdRun(func(ctx *hookstate.Context, arg []string, uid uint32, features []string, _ naming.SecurityTag) ([]byte, []byte, string, error) {
 		return nil, nil, "", errors.New("something broke")
 	})()
 
