@@ -27,6 +27,7 @@ import (
 
 var (
 	Compile           = compile
+	ActLogSupported   = actLogSupported
 	SeccompResolver   = seccompResolver
 	VersionInfo       = versionInfo
 	GoSeccompFeatures = goSeccompFeatures
