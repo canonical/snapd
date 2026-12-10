@@ -133,6 +133,17 @@ func (b *Backend) Setup(appSet *interfaces.SnapAppSet, opts interfaces.Confineme
 		return nil
 	}
 
+	// Built-in interfaces add connection-specific mounts on the plug side, not
+	// the slot side; discarding an idle namespace lets the next launch rebuild it.
+	if sctx.Reason == interfaces.SnapSetupReasonPlugConnectionChange {
+		if err := opportunisticDiscard(appSet); err == nil {
+			// mount namespace was discarded
+			return nil
+		} else {
+			logger.Noticef("cannot discard the mount namespace: %v", err)
+		}
+	}
+
 	return b.updateOrDiscard(instanceName, snapInfo)
 }
 
@@ -289,11 +300,11 @@ func opportunisticDiscard(appSet *interfaces.SnapAppSet) error {
 				len(paths), runningApplicationsError)
 		}
 
-		logger.Debugf("no running applications belonging to snap %q, proceeding to discard the snap's mount namespace",
-			instanceName)
 		if err = DiscardLockedSnapNamespace(instanceName); err != nil {
 			return fmt.Errorf("cannot discard mount namespace of snap %q: %w", instanceName, err)
 		}
+		logger.Noticef("no running applications belonging to snap %q, discarded the snap's mount namespace",
+			instanceName)
 
 		return nil
 	})

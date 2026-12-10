@@ -325,7 +325,7 @@ func snapsForSubcluster(
 	st *state.State, subcluster asserts.Subcluster,
 ) (
 	installs []snapstate.StoreSnap,
-	removals []string,
+	removals []naming.InstanceName,
 	updates []snapstate.StoreUpdate,
 	err error,
 ) {
@@ -341,7 +341,7 @@ func snapsForSubcluster(
 			if snapst.IsInstalled() {
 				if sn.Channel != "" && snapst.TrackingChannel != sn.Channel {
 					updates = append(updates, snapstate.StoreUpdate{
-						InstanceName: naming.InstanceName(sn.Instance),
+						InstanceName: sn.Instance,
 						RevOpts: snapstate.RevisionOptions{
 							Channel: sn.Channel,
 						},
@@ -351,7 +351,7 @@ func snapsForSubcluster(
 			}
 
 			ss := snapstate.StoreSnap{
-				InstanceName:  naming.InstanceName(sn.Instance),
+				InstanceName:  sn.Instance,
 				SkipIfPresent: true,
 				RevOpts: snapstate.RevisionOptions{
 					Channel: sn.Channel,
@@ -363,7 +363,7 @@ func snapsForSubcluster(
 			if !snapst.IsInstalled() {
 				continue
 			}
-			removals = append(removals, sn.Instance.String())
+			removals = append(removals, sn.Instance)
 		}
 	}
 

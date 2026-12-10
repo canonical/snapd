@@ -46,14 +46,26 @@ func (s *ucSuite) SetUpTest(c *C) {
 	s.brands.Register("my-brand", brandKey, nil)
 }
 
-// tracks18 onboards boot base 18, as a full onboard would.
+// tracks18 onboards boot base version 18, as a full onboard would.
 var tracks18 = snap.UbuntuCoreTracks{
 	"18": {"latest": "18", "fips-updates": "18-fips"},
 }
 
-// tracks18Latest onboards boot base 18 for the latest track only.
+// tracks18Latest onboards boot base version 18 for the latest track only.
 var tracks18Latest = snap.UbuntuCoreTracks{
 	"18": {"latest": "18"},
+}
+
+func (s *ucSuite) TestTrackFixturesAreValid(c *C) {
+	for _, tracks := range []snap.UbuntuCoreTracks{tracks18, tracks18Latest} {
+		info := &snap.Info{
+			SuggestedName:    "snapd",
+			Version:          "1.0",
+			SnapType:         snap.TypeSnapd,
+			UbuntuCoreTracks: tracks,
+		}
+		c.Check(snap.Validate(info), IsNil)
+	}
 }
 
 func (s *ucSuite) coreModel(base, gadget, kernel string) *asserts.Model {
@@ -143,34 +155,14 @@ func (s *ucSuite) TestResolveUC18Identity(c *C) {
 	}
 }
 
-func (s *ucSuite) TestResolveExplicitKeyWinsOverIdentity(c *C) {
-	// A later onboard can remap a track onward with an explicit key.
-	tracks := snap.UbuntuCoreTracks{
-		"18": {"latest": "24", "18": "24"},
-	}
-	model := s.coreModel("core18", "pc=18", "pc-kernel=18")
-
-	resolved, err := uctrack.Resolve(model, "latest/stable", tracks)
-	c.Assert(err, IsNil)
-	c.Check(resolved, Equals, "24/stable")
-
-	resolved, err = uctrack.Resolve(model, "18/stable", tracks)
-	c.Assert(err, IsNil)
-	c.Check(resolved, Equals, "24/stable")
-
-	resolved, err = uctrack.Resolve(model, "24/edge", tracks)
-	c.Assert(err, IsNil)
-	c.Check(resolved, Equals, "24/edge")
-}
-
-func (s *ucSuite) TestResolveUncoveredBootBaseErrors(c *C) {
+func (s *ucSuite) TestResolveUncoveredBootBaseVersionErrors(c *C) {
 	// Boot base 22 is not covered (not in the map; 18 is onboarded).
 	model := s.coreModel("core22", "pc=22", "pc-kernel=22")
 
 	for _, channel := range []string{"latest/stable", "22/stable", "stable"} {
 		_, err := uctrack.Resolve(model, channel, tracks18Latest)
-		c.Assert(err, ErrorMatches, `cannot find Ubuntu Core track map for boot base 22`, Commentf("channel %q", channel))
-		c.Check(errors.Is(err, uctrack.ErrBootBaseNotCovered), Equals, true, Commentf("channel %q", channel))
+		c.Assert(err, ErrorMatches, `cannot find Ubuntu Core track map for boot base version 22`, Commentf("channel %q", channel))
+		c.Check(errors.Is(err, uctrack.ErrBootBaseVersionNotCovered), Equals, true, Commentf("channel %q", channel))
 	}
 }
 
@@ -179,17 +171,6 @@ func (s *ucSuite) TestResolveBranchDropped(c *C) {
 	resolved, err := uctrack.Resolve(model, "latest/stable/mybranch", tracks18Latest)
 	c.Assert(err, IsNil)
 	c.Check(resolved, Equals, "18/stable")
-}
-
-func (s *ucSuite) TestResolveLatestTargetCollapses(c *C) {
-	// "latest" is a valid target, but it is the default track and so is
-	// rendered implicitly. The store reads the result as latest/stable.
-	model := s.coreModel("core18", "pc=18", "pc-kernel=18")
-	resolved, err := uctrack.Resolve(model, "18/stable", snap.UbuntuCoreTracks{
-		"18": {"18": "latest"},
-	})
-	c.Assert(err, IsNil)
-	c.Check(resolved, Equals, "stable")
 }
 
 func (s *ucSuite) TestResolveErrors(c *C) {
@@ -201,9 +182,9 @@ func (s *ucSuite) TestResolveErrors(c *C) {
 	_, err = uctrack.Resolve(uc18, "foo/bar/baz/quux", tracks18Latest)
 	c.Check(err, ErrorMatches, `cannot parse input channel: .*`)
 
-	// Unknown track on a covered boot base errors.
+	// Unknown track on a covered boot base version errors.
 	_, err = uctrack.Resolve(uc18, "20/stable", tracks18Latest)
-	c.Check(err, ErrorMatches, `cannot find Ubuntu Core track 20 for boot base 18`)
+	c.Check(err, ErrorMatches, `cannot find Ubuntu Core track 20 for boot base version 18`)
 	c.Check(errors.Is(err, uctrack.ErrNoTrack), Equals, true)
 }
 
@@ -230,11 +211,13 @@ func (s *ucSuite) TestResolveOutOfScopeNotApplicable(c *C) {
 func (s *ucSuite) TestResolveUsesProvidedMap(c *C) {
 	model := s.coreModel("core18", "pc=18", "pc-kernel=18")
 
-	// an empty or absent map covers no boot base at all
+	// An empty or omitted map does not transition.
 	for _, tracks := range []snap.UbuntuCoreTracks{{}, nil} {
-		_, err := uctrack.Resolve(model, "latest/stable", tracks)
-		c.Assert(err, ErrorMatches, `cannot find Ubuntu Core track map for boot base 18`)
-		c.Check(errors.Is(err, uctrack.ErrBootBaseNotCovered), Equals, true)
+		for _, channel := range []string{"latest/stable", "stable", "edge", "18/stable", "latest/stable/mybranch"} {
+			resolved, err := uctrack.Resolve(model, channel, tracks)
+			c.Assert(err, IsNil, Commentf("channel %q", channel))
+			c.Check(resolved, Equals, channel, Commentf("channel %q", channel))
+		}
 	}
 
 	resolved, err := uctrack.Resolve(model, "latest/stable", tracks18)

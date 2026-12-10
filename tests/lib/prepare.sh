@@ -292,6 +292,11 @@ update_core_snap_for_classic_reexec() {
     # fine with whatever is in the core snap
     if [ "$MODIFY_CORE_SNAP_FOR_REEXEC" != "1" ]; then
         echo "Not modifying the core snap as requested via MODIFY_CORE_SNAP_FOR_REEXEC"
+        # Keep a copy of the unmodified core snap, tests such as remove-core
+        # install it after removing the snapd snap.
+        if [ -n "$target_dir" ]; then
+            save_installed_core_snap "$target_dir"
+        fi
         return
     fi
 
@@ -614,7 +619,6 @@ prepare_classic() {
     # it here too. Otherwise we end up hitting systemd restart limit.
     setup_snapd_proxy false
     setup_snapd_pkgproxy
-    setup_apt_pkgproxy
 
     setup_systemd_snapd_overrides
 
