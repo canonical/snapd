@@ -508,7 +508,7 @@ func (l *lk) bootPartitionHoldsBootImage(bootPartition string, bootImg io.Reader
 // dropped: those that hold the same boot image are redundant, and those that do
 // not hold it are wrong. When the first boot image partition does not hold the
 // boot image, nothing is dropped: the device boots from that boot image
-// partition today, and switching the kernel revision to another one, which has
+// partition now, and switching the kernel revision to another one, which has
 // never booted the device, must not happen outside of try mode.
 //
 // The repair is best effort. Whenever the boot image or any of the boot image
@@ -605,7 +605,7 @@ func (l *lk) repairDuplicateKernel(env *lkenv.Env, kernel string, bootPartitions
 		return false, fmt.Sprintf("kernel %s is recorded in boot image partitions %s but none of them holds its boot image", kernel, strings.Join(bootPartitions, ", ")), nil
 	}
 	// the first boot image partition in the matrix is the one the bootloader
-	// boots the kernel revision from today, never drop it in favour of another
+	// booted the kernel from, never drop it in favour of another
 	// one, as that would switch the kernel revision to a boot image partition
 	// that has never booted the device, and outside of try mode
 	if holding[0] != keep {
