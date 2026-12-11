@@ -262,7 +262,12 @@ func actionResultFromContext(ctx context.Context) (string, error) {
 // Selection is loose so tracing can still see an action; callers apply
 // stricter rules themselves.
 func requestBodyPolicy(r *http.Request) (bufferBody, decodeAction bool) {
-	// TODO: buffer PUT once size limits for snap conf and confdb are established
+	// Confdb view writes are JSON PUTs and need the same size limit as POSTs.
+	if r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/v2/confdb/") {
+		return true, false
+	}
+
+	// TODO: buffer PUT once a size limit for snap conf is established
 	if r.Method != "POST" {
 		return false, false
 	}
