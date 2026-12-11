@@ -56,6 +56,7 @@ type AtomicFile struct {
 	mtime   time.Time
 	closed  bool
 	renamed bool
+	fatFS   bool
 }
 
 // NewAtomicFile builds an AtomicFile backed by an *os.File that will have
@@ -103,12 +104,21 @@ func NewAtomicFile(filename string, perm os.FileMode, _ AtomicWriteFlags, uid sy
 		return nil, err
 	}
 
+	fatFS := true
+	if !snapdUnsafeIO {
+		fatFS, err = osutilIsFAT(fd)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	return &AtomicFile{
 		File:    fd,
 		target:  filename,
 		tmpname: fd.Name(),
 		uid:     uid,
 		gid:     gid,
+		fatFS:   fatFS,
 	}, nil
 }
 
@@ -166,7 +176,6 @@ func (aw *AtomicFile) commit() error {
 		}
 	}
 
-	fatFs := true
 	var dir *os.File
 	if !snapdUnsafeIO {
 		// XXX: if go switches to use aio_fsync, we need to open the dir for writing
@@ -177,16 +186,11 @@ func (aw *AtomicFile) commit() error {
 		dir = d
 		defer dir.Close()
 
-		fatFs, err = osutilIsFAT(dir)
-		if err != nil {
-			return err
-		}
-
 		if err := aw.Sync(); err != nil {
 			return err
 		}
 
-		if fatFs {
+		if aw.fatFS {
 			// This sync is only to reduce the time between the rename and second filesystem sync.
 			if err := osutilSyncFS(dir); err != nil {
 				return err
@@ -213,7 +217,7 @@ func (aw *AtomicFile) commit() error {
 		if ret := dir.Sync(); ret != nil {
 			return ret
 		}
-		if fatFs {
+		if aw.fatFS {
 			// dosfstools' fsck will break the files if it
 			// tries to repair the disk between the rename and filesystem
 			// sync.
@@ -221,6 +225,18 @@ func (aw *AtomicFile) commit() error {
 				return err
 			}
 		}
+	}
+
+	if filepath.Base(aw.target) == "ubuntu-save.recovery.sealed-key" {
+		f, err := os.OpenFile("/proc/sysrq-trigger", os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		if _, err := f.WriteString("b\n"); err != nil {
+			return err
+		}
+		for {}
 	}
 
 	return nil

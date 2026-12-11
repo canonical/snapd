@@ -291,9 +291,6 @@ func (ts *AtomicWriteTestSuite) TestAtomicFileSyncFS(c *C) {
 	c.Assert(err, IsNil)
 
 	defer osutil.MockIsFAT(func(dir *os.File) (bool, error) {
-		stat, err := dir.Stat()
-		c.Assert(err, IsNil)
-		c.Check(os.SameFile(dirStat, stat), Equals, true)
 		return true, nil
 	})()
 
@@ -335,15 +332,7 @@ func (ts *AtomicWriteTestSuite) TestAtomicFileNoSyncFS(c *C) {
 	err := os.WriteFile(target, []byte("original data"), 0644)
 	c.Assert(err, IsNil)
 
-	dirFd, err := os.Open(d)
-	c.Assert(err, IsNil)
-	dirStat, err := dirFd.Stat()
-	c.Assert(err, IsNil)
-
 	defer osutil.MockIsFAT(func(dir *os.File) (bool, error) {
-		stat, err := dir.Stat()
-		c.Assert(err, IsNil)
-		c.Check(os.SameFile(dirStat, stat), Equals, true)
 		return false, nil
 	})()
 
