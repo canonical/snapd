@@ -53,6 +53,10 @@ func (s *baseDeclSuite) TearDownSuite(c *C) {
 	s.restoreSanitize()
 }
 
+func (s *baseDeclSuite) TestBuiltinBaseDeclarationIsAssembled(c *C) {
+	c.Check(asserts.BuiltinBaseDeclaration(), NotNil)
+}
+
 func (s *baseDeclSuite) connectCand(c *C, iface, slotYaml, plugYaml string) *policy.ConnectCandidate {
 	if slotYaml == "" {
 		slotYaml = fmt.Sprintf(`name: slot-snap
