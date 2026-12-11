@@ -119,12 +119,24 @@ execute: |
     test -e /run/mnt/ubuntu-save/device/disk-mapping.json
 
     # ensure the "snap recovery" command works
-    MODEL="$(snap model --verbose | grep '^model' | awk '{ print $2 }')"
-    BRAND_ID="$(snap model --verbose | grep '^brand-id:' | awk '{print $2}')"
-    if [ "$(snap known account "username=$BRAND_ID" | grep '^validation:' | awk '{print $2}')" != "unproven" ]; then
-        BRAND_ID="$BRAND_ID\*\*"
+    MODEL_INFO="$(snap model --verbose)"
+    MODEL="$(awk '/^model:/ {print $2}' <<< "$MODEL_INFO")"
+    BRAND_ID="$(awk '/^brand-id:/ {print $2}' <<< "$MODEL_INFO")"
+    # Recovery shows the account username, which can differ from the model's brand ID.
+    BRAND_ACCOUNT="$(snap known account "account-id=$BRAND_ID")"
+    BRAND="$(awk '/^username:/ {print $2}' <<< "$BRAND_ACCOUNT")"
+    if [ -z "$BRAND" ]; then
+        echo "no username found for brand account $BRAND_ID" >&2
+        exit 1
     fi
-    snap recovery --unicode=never | MATCH "[0-9]+ +$BRAND_ID +$MODEL +current"
+    VALIDATION="$(awk '/^validation:/ {print $2}' <<< "$BRAND_ACCOUNT")"
+    # With Unicode disabled, verified and starred accounts have ASCII badges.
+    if [ "$VALIDATION" = verified ]; then
+        BRAND="$BRAND\*\*"
+    elif [ "$VALIDATION" = starred ]; then
+        BRAND="$BRAND\*"
+    fi
+    snap recovery --unicode=never | MATCH "[0-9]+ +$BRAND +$MODEL +current"
 
     # check that we have a boot-flags file
     test -f /run/snapd/boot-flags
