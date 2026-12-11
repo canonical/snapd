@@ -1,0 +1,10 @@
+name: test-snap-component-rollback
+version: '1.0'
+summary: Test component replacement rollback
+description: A snap with a component whose replacement fails
+base: core24
+confinement: strict
+grade: stable
+components:
+  comp:
+    type: standard

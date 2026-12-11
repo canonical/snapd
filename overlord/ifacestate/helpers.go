@@ -1802,6 +1802,44 @@ func appSetForSnapRevision(st *state.State, info *snap.Info) (*interfaces.SnapAp
 	return interfaces.NewSnapAppSet(info, compInfos)
 }
 
+// appSetForUndoComponentProfiles builds the app set when undoing a setup-profiles
+// task for a component-only operation. It includes the old component revisions
+// that unlink-current-component removed from SnapState and will restore during
+// undo.
+func appSetForUndoComponentProfiles(setupProfilesTask *state.Task, info *snap.Info) (*interfaces.SnapAppSet, error) {
+	appSet, err := appSetForSnapRevision(setupProfilesTask.State(), info)
+	if err != nil {
+		return nil, err
+	}
+	compInfos := appSet.Components()
+	included := make(map[naming.ComponentRef]snap.Revision, len(compInfos))
+	for _, ci := range compInfos {
+		included[ci.Component] = ci.Revision
+	}
+	oldComponents, err := snapstate.ComponentsAwaitingRelink(setupProfilesTask)
+	if err != nil {
+		return nil, err
+	}
+	for _, old := range oldComponents {
+		if revision, ok := included[old.SideInfo.Component]; ok {
+			if revision == old.SideInfo.Revision {
+				continue
+			}
+			return nil, fmt.Errorf("internal error: cannot restore profiles for component %q revision %s while revision %s is already included", old.SideInfo.Component, old.SideInfo.Revision, revision)
+		}
+		ci, err := snapstate.ComponentInfoFromComponentSetup(&snapstate.ComponentSetup{
+			CompSideInfo: old.SideInfo,
+			CompType:     old.CompType,
+		}, info)
+		if err != nil {
+			return nil, err
+		}
+		compInfos = append(compInfos, ci)
+		included[ci.Component] = ci.Revision
+	}
+	return interfaces.NewSnapAppSet(info, compInfos)
+}
+
 func hasAppArmorBackend(backends []interfaces.SecurityBackend) bool {
 	for _, b := range backends {
 		if b.Name() == interfaces.SecurityAppArmor {

@@ -21,6 +21,7 @@ package snapstate_test
 
 import (
 	"github.com/snapcore/snapd/overlord/snapstate"
+	"github.com/snapcore/snapd/overlord/snapstate/sequence"
 	"github.com/snapcore/snapd/overlord/snapstate/snapstatetest"
 	"github.com/snapcore/snapd/overlord/state"
 	"github.com/snapcore/snapd/snap"
@@ -62,6 +63,91 @@ func (s *handlersComponentsSuite) TestComponentSetupTaskFirstTask(c *C) {
 	var newcompsup snapstate.ComponentSetup
 	err = setupTask.Get("component-setup", &newcompsup)
 	c.Assert(err, IsNil)
+}
+
+func (s *handlersComponentsSuite) TestComponentsAwaitingRelink(c *C) {
+	s.state.Lock()
+	defer s.state.Unlock()
+	for _, layout := range []string{"direct", "reference", "batch"} {
+		change := s.state.NewChange("test", "component rollback")
+		profiles := s.state.NewTask("setup-profiles", "profiles")
+		profiles.Set("snap-setup", snapstate.SnapSetup{
+			SideInfo:                    &snap.SideInfo{RealName: "mysnap", Revision: snap.R(1)},
+			ComponentExclusiveOperation: true,
+		})
+		change.AddTask(profiles)
+		setup := profiles
+		if layout != "direct" {
+			setup = s.state.NewTask("prepare-component", "setup")
+			setup.Set("snap-setup-task", profiles.ID())
+			change.AddTask(setup)
+		}
+		ref := naming.NewComponentRef("mysnap", "mycomp")
+		setup.Set("component-setup", snapstate.NewComponentSetup(snap.NewComponentSideInfo(ref, snap.R(2)), snap.StandardComponent, ""))
+		old := sequence.NewComponentState(snap.NewComponentSideInfo(ref, snap.R(1)), snap.StandardComponent)
+		switch layout {
+		case "reference":
+			profiles.Set("component-setup-task", setup.ID())
+		case "batch":
+			profiles.Set("component-setup-tasks", []string{setup.ID()})
+		}
+		// Additions have no saved old component, in any metadata layout.
+		components, err := snapstate.ComponentsAwaitingRelink(profiles)
+		c.Assert(err, IsNil)
+		c.Check(components, HasLen, 0)
+		setup.Set("unlinked-component", old)
+		components, err = snapstate.ComponentsAwaitingRelink(profiles)
+		c.Assert(err, IsNil)
+		c.Check(components, DeepEquals, []*sequence.ComponentState{old}, Commentf("layout: %s", layout))
+	}
+}
+
+func (s *handlersComponentsSuite) TestComponentsAwaitingRelinkRequiresComponentOnlyOperation(c *C) {
+	s.state.Lock()
+	defer s.state.Unlock()
+	profiles := s.state.NewTask("setup-profiles", "profiles")
+	// Leave ComponentExclusiveOperation unset
+	profiles.Set("snap-setup", snapstate.SnapSetup{
+		SideInfo: &snap.SideInfo{RealName: "mysnap", Revision: snap.R(1)},
+	})
+	_, err := snapstate.ComponentsAwaitingRelink(profiles)
+	c.Assert(err, ErrorMatches, "internal error: cannot find components awaiting relink for a non-component-only operation")
+}
+
+func (s *handlersComponentsSuite) TestComponentsAwaitingRelinkMixedBatch(c *C) {
+	s.state.Lock()
+	defer s.state.Unlock()
+	change := s.state.NewChange("test", "mixed component rollback")
+	snapsupTask := s.state.NewTask("prepare-snap", "snap setup")
+	snapsupTask.Set("snap-setup", snapstate.SnapSetup{ComponentExclusiveOperation: true})
+	change.AddTask(snapsupTask)
+	profiles := s.state.NewTask("setup-profiles", "profiles")
+	change.AddTask(profiles)
+	// Resolve the batch through the snap setup task rather than directly.
+	profiles.Set("snap-setup-task", snapsupTask.ID())
+	var setupIDs []string
+	var expected []*sequence.ComponentState
+	for _, name := range []string{"replacement-one", "addition", "replacement-two"} {
+		setup := s.state.NewTask("prepare-component", "setup")
+		change.AddTask(setup)
+		ref := naming.NewComponentRef("mysnap", name)
+		setup.Set("component-setup", snapstate.NewComponentSetup(snap.NewComponentSideInfo(ref, snap.R(2)), snap.StandardComponent, ""))
+		setupIDs = append(setupIDs, setup.ID())
+		if name != "addition" {
+			old := sequence.NewComponentState(snap.NewComponentSideInfo(ref, snap.R(1)), snap.StandardComponent)
+			setup.Set("unlinked-component", old)
+			expected = append(expected, old)
+		}
+	}
+	snapsupTask.Set("component-setup-tasks", setupIDs)
+	components, err := snapstate.ComponentsAwaitingRelink(profiles)
+	c.Assert(err, IsNil)
+	c.Check(components, DeepEquals, expected)
+
+	// Malformed undo metadata must not be mistaken for a component addition.
+	s.state.Task(setupIDs[1]).Set("unlinked-component", "invalid")
+	_, err = snapstate.ComponentsAwaitingRelink(profiles)
+	c.Assert(err, NotNil)
 }
 
 func (s *handlersComponentsSuite) TestComponentSetupTaskLaterTask(c *C) {
