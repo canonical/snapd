@@ -32,6 +32,7 @@ import (
 	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/overlord/confdbstate"
 	"github.com/snapcore/snapd/overlord/configstate/config"
+	"github.com/snapcore/snapd/overlord/devicemgmtstate"
 	"github.com/snapcore/snapd/overlord/devicestate"
 	"github.com/snapcore/snapd/overlord/state"
 	"github.com/snapcore/snapd/strutil"
@@ -275,6 +276,9 @@ func handleConfdbControlAction(c *Command, r *http.Request, user *auth.UserState
 	if err := assertstate.Add(st, cc); err != nil {
 		return InternalError(err.Error())
 	}
+
+	// No ensureStateSoon, to batch quick successive delegation changes together.
+	devicemgmtstate.RequestConfdbControlUpload(st)
 
 	return SyncResponse(nil)
 }

@@ -138,3 +138,7 @@ func (Store) CleanupDownloadArtifacts(targetFn string, dl *snap.DownloadInfo) er
 func (Store) ExchangeMessages(ctx context.Context, req *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
 	panic("ExchangeMessages not expected")
 }
+
+func (Store) UploadConfdbControl(ctx context.Context, cc *asserts.ConfdbControl, serial *asserts.Serial) error {
+	panic("UploadConfdbControl not expected")
+}

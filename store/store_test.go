@@ -1,7 +1,7 @@
 // -*- Mode: Go; indent-tabs-mode: t -*-
 
 /*
- * Copyright (C) 2014-2022 Canonical Ltd
+ * Copyright (C) 2014-2026 Canonical Ltd
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -2278,12 +2278,12 @@ const MockSectionsJSON = `{
     "clickindex:sections": [
       {
         "name": "featured"
-      }, 
+      },
       {
         "name": "database"
       }
     ]
-  }, 
+  },
   "_links": {
     "self": {
       "href": "http://api.snapcraft.io/api/v1/snaps/sections"
@@ -4503,6 +4503,9 @@ func (s *storeTestSuite) TestStoreNoAccess(c *C) {
 	err = sto.EnsureDeviceSession()
 	c.Check(err, testutil.ErrorIs, store.ErrStoreOffline)
 
+	_, err = sto.ExchangeMessages(s.ctx, &store.MessageExchangeRequest{Limit: 10})
+	c.Check(err, testutil.ErrorIs, store.ErrStoreOffline)
+
 	_, err = sto.Find(s.ctx, &store.Search{Query: "foo", Private: true}, s.user)
 	c.Check(err, testutil.ErrorIs, store.ErrStoreOffline)
 
@@ -4529,6 +4532,9 @@ func (s *storeTestSuite) TestStoreNoAccess(c *C) {
 	c.Check(err, testutil.ErrorIs, store.ErrStoreOffline)
 
 	_, err = sto.SnapInfo(s.ctx, store.SnapSpec{Name: "snap"}, s.user)
+	c.Check(err, testutil.ErrorIs, store.ErrStoreOffline)
+
+	err = sto.UploadConfdbControl(s.ctx, makeConfdbControl(), makeSerial(c))
 	c.Check(err, testutil.ErrorIs, store.ErrStoreOffline)
 
 	_, err = sto.UserInfo("me@example.com")
