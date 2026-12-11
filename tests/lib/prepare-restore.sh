@@ -779,15 +779,16 @@ prepare_suite_each() {
     # save the job which is going to be executed in the system
     echo -n "${SPREAD_JOB:-} " >> "$RUNTIME_STATE_PATH/runs"
 
-    # Restart journal log and reset systemd journal cursor.
-    if systemctl is-failed systemd-journald.service; then
-        systemctl reset-failed systemd-journald.service
-        if ! systemctl restart systemd-journald.service; then
-            systemctl status systemd-journald.service || true
-            echo "Failed to restart systemd-journald.service, exiting..."
-            exit 1
-        fi
+    # Keep the ubuntu-core journal persistent across reboots so pre-reboot
+    # logs survive for debugging; tests that need a volatile journal opt out
+    # in their own prepare. Classic already persists by default.
+    if os.query is-core && ! tests.nested is-nested; then
+        snap set system journal.persistent=true
     fi
+
+    # Restart journal log and reset systemd journal cursor.
+    systemctl reset-failed systemd-journald.service || true
+    systemctl restart systemd-journald.service || true
     "$TESTSTOOLS"/journal-state start-new-log
 
     # Check if journalctl is ready to run the test
