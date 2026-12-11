@@ -111,9 +111,7 @@ func (l *lk) dir() string {
 	}
 }
 
-func (l *lk) InstallBootConfig(gadgetDir string, opts *Options) error {
-	// make sure that the opts are put into the object
-	l.processOpts(opts)
+func (l *lk) InstallBootConfig(gadgetDir string) error {
 	gadgetFile := filepath.Join(gadgetDir, l.Name()+".conf")
 	// since we are just installing static files from the gadget, there is no
 	// backup to copy, the backup will be created automatically (if allowed) by

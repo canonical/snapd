@@ -111,7 +111,7 @@ type Bootloader interface {
 
 	// InstallBootConfig will try to install the boot config in the
 	// given gadgetDir to rootdir.
-	InstallBootConfig(gadgetDir string, opts *Options) error
+	InstallBootConfig(gadgetDir string) error
 
 	// ExtractKernelAssets extracts kernel assets from the given kernel snap.
 	ExtractKernelAssets(s snap.PlaceInfo, snapf snap.Container) error
@@ -350,7 +350,7 @@ func InstallBootConfig(gadgetDir, rootDir string, opts *Options) error {
 	if err != nil {
 		return fmt.Errorf("cannot find boot config in %q", gadgetDir)
 	}
-	return bl.InstallBootConfig(gadgetDir, opts)
+	return bl.InstallBootConfig(gadgetDir)
 }
 
 type bootloaderNewFunc func(rootdir string, opts *Options) Bootloader
