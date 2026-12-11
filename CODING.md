@@ -66,6 +66,29 @@ Install(ctx context.Context, st *state.State, name string, opts *RevisionOptions
 
 * Prefixing errors with *"internal error: …"* should be used for programming errors or other unexpected internal inconsistencies but preferably not for situations where external state that is not completely under snapd control is involved.
 
+## C code formatting
+
+These rules apply to the C code under `cmd/` and are checked during review.
+All printf-family calls (including `die`, `debug`, `sc_dprintf`,
+`sc_must_snprintf`) are compiled with `-Wformat` and `-Werror`.
+
+* Use native conversion specifiers without casts whenever one exists:
+  `%d`/`%u` for `int`/`unsigned int`, `%ld`/`%lu` for `long`, `%zu`/`%zd` for
+  `size_t`/`ssize_t`, `%jd`/`%ju` for `intmax_t`/`uintmax_t`. Do not add casts
+  to values that already have a matching specifier; casts silence `-Wformat`.
+* Opaque POSIX types have no specifier of their own. Upcast and use `%jd` /
+  `%ju`: signed types (`pid_t`, `off_t`, `time_t`) as `(intmax_t)`;
+  `uid_t`/`gid_t` and 64-bit-capable unsigned types (`dev_t`, `ino_t`,
+  `rlim_t`) as `(uintmax_t)`. Linux UAPI `__u64`/`__s64` likewise.
+* Fixed-width types use `<inttypes.h>` macros (`PRIu32`, `PRId64`) without
+  casts. Never pair `uint64_t` with `%lu` or `%llu`: its underlying type
+  differs between LP64 and ILP32 architectures.
+* Never cast `uid_t`, `gid_t`, `pid_t`, `off_t`, or `time_t` to `(int)` or
+  `(long)`. `(int)uid` prints values above `INT_MAX` as negative
+  (dynamic/container UIDs); `(long)` truncates 64-bit values on armhf.
+* Do not use C23 `%w32d`/`%w64u` specifiers; code must build with the older
+  toolchains of supported Ubuntu LTS and base snaps.
+
 ## Other style points
 
 * We rely on and apply `go fmt` consistently.

@@ -22,6 +22,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -54,14 +55,14 @@ void sc_cgroup_create_and_join(const char *parent, const char *name, pid_t pid) 
         die("cannot open file %s/%s/cgroup.procs", parent, name);
     }
     // Write the process (task) number to the procs file. Linux task IDs are
-    // limited to 2^29 so a long int is enough to represent it.
+    // limited to 2^29 so they fit in intmax_t.
     // See include/linux/threads.h in the kernel source tree for details.
-    char buf[22] = {0};  // 2^64 base10 + 2 for NUL and '-' for long
-    int n = sc_must_snprintf(buf, sizeof buf, "%ld", (long)pid);
+    char buf[22] = {0};  // 2^64 base10 + 2 for NUL and '-' for intmax_t
+    int n = sc_must_snprintf(buf, sizeof buf, "%jd", (intmax_t)pid);
     if (write(procs_fd, buf, n) < n) {
-        die("cannot move process %ld to cgroup hierarchy %s/%s", (long)pid, parent, name);
+        die("cannot move process %jd to cgroup hierarchy %s/%s", (intmax_t)pid, parent, name);
     }
-    debug("moved process %ld to cgroup hierarchy %s/%s", (long)pid, parent, name);
+    debug("moved process %jd to cgroup hierarchy %s/%s", (intmax_t)pid, parent, name);
 }
 
 static const char *cgroup_dir = "/sys/fs/cgroup";
