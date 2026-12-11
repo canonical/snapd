@@ -90,9 +90,51 @@ const (
 	timesyncdCfgFile   = "10-snapd.conf"
 )
 
+// getNTPConfig returns the NTP configuration as a map keyed by snapd option
+// names. Filesystem-only configuration (image builds and target-system
+// defaults) is flattened by gadget.SystemDefaults into keys such as
+// "system.ntp.servers" instead of a nested "system.ntp" map, so it is read
+// from the flattened keys. A configuration transaction resolves the
+// "system.ntp" subtree, which also avoids merging the external configuration
+// once per option.
+func getNTPConfig(tr ConfGetter) (map[string]any, error) {
+	if flat, ok := tr.(plainCoreConfig); ok {
+		return ntpConfigFromFlattened(flat), nil
+	}
+
+	var cfg map[string]any
+	err := tr.Get("core", "system.ntp", &cfg)
+	if config.IsNoOption(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// ntpConfigFromFlattened extracts the NTP options from a flattened
+// configuration, where they are stored as keys such as "system.ntp.servers".
+// Options that are not supported are kept so that validation can reject them.
+func ntpConfigFromFlattened(flat plainCoreConfig) map[string]any {
+	const prefix = "system.ntp."
+
+	cfg := map[string]any{}
+	for key, value := range flat {
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		cfg[strings.TrimPrefix(key, prefix)] = value
+	}
+	if len(cfg) == 0 {
+		return nil
+	}
+	return cfg
+}
+
 func validateNTPSettings(tr ConfGetter) error {
-	var ntpCfg map[string]any
-	if err := tr.Get("core", "system.ntp", &ntpCfg); err != nil && !config.IsNoOption(err) {
+	ntpCfg, err := getNTPConfig(tr)
+	if err != nil {
 		return fmt.Errorf("cannot get NTP config: %v", err)
 	}
 
@@ -321,9 +363,11 @@ func checkNTPOptionsSupportedOnBase(cfg map[string]any, coreVersion int) error {
 }
 
 func handleNTPConfiguration(dev sysconfig.Device, tr ConfGetter, opts *fsOnlyContext) error {
-	var cfg map[string]any
-	err := tr.Get("core", "system.ntp", &cfg)
-	if config.IsNoOption(err) {
+	cfg, err := getNTPConfig(tr)
+	if err != nil {
+		return fmt.Errorf("cannot get NTP config: %v", err)
+	}
+	if cfg == nil {
 		if opts != nil {
 			// The option is not part of the configuration applied in the
 			// filesystem-only context (e.g. image build), so there is
@@ -333,8 +377,6 @@ func handleNTPConfiguration(dev sysconfig.Device, tr ConfGetter, opts *fsOnlyCon
 		// The option was removed (e.g. through "snap unset"), so reset the
 		// snapd-managed configuration file to restore the system defaults.
 		cfg = map[string]any{}
-	} else if err != nil {
-		return fmt.Errorf("cannot get NTP config: %v", err)
 	}
 
 	rootDir := dirs.GlobalRootDir

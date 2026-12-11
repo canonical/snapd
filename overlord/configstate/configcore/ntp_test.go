@@ -12,6 +12,7 @@ import (
 	. "gopkg.in/check.v1"
 
 	"github.com/snapcore/snapd/dirs"
+	"github.com/snapcore/snapd/gadget"
 	"github.com/snapcore/snapd/overlord/configstate/config"
 	"github.com/snapcore/snapd/overlord/configstate/configcore"
 	"github.com/snapcore/snapd/release"
@@ -32,11 +33,9 @@ var (
 		"NTP=ntp.ubuntu.com",
 	}
 	validConfigurationExample = map[string]any{
-		"system.ntp": map[string]any{
-			"servers": []any{
-				"192.168.15.1",
-				"ntp.ubuntu.com",
-			},
+		"system.ntp.servers": []any{
+			"192.168.15.1",
+			"ntp.ubuntu.com",
 		},
 	}
 	configurationExampleFileContent = []string{
@@ -71,22 +70,19 @@ func (s *ntpSuite) writeExampleConfigFile(c *C) {
 	c.Assert(err, IsNil)
 }
 
-func (s *ntpSuite) verifyConfigfileContent(c *C, expectedContent []string, comment string) {
+// verifyConfigfileContent verifies the content of the configuration file at
+// the given path. The path can be outside of the root directory of the running
+// system, e.g. when applying defaults to an image.
+func (s *ntpSuite) verifyConfigfileContent(c *C, path string, expectedContent []string, comment string) {
 	// The serialization order of the individual options is not predictable. Read the file, sort
 	// the lines and compare them against the (already sorted) expected content.
-	content, err := os.ReadFile(s.timesyncdConfigFile)
+	content, err := os.ReadFile(path)
 	c.Assert(err, IsNil)
 	lines := strings.Split(strings.TrimSpace(string(content)), "\n")
 	// Sort in reverse order so the output looks "normal" with the "[Time]" line at the top
 	sort.Sort(sort.Reverse(sort.StringSlice(lines)))
 
-	if len(expectedContent) != 0 {
-		c.Check([]string(lines), DeepEquals, expectedContent, Commentf("%v", comment))
-	} else {
-		c.Check([]string(lines), DeepEquals, startingFileContent, Commentf("%v", comment))
-	}
-	// Reset configuration file to the default value for the next test
-	s.writeExampleConfigFile(c)
+	c.Check([]string(lines), DeepEquals, expectedContent, Commentf("%v", comment))
 }
 
 // Test setting various configurations, with multiple valid and invalid configurations
@@ -101,22 +97,20 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 		// 0: Valid configuration with all keys and different Go duration units.
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"servers": []any{
-						"192.168.15.1",
-						"ntp.ubuntu.com",
-						"2610:20:6f15:15::25", // time-f-g.nist.gov
-					},
-					"fallback-servers": []any{
-						"192.168.1.100",
-						"pool.ntp.org",
-					},
-					"max-root-time-distance":    "5s",
-					"min-poll-interval":         "30s",
-					"max-poll-interval":         "40m0s",
-					"connection-retry-interval": "5s",
-					"save-interval":             "20s",
+				"system.ntp.servers": []any{
+					"192.168.15.1",
+					"ntp.ubuntu.com",
+					"2610:20:6f15:15::25", // time-f-g.nist.gov
 				},
+				"system.ntp.fallback-servers": []any{
+					"192.168.1.100",
+					"pool.ntp.org",
+				},
+				"system.ntp.max-root-time-distance":    "5s",
+				"system.ntp.min-poll-interval":         "30s",
+				"system.ntp.max-poll-interval":         "40m",
+				"system.ntp.connection-retry-interval": "5s",
+				"system.ntp.save-interval":             "20s",
 			},
 			// Keep sorted in reverse order.
 			// unit.Serialize does not serialize options in a predictable order, so
@@ -137,9 +131,7 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 		},
 		// 1: Valid empty configuration
 		{
-			newConfig: map[string]any{
-				"system.ntp": map[string]any{},
-			},
+			newConfig:            map[string]any{},
 			expectedFileDeleted:  true,
 			expectServiceRestart: true,
 			expectedError:        "",
@@ -147,12 +139,10 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 		// 2: Valid configuration identical to current one
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"servers": []any{
-						"ntp.ubuntu.com",
-					},
-					"max-root-time-distance": "5s",
+				"system.ntp.servers": []any{
+					"ntp.ubuntu.com",
 				},
+				"system.ntp.max-root-time-distance": "5s",
 			},
 			expectServiceRestart: false,
 			expectedFileContent:  startingFileContent,
@@ -160,18 +150,14 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 		// 3: Invalid format for server list
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"servers": "192.168.15.1",
-				},
+				"system.ntp.servers": "192.168.15.1",
 			},
 			expectedError: "invalid NTP configuration: servers is not a list of server names",
 		},
 		// 4: Empty server list
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"servers": []any{},
-				},
+				"system.ntp.servers": []any{},
 			},
 			expectServiceRestart: true,
 			expectedFileContent: []string{
@@ -182,10 +168,8 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 		// 5: Wrong value type in server list
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"servers": []any{
-						42,
-					},
+				"system.ntp.servers": []any{
+					42,
 				},
 			},
 			expectedError: "invalid NTP configuration: server 42 is not a valid string",
@@ -193,10 +177,8 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 		// 6: Malformed IP address in server list
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"servers": []any{
-						"192.168.1....",
-					},
+				"system.ntp.servers": []any{
+					"192.168.1....",
 				},
 			},
 			expectedError: "invalid NTP configuration: \"192.168.1....\" is not a valid server name",
@@ -204,10 +186,8 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 		// 7: Malformed domain name in server list
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"servers": []any{
-						"canonical......com",
-					},
+				"system.ntp.servers": []any{
+					"canonical......com",
 				},
 			},
 			expectedError: "invalid NTP configuration: \"canonical......com\" is not a valid server name",
@@ -215,73 +195,57 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 		// 8: Invalid configuration with wrong systemd timespans
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"max-root-time-distance": "not-a-timespan",
-				},
+				"system.ntp.max-root-time-distance": "not-a-timespan",
 			},
 			expectedError: "invalid NTP configuration: max-root-time-distance: time: invalid duration \"not-a-timespan\"",
 		},
 		// 9: min-poll-interval greater than max-poll-interval
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"min-poll-interval": "30m",
-					"max-poll-interval": "1m",
-				},
+				"system.ntp.min-poll-interval": "30m",
+				"system.ntp.max-poll-interval": "1m",
 			},
 			expectedError: "invalid NTP configuration: min-poll-interval \\(\"30m\"\\) cannot be greater than or equal to max-poll-interval \\(\"1m\"\\)",
 		},
 		// 10: min-poll-interval lower than minimum 16s
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"min-poll-interval": "5s",
-				},
+				"system.ntp.min-poll-interval": "5s",
 			},
 			expectedError: "invalid NTP configuration: min-poll-interval: cannot be smaller than 16s",
 		},
 		// 11: connection-retry-interval lower than minimum 1s
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"connection-retry-interval": "100ms",
-				},
+				"system.ntp.connection-retry-interval": "100ms",
 			},
 			expectedError: "invalid NTP configuration: connection-retry-interval: cannot be smaller than 1s",
 		},
 		// 12: unsupported configuration option
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"new-option": "new-value",
-				},
+				"system.ntp.new-option": "new-value",
 			},
 			expectedError: "invalid NTP configuration: unsupported configuration option \"new-option\"",
 		},
 		// 13: invalid option type for a timespan option
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"min-poll-interval": 2.0,
-				},
+				"system.ntp.min-poll-interval": 2.0,
 			},
 			expectedError: "invalid NTP configuration: min-poll-interval is not a string",
 		},
 		// 14: missing time unit for a timespan option
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"min-poll-interval": "2",
-				},
+				"system.ntp.min-poll-interval": "2",
 			},
 			expectedError: "invalid NTP configuration: min-poll-interval: time: missing unit in duration \"2\"",
 		},
 		// 15: sub-microsecond duration (below systemd's resolution)
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"max-root-time-distance": "500ns",
-				},
+				"system.ntp.max-root-time-distance": "500ns",
 			},
 			expectedError: `invalid NTP configuration: max-root-time-distance: duration "500ns" is below systemd's minimum resolution of 1µs`,
 		},
@@ -290,9 +254,7 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 		// is exactly 1µs, while timesyncd rejects the "ns" unit itself.
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"max-root-time-distance": "1000ns",
-				},
+				"system.ntp.max-root-time-distance": "1000ns",
 			},
 			expectServiceRestart: true,
 			expectedFileContent: []string{
@@ -304,36 +266,28 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 		// because systemd would silently truncate the fractional part.
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"max-root-time-distance": "1500ns",
-				},
+				"system.ntp.max-root-time-distance": "1500ns",
 			},
 			expectedError: `invalid NTP configuration: max-root-time-distance: duration "1500ns" has precision below systemd's minimum resolution of 1µs`,
 		},
 		// 16: string contains leading or trailing whitespace
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"min-poll-interval": " 30s ",
-				},
+				"system.ntp.min-poll-interval": " 30s ",
 			},
 			expectedError: "invalid NTP configuration: min-poll-interval: contains leading or trailing whitespace",
 		},
 		// 17: negative duration value
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"max-root-time-distance": "-5s",
-				},
+				"system.ntp.max-root-time-distance": "-5s",
 			},
 			expectedError: `invalid NTP configuration: max-root-time-distance: duration "-5s" cannot be negative`,
 		},
 		// 18: negative duration takes precedence over the min-poll-interval 16s lower bound
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"min-poll-interval": "-1h",
-				},
+				"system.ntp.min-poll-interval": "-1h",
 			},
 			expectedError: `invalid NTP configuration: min-poll-interval: duration "-1h" cannot be negative`,
 		},
@@ -343,10 +297,8 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 		// parsed durations and not on the raw strings.
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"min-poll-interval": "60s",
-					"max-poll-interval": "1m",
-				},
+				"system.ntp.min-poll-interval": "60s",
+				"system.ntp.max-poll-interval": "1m",
 			},
 			expectedError: "invalid NTP configuration: min-poll-interval \\(\"60s\"\\) cannot be greater than or equal to max-poll-interval \\(\"1m\"\\)",
 		},
@@ -355,10 +307,8 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 		// can reject it.
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"servers": []any{
-						hostnameTooLong,
-					},
+				"system.ntp.servers": []any{
+					hostnameTooLong,
 				},
 			},
 			expectedError: fmt.Sprintf("invalid NTP configuration: %q is not a valid server name", hostnameTooLong),
@@ -366,10 +316,8 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 		// 21: server hostname of exactly the maximum length 253 characters
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"servers": []any{
-						hostnameMaxLength,
-					},
+				"system.ntp.servers": []any{
+					hostnameMaxLength,
 				},
 			},
 			expectServiceRestart: true,
@@ -382,10 +330,8 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 		// valid and is written verbatim, preserving the dot.
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"servers": []any{
-						"ntp.ubuntu.com.",
-					},
+				"system.ntp.servers": []any{
+					"ntp.ubuntu.com.",
 				},
 			},
 			expectServiceRestart: true,
@@ -398,10 +344,8 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 		// valid, as the dot is not part of the length limit.
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"servers": []any{
-						hostnameMaxLength + ".",
-					},
+				"system.ntp.servers": []any{
+					hostnameMaxLength + ".",
 				},
 			},
 			expectServiceRestart: true,
@@ -414,10 +358,8 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 		// trailing root dot, so a too-long name with a dot is still rejected.
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"servers": []any{
-						hostnameTooLong + ".",
-					},
+				"system.ntp.servers": []any{
+					hostnameTooLong + ".",
 				},
 			},
 			expectedError: fmt.Sprintf("invalid NTP configuration: %q is not a valid server name", hostnameTooLong+"."),
@@ -425,10 +367,8 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 		// 21d: more than one trailing dot is not a valid absolute name.
 		{
 			newConfig: map[string]any{
-				"system.ntp": map[string]any{
-					"servers": []any{
-						"example.com..",
-					},
+				"system.ntp.servers": []any{
+					"example.com..",
 				},
 			},
 			expectedError: `invalid NTP configuration: "example.com.." is not a valid server name`,
@@ -454,7 +394,12 @@ func (s *ntpSuite) TestNTPSetValidateValues(c *C) {
 			_, err = os.Lstat(s.timesyncdConfigFile)
 			c.Check(os.IsNotExist(err), Equals, true, Commentf("config validation: %v", i))
 		} else {
-			s.verifyConfigfileContent(c, test.expectedFileContent, fmt.Sprintf("config validation: %v", i))
+			expectedFileContent := test.expectedFileContent
+			if len(expectedFileContent) == 0 {
+				// The configuration is expected to be unchanged
+				expectedFileContent = startingFileContent
+			}
+			s.verifyConfigfileContent(c, s.timesyncdConfigFile, expectedFileContent, fmt.Sprintf("config validation: %v", i))
 		}
 		s.writeExampleConfigFile(c)
 
@@ -507,7 +452,7 @@ func (s *ntpSuite) TestNTPSetValidConfigurationMissingFolderPermissions(c *C) {
 
 	err := configcore.FilesystemOnlyRun(core24Dev, conf)
 	c.Assert(err, ErrorMatches, "cannot update NTP configuration: open .*/etc/systemd/timesyncd.conf.d/10-snapd.conf.*: permission denied")
-	s.verifyConfigfileContent(c, startingFileContent, "")
+	s.verifyConfigfileContent(c, s.timesyncdConfigFile, startingFileContent, "")
 }
 
 func (s *ntpSuite) TestNTPSetErrorRemoveFileEmptyConfiguration(c *C) {
@@ -519,9 +464,7 @@ func (s *ntpSuite) TestNTPSetErrorRemoveFileEmptyConfiguration(c *C) {
 	c.Assert(os.Chmod(timesyncdCfgDir, 0111), IsNil)
 	defer os.Chmod(timesyncdCfgDir, 0755)
 
-	conf := configcore.PlainCoreConfig(map[string]any{
-		"system.ntp": map[string]any{},
-	})
+	conf := configcore.PlainCoreConfig(map[string]any{})
 
 	// The config file not being removable triggers an error and the configuration
 	// is not updated
@@ -537,9 +480,7 @@ func (s *ntpSuite) TestNTPSetEmptyConfigurationNoSupportedOptionsFile(c *C) {
 	// option, which parses to no recognized configuration
 	c.Assert(os.WriteFile(s.timesyncdConfigFile, []byte("[Time]\n#NTP=commented.out.example\nUnsupportedOption=1\n"), 0644), IsNil)
 
-	conf := configcore.PlainCoreConfig(map[string]any{
-		"system.ntp": map[string]any{},
-	})
+	conf := configcore.PlainCoreConfig(map[string]any{})
 
 	err := configcore.FilesystemOnlyRun(core24Dev, conf)
 	c.Assert(err, IsNil)
@@ -561,9 +502,7 @@ func (s *ntpSuite) TestNTPSetEmptyConfigurationMissingFileIsNoOp(c *C) {
 	// Remove config file
 	c.Assert(os.Remove(s.timesyncdConfigFile), IsNil)
 
-	conf := configcore.PlainCoreConfig(map[string]any{
-		"system.ntp": map[string]any{},
-	})
+	conf := configcore.PlainCoreConfig(map[string]any{})
 
 	err := configcore.FilesystemOnlyRun(core24Dev, conf)
 	c.Assert(err, IsNil)
@@ -617,7 +556,7 @@ func (s *ntpSuite) TestNTPSetMissingConfigFile(c *C) {
 	// set successfully
 	err := configcore.FilesystemOnlyRun(core24Dev, conf)
 	c.Assert(err, IsNil)
-	s.verifyConfigfileContent(c, configurationExampleFileContent, "")
+	s.verifyConfigfileContent(c, s.timesyncdConfigFile, configurationExampleFileContent, "")
 }
 
 func (s *ntpSuite) TestNTPSetRestartDaemonError(c *C) {
@@ -653,7 +592,7 @@ func (s *ntpSuite) TestNTPGetSetOnCore20(c *C) {
 	conf := configcore.PlainCoreConfig(validConfigurationExample)
 	err = configcore.FilesystemOnlyRun(core20Dev, conf)
 	c.Assert(err, IsNil)
-	s.verifyConfigfileContent(c, configurationExampleFileContent, "")
+	s.verifyConfigfileContent(c, s.timesyncdConfigFile, configurationExampleFileContent, "")
 	c.Check(s.systemctlArgs, DeepEquals, [][]string{
 		{"reload-or-restart", "systemd-timesyncd.service"},
 	})
@@ -698,18 +637,14 @@ func (s *ntpSuite) TestNTPGetSetUnsupportedBeforeCore20(c *C) {
 func (s *ntpSuite) TestNTPSetOptionsRequireNewerCoreVersion(c *C) {
 	// connection-retry-interval requires UC22, so it cannot be set on UC20
 	conf := configcore.PlainCoreConfig(map[string]any{
-		"system.ntp": map[string]any{
-			"connection-retry-interval": "5s",
-		},
+		"system.ntp.connection-retry-interval": "5s",
 	})
 	err := configcore.FilesystemOnlyRun(core20Dev, conf)
 	c.Assert(err, ErrorMatches, "cannot set NTP configuration: option connection-retry-interval is not supported on this system, requires UC22\\+")
 
 	// save-interval requires UC24, so it cannot be set on UC20
 	conf = configcore.PlainCoreConfig(map[string]any{
-		"system.ntp": map[string]any{
-			"save-interval": "20s",
-		},
+		"system.ntp.save-interval": "20s",
 	})
 	err = configcore.FilesystemOnlyRun(core20Dev, conf)
 	c.Assert(err, ErrorMatches, "cannot set NTP configuration: option save-interval is not supported on this system, requires UC24\\+")
@@ -717,29 +652,25 @@ func (s *ntpSuite) TestNTPSetOptionsRequireNewerCoreVersion(c *C) {
 	// When both unsupported options are set, the reported error is
 	// deterministic and names the alphabetically first one
 	conf = configcore.PlainCoreConfig(map[string]any{
-		"system.ntp": map[string]any{
-			"save-interval":             "20s",
-			"connection-retry-interval": "5s",
-		},
+		"system.ntp.save-interval":             "20s",
+		"system.ntp.connection-retry-interval": "5s",
 	})
 	err = configcore.FilesystemOnlyRun(core20Dev, conf)
 	c.Assert(err, ErrorMatches, "cannot set NTP configuration: option connection-retry-interval is not supported on this system, requires UC22\\+")
 
 	// The rejected configurations did not modify the configuration file and
 	// timesyncd was not restarted
-	s.verifyConfigfileContent(c, startingFileContent, "")
+	s.verifyConfigfileContent(c, s.timesyncdConfigFile, startingFileContent, "")
 	c.Check(s.systemctlArgs, IsNil)
 
 	// connection-retry-interval is supported starting with UC22, while
 	// save-interval is still rejected there
 	conf = configcore.PlainCoreConfig(map[string]any{
-		"system.ntp": map[string]any{
-			"connection-retry-interval": "5s",
-		},
+		"system.ntp.connection-retry-interval": "5s",
 	})
 	err = configcore.FilesystemOnlyRun(core22Dev, conf)
 	c.Assert(err, IsNil)
-	s.verifyConfigfileContent(c, []string{
+	s.verifyConfigfileContent(c, s.timesyncdConfigFile, []string{
 		"[Time]",
 		"ConnectionRetrySec=5s",
 	}, "")
@@ -749,9 +680,7 @@ func (s *ntpSuite) TestNTPSetOptionsRequireNewerCoreVersion(c *C) {
 	s.systemctlArgs = nil
 
 	conf = configcore.PlainCoreConfig(map[string]any{
-		"system.ntp": map[string]any{
-			"save-interval": "20s",
-		},
+		"system.ntp.save-interval": "20s",
 	})
 	err = configcore.FilesystemOnlyRun(core22Dev, conf)
 	c.Assert(err, ErrorMatches, "cannot set NTP configuration: option save-interval is not supported on this system, requires UC24\\+")
@@ -759,14 +688,12 @@ func (s *ntpSuite) TestNTPSetOptionsRequireNewerCoreVersion(c *C) {
 
 	// Both options are accepted on UC24
 	conf = configcore.PlainCoreConfig(map[string]any{
-		"system.ntp": map[string]any{
-			"connection-retry-interval": "5s",
-			"save-interval":             "20s",
-		},
+		"system.ntp.connection-retry-interval": "5s",
+		"system.ntp.save-interval":             "20s",
 	})
 	err = configcore.FilesystemOnlyRun(core24Dev, conf)
 	c.Assert(err, IsNil)
-	s.verifyConfigfileContent(c, []string{
+	s.verifyConfigfileContent(c, s.timesyncdConfigFile, []string{
 		"[Time]",
 		"SaveIntervalSec=20s",
 		"ConnectionRetrySec=5s",
@@ -786,7 +713,7 @@ func (s *ntpSuite) TestNTPSetNotACoreBase(c *C) {
 	c.Assert(err, ErrorMatches, "cannot set NTP configuration: not a core base")
 
 	// The configuration file was not modified and timesyncd was not restarted
-	s.verifyConfigfileContent(c, startingFileContent, "")
+	s.verifyConfigfileContent(c, s.timesyncdConfigFile, startingFileContent, "")
 	c.Check(s.systemctlArgs, IsNil)
 }
 
@@ -1133,4 +1060,254 @@ func (s *ntpSuite) TestNTPConfigurationDeepEqual(c *C) {
 	c.Check(configcore.NTPConfigurationDeepEqual(config1, config13), Equals, false)
 	c.Check(configcore.NTPConfigurationDeepEqual(config13, config1), Equals, false)
 	c.Check(configcore.NTPConfigurationDeepEqual(config13, config13), Equals, false)
+}
+
+// Test that flattened defaults, as supplied by gadget.SystemDefaults, are
+// applied to the target root directory through FilesystemOnlyApply, which is
+// the entry point used for image builds and seeding. In this context the
+// configuration is written under the given root directory, the host's
+// configuration is left untouched and timesyncd is not restarted.
+func (s *ntpSuite) TestNTPFilesystemOnlyApplyFlattenedDefaults(c *C) {
+	defaults := gadget.SystemDefaults(map[string]map[string]any{
+		"system": {
+			"system.ntp": map[string]any{
+				"servers":           []any{"ntp.example.com", "ntp.example.org."},
+				"fallback-servers":  []any{"pool.ntp.org"},
+				"min-poll-interval": "1m",
+				"max-poll-interval": "40m",
+			},
+		},
+	})
+	// Sanity check that the defaults are flattened.
+	c.Assert(defaults, DeepEquals, map[string]any{
+		"system.ntp.servers":           []any{"ntp.example.com", "ntp.example.org."},
+		"system.ntp.fallback-servers":  []any{"pool.ntp.org"},
+		"system.ntp.min-poll-interval": "1m",
+		"system.ntp.max-poll-interval": "40m",
+	})
+
+	targetRoot := c.MkDir()
+	err := configcore.FilesystemOnlyApply(core24Dev, targetRoot, defaults)
+	c.Assert(err, IsNil)
+
+	targetFile := filepath.Join(targetRoot, "etc/systemd/timesyncd.conf.d/10-snapd.conf")
+	s.verifyConfigfileContent(c, targetFile, []string{
+		"[Time]",
+		"PollIntervalMinSec=1m0s",
+		"PollIntervalMaxSec=40m0s",
+		"NTP=ntp.example.com ntp.example.org.",
+		"FallbackNTP=pool.ntp.org",
+	}, "")
+
+	// The configuration of the host was not touched, and as the target is
+	// not the running system, timesyncd was not restarted.
+	s.verifyConfigfileContent(c, s.timesyncdConfigFile, startingFileContent, "")
+	c.Check(s.systemctlArgs, IsNil)
+}
+
+// Test that flattened defaults are validated when applied to a root
+// directory, and that nothing is written to it when they are invalid.
+func (s *ntpSuite) TestNTPFilesystemOnlyApplyFlattenedDefaultsInvalid(c *C) {
+	tests := []struct {
+		defaults map[string]any
+		err      string
+	}{{
+		defaults: map[string]any{"system.ntp.min-poll-interval": "5s"},
+		err:      "invalid NTP configuration: min-poll-interval: cannot be smaller than 16s",
+	}, {
+		defaults: map[string]any{"system.ntp.servers": "ntp.example.com"},
+		err:      "invalid NTP configuration: servers is not a list of server names",
+	}, {
+		defaults: map[string]any{"system.ntp.max-root-time-distance": "1500ns"},
+		err:      `invalid NTP configuration: max-root-time-distance: duration "1500ns" has precision below systemd's minimum resolution of 1µs`,
+	}, {
+		// unsupported options are kept when flattening so they get rejected
+		defaults: map[string]any{"system.ntp.new-option": "new-value"},
+		err:      `invalid NTP configuration: unsupported configuration option "new-option"`,
+	}, {
+		defaults: map[string]any{
+			"system.ntp.min-poll-interval": "60s",
+			"system.ntp.max-poll-interval": "1m",
+		},
+		err: `invalid NTP configuration: min-poll-interval \("60s"\) cannot be greater than or equal to max-poll-interval \("1m"\)`,
+	}}
+
+	for i, t := range tests {
+		targetRoot := c.MkDir()
+		err := configcore.FilesystemOnlyApply(core24Dev, targetRoot, t.defaults)
+		c.Check(err, ErrorMatches, t.err, Commentf("test %d", i))
+
+		_, err = os.Lstat(filepath.Join(targetRoot, "etc/systemd/timesyncd.conf.d"))
+		c.Check(os.IsNotExist(err), Equals, true, Commentf("test %d", i))
+		s.verifyConfigfileContent(c, s.timesyncdConfigFile, startingFileContent, fmt.Sprintf("test %d", i))
+		c.Check(s.systemctlArgs, IsNil, Commentf("test %d", i))
+	}
+}
+
+// Test that defaults that do not contain any NTP option are a no-op when
+// applied to a root directory: unlike an unset option on a running system,
+// which resets the configuration, nothing is created or removed.
+func (s *ntpSuite) TestNTPFilesystemOnlyApplyNoNTPDefaultsIsNoOp(c *C) {
+	for i, defaults := range []map[string]any{
+		nil,
+		{},
+		// Not NTP options, only sharing a prefix with them.
+		{"system.ntpx": "foo", "system.ntp": "foo"},
+		// SystemDefaults() returns nil when there are no defaults for system
+		gadget.SystemDefaults(nil),
+	} {
+		targetRoot := c.MkDir()
+		err := configcore.FilesystemOnlyApply(core24Dev, targetRoot, defaults)
+		c.Check(err, IsNil, Commentf("test %d", i))
+
+		_, err = os.Lstat(filepath.Join(targetRoot, "etc/systemd/timesyncd.conf.d"))
+		c.Check(os.IsNotExist(err), Equals, true, Commentf("test %d", i))
+
+		// The host's configuration is not reset either
+		s.verifyConfigfileContent(c, s.timesyncdConfigFile, startingFileContent, fmt.Sprintf("test %d", i))
+		c.Check(s.systemctlArgs, IsNil, Commentf("test %d", i))
+	}
+}
+
+// Test that a configuration source other than the flattened filesystem-only
+// one, which supplies the options as a nested "system.ntp" map, is validated
+// and applied.
+func (s *ntpSuite) TestNTPNestedConfigApply(c *C) {
+	conf := &mockConf{
+		state: s.state,
+		conf: map[string]any{
+			"system.ntp": map[string]any{
+				"servers":                []any{"192.168.15.1", "ntp.ubuntu.com."},
+				"max-poll-interval":      "40m",
+				"max-root-time-distance": "1000ns",
+			},
+		},
+	}
+	err := configcore.FilesystemOnlyRun(core24Dev, conf)
+	c.Assert(err, IsNil)
+
+	s.verifyConfigfileContent(c, s.timesyncdConfigFile, []string{
+		"[Time]",
+		"RootDistanceMaxSec=1us",
+		"PollIntervalMaxSec=40m0s",
+		"NTP=192.168.15.1 ntp.ubuntu.com.",
+	}, "")
+	c.Check(s.systemctlArgs, DeepEquals, [][]string{
+		{"reload-or-restart", "systemd-timesyncd.service"},
+	})
+}
+
+// Test that a nested configuration is validated, and that the flattened
+// representation of the same options is not what is looked at.
+func (s *ntpSuite) TestNTPNestedConfigValidation(c *C) {
+	tests := []struct {
+		ntp map[string]any
+		err string
+	}{{
+		ntp: map[string]any{"min-poll-interval": "5s"},
+		err: "invalid NTP configuration: min-poll-interval: cannot be smaller than 16s",
+	}, {
+		ntp: map[string]any{"servers": "ntp.example.com"},
+		err: "invalid NTP configuration: servers is not a list of server names",
+	}, {
+		ntp: map[string]any{"servers": []any{"example.com.."}},
+		err: `invalid NTP configuration: "example.com.." is not a valid server name`,
+	}, {
+		ntp: map[string]any{"max-root-time-distance": "1500ns"},
+		err: `invalid NTP configuration: max-root-time-distance: duration "1500ns" has precision below systemd's minimum resolution of 1µs`,
+	}, {
+		ntp: map[string]any{"new-option": "new-value"},
+		err: `invalid NTP configuration: unsupported configuration option "new-option"`,
+	}, {
+		ntp: map[string]any{
+			"min-poll-interval": "60s",
+			"max-poll-interval": "1m",
+		},
+		err: `invalid NTP configuration: min-poll-interval \("60s"\) cannot be greater than or equal to max-poll-interval \("1m"\)`,
+	}}
+
+	for i, t := range tests {
+		conf := &mockConf{
+			state: s.state,
+			conf:  map[string]any{"system.ntp": t.ntp},
+		}
+		err := configcore.FilesystemOnlyRun(core24Dev, conf)
+		c.Check(err, ErrorMatches, t.err, Commentf("test %d", i))
+
+		s.verifyConfigfileContent(c, s.timesyncdConfigFile, startingFileContent, fmt.Sprintf("test %d", i))
+		c.Check(s.systemctlArgs, IsNil, Commentf("test %d", i))
+	}
+}
+
+// Test that a nested configuration identical to the one on disk is a no-op,
+// and that no "system.ntp" option, as after "snap unset system system.ntp",
+// resets the configuration.
+func (s *ntpSuite) TestNTPNestedConfigUnchangedAndUnset(c *C) {
+	// Same content as the configuration on disk
+	conf := &mockConf{
+		state: s.state,
+		conf: map[string]any{
+			"system.ntp": map[string]any{
+				"servers":                []any{"ntp.ubuntu.com"},
+				"max-root-time-distance": "5s",
+			},
+		},
+	}
+	err := configcore.FilesystemOnlyRun(core24Dev, conf)
+	c.Assert(err, IsNil)
+	s.verifyConfigfileContent(c, s.timesyncdConfigFile, startingFileContent, "")
+	c.Check(s.systemctlArgs, IsNil)
+
+	// No "system.ntp" at all
+	err = configcore.FilesystemOnlyRun(core24Dev, &mockConf{state: s.state})
+	c.Assert(err, IsNil)
+	_, err = os.Lstat(s.timesyncdConfigFile)
+	c.Check(os.IsNotExist(err), Equals, true)
+	c.Check(s.systemctlArgs, DeepEquals, [][]string{
+		{"reload-or-restart", "systemd-timesyncd.service"},
+	})
+}
+
+// Test the configuration transaction, which is what is used when a
+// configuration change is applied on a running system.
+func (s *ntpSuite) TestNTPTransactionConfig(c *C) {
+	s.state.Lock()
+	defer s.state.Unlock()
+
+	// With no changes, the transaction resolves "system.ntp" from the
+	// external configuration, i.e. what is on disk, so nothing changes
+	tr := config.NewTransaction(s.state)
+	err := configcore.FilesystemOnlyRun(core24Dev, tr)
+	c.Assert(err, IsNil)
+	s.verifyConfigfileContent(c, s.timesyncdConfigFile, startingFileContent, "")
+	c.Check(s.systemctlArgs, IsNil)
+
+	// Invalid changes are rejected
+	tr = config.NewTransaction(s.state)
+	c.Assert(tr.Set("core", "system.ntp.min-poll-interval", "5s"), IsNil)
+	err = configcore.FilesystemOnlyRun(core24Dev, tr)
+	c.Check(err, ErrorMatches, "invalid NTP configuration: min-poll-interval: cannot be smaller than 16s")
+
+	tr = config.NewTransaction(s.state)
+	c.Assert(tr.Set("core", "system.ntp.new-option", "new-value"), IsNil)
+	err = configcore.FilesystemOnlyRun(core24Dev, tr)
+	c.Check(err, ErrorMatches, `invalid NTP configuration: unsupported configuration option "new-option"`)
+
+	s.verifyConfigfileContent(c, s.timesyncdConfigFile, startingFileContent, "")
+	c.Check(s.systemctlArgs, IsNil)
+
+	// A valid change is applied
+	tr = config.NewTransaction(s.state)
+	c.Assert(tr.Set("core", "system.ntp.save-interval", "20s"), IsNil)
+	err = configcore.FilesystemOnlyRun(core24Dev, tr)
+	c.Assert(err, IsNil)
+	s.verifyConfigfileContent(c, s.timesyncdConfigFile, []string{
+		"[Time]",
+		"SaveIntervalSec=20s",
+		"RootDistanceMaxSec=5s",
+		"NTP=ntp.ubuntu.com",
+	}, "")
+	c.Check(s.systemctlArgs, DeepEquals, [][]string{
+		{"reload-or-restart", "systemd-timesyncd.service"},
+	})
 }
