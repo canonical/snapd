@@ -22,13 +22,13 @@ package builtin
 import (
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/snapcore/snapd/interfaces"
 	"github.com/snapcore/snapd/interfaces/apparmor"
 	"github.com/snapcore/snapd/interfaces/udev"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/strutil"
 )
 
 const spiSummary = `allows access to specific spi controller`
@@ -55,7 +55,7 @@ func (iface *spiInterface) StaticInfo() interfaces.StaticInfo {
 	}
 }
 
-var spiDevPattern = regexp.MustCompile(`^/dev/spidev[0-9]+\.[0-9]+$`)
+var spiDevPattern = strutil.LazyRegexp(`^/dev/spidev[0-9]+\.[0-9]+$`)
 
 func (iface *spiInterface) path(slotRef *interfaces.SlotRef, attrs interfaces.Attrer) (string, error) {
 	var path string
@@ -67,7 +67,7 @@ func (iface *spiInterface) path(slotRef *interfaces.SlotRef, attrs interfaces.At
 	// like raw-volume) should instead use verifySlotPathAttribute() which
 	// performs additional verification.
 	path = filepath.Clean(path)
-	if !spiDevPattern.MatchString(path) {
+	if !spiDevPattern().MatchString(path) {
 		return "", fmt.Errorf("%q is not a valid SPI device", path)
 	}
 	return path, nil
