@@ -88,6 +88,7 @@ var userDaemonsOverrides = []string{
 	"aoc5lfC8aUd2VL8VpvynUJJhGXp5K6Dj", // prompting-client snap-id
 	"gjf3IPXoRiipCu9K0kVu52f0H56fIksg", // snap-store snap-id
 	"ltw2m6EZ9UVOiglLDFP4blLwLO92hNhu", // openshell snap-id
+	"4AW3BXBJoMUBcVNAD8IDv1GqY0dfkGsr", // myna snap-id
 }
 
 var ErrNothingToDo = errors.New("nothing to do")
