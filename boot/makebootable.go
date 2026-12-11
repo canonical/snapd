@@ -662,7 +662,7 @@ func makeRunnableSystem(model *asserts.Model, bootWith *BootableSet, bootAssets 
 
 		// installing boot config must be performed after the boot
 		// partition has been populated with gadget data
-		if err := bl.InstallBootConfig(bootWith.UnpackedGadgetDir, opts); err != nil {
+		if err := bl.InstallBootConfig(bootWith.UnpackedGadgetDir); err != nil {
 			return fmt.Errorf("cannot install managed bootloader assets: %v", err)
 		}
 		// determine the expected command line
