@@ -208,9 +208,11 @@ var validationSetsConfdbSchemaBody = []byte(`{
 }`)
 
 func init() {
-	if err := asserts.RegisterBuiltinConfdbSchema(validationSetsConfdbSchemaHeaders, validationSetsConfdbSchemaBody); err != nil {
-		panic(fmt.Sprintf("cannot create builtin validation-sets confdb-schema: %v", err))
-	}
+	asserts.RegisterLazyBuiltin(func() {
+		if err := asserts.RegisterBuiltinConfdbSchema(validationSetsConfdbSchemaHeaders, validationSetsConfdbSchemaBody); err != nil {
+			panic(fmt.Sprintf("cannot create builtin validation-sets confdb-schema: %v", err))
+		}
+	})
 
 	confdbstate.RegisterConfdbHandler(&ValsetsConfdbHandler{})
 }

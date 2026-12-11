@@ -23,21 +23,40 @@ import (
 	"bytes"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 )
 
-var builtinAssertions []Assertion
+var (
+	lazyBuiltinInits []func()
+	lazyBuiltinOnce  sync.Once
 
-// builtinSignature is the special signature marker used for builtin assertions.
-var builtinSignature = []byte("$builtin")
+	builtinAssertions []Assertion
+
+	// builtinSignature is the special signature marker used for builtin assertions.
+	builtinSignature = []byte("$builtin")
+)
+
+// RegisterLazyBuiltin registers a function, to be called from init, that
+// sets up builtin assertions. Registered functions are run once, on the first
+// call to Builtin, to avoid paying their cost at process startup.
+func RegisterLazyBuiltin(f func()) {
+	lazyBuiltinInits = append(lazyBuiltinInits, f)
+}
 
 func isBuiltinSignature(sig []byte) bool {
 	return bytes.Equal(bytes.TrimRight(sig, "\n"), builtinSignature)
 }
 
 // Builtin returns a copy of the list of builtin assertions which is assembled
-// at init-time.
+// on first use.
 func Builtin() []Assertion {
+	lazyBuiltinOnce.Do(func() {
+		for _, f := range lazyBuiltinInits {
+			f()
+		}
+	})
+
 	builtins := make([]Assertion, 0, len(builtinAssertions))
 	for _, as := range builtinAssertions {
 		builtins = append(builtins, as)
