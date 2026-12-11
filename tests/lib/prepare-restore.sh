@@ -388,6 +388,17 @@ prepare_project() {
             echo "running unexpected kernel version $(uname -r)"
             exit 1
         fi
+
+        # The stock tar profile allows paths below / but not opening /
+        # itself, which tar needs when restoring the test state with -C /.
+        if [ -f /etc/apparmor.d/tar ] && systemctl is-active --quiet apparmor.service; then
+            install -d /etc/apparmor.d/local
+            touch /etc/apparmor.d/local/tar
+            if ! grep -Fxq '/ r,' /etc/apparmor.d/local/tar; then
+                printf '\n/ r,\n' >> /etc/apparmor.d/local/tar
+            fi
+            apparmor_parser --replace /etc/apparmor.d/tar
+        fi
     fi
 
     # set up debian symlink as needed. Use "ln -sfn" so that an existing symlink
