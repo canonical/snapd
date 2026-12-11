@@ -1242,17 +1242,21 @@ func (s *autoRefreshTestSuite) testMaybeAddRefreshInhibitNotice(c *C, markerInte
 	err := snapstate.MaybeAddRefreshInhibitNotice(st)
 	c.Assert(err, IsNil)
 	// empty set of inhibited snaps unchanged -> []
-	// no notice recorded
-	c.Assert(st.Notices(nil), HasLen, 0)
+	// Notices recorded to back each warning
+	c.Assert(st.Notices(nil), HasLen, 2)
+	// The existing notices are WarningNotice
+	c.Assert(st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}}), HasLen, 2)
 	// no "refresh inhibition" warnings recorded
 	checkNoRefreshInhibitWarning(c, st)
 	// Verify list is empty
 	checkLastRecordedInhibitedSnaps(c, st, nil)
 
 	now := time.Now()
-	warningTime := now
 	// mock time to determine if recorded warning is recent
-	defer state.MockTime(warningTime)()
+	defer state.MockTime(now)()
+	// Refresh inhibit notice will get timestamp `now`, so warning notice will
+	// get the next monotonically increasing timestamp, 1ns later
+	warningTime := now.Add(time.Nanosecond)
 	snapstate.Set(s.state, "some-snap", &snapstate.SnapState{
 		Active: true,
 		Sequence: snapstatetest.NewSequenceFromSnapSideInfos([]*snap.SideInfo{
@@ -1316,6 +1320,8 @@ func (s *autoRefreshTestSuite) testMaybeAddRefreshInhibitNotice(c *C, markerInte
 	// mock time to determine if recorded warning is recent
 	warningTime = warningTime.Add(1 * time.Hour)
 	defer state.MockTime(warningTime)()
+	// again, refresh inhibit notice will take mocked timestamp, so bump by 1ns
+	warningTime = warningTime.Add(time.Nanosecond)
 	err = snapstate.MaybeAddRefreshInhibitNotice(st)
 	c.Assert(err, IsNil)
 	// set of inhibited snaps changed -> ["some-other-snap"]
@@ -1343,6 +1349,8 @@ func (s *autoRefreshTestSuite) testMaybeAddRefreshInhibitNotice(c *C, markerInte
 	// mock time to determine if recorded warning is recent
 	warningTime = warningTime.Add(1 * time.Hour)
 	defer state.MockTime(warningTime)()
+	// again, refresh inhibit notice will take mocked timestamp, so bump by 1ns
+	warningTime = warningTime.Add(time.Nanosecond)
 	err = snapstate.MaybeAddRefreshInhibitNotice(st)
 	c.Assert(err, IsNil)
 	// set of inhibited snaps changed -> []
@@ -1378,6 +1386,8 @@ func (s *autoRefreshTestSuite) testMaybeAddRefreshInhibitNotice(c *C, markerInte
 	// mock time to determine if recorded warning is recent
 	warningTime = warningTime.Add(1 * time.Hour)
 	defer state.MockTime(warningTime)()
+	// again, refresh inhibit notice will take mocked timestamp, so bump by 1ns
+	warningTime = warningTime.Add(time.Nanosecond)
 	err = snapstate.MaybeAddRefreshInhibitNotice(st)
 	c.Assert(err, IsNil)
 	// set of inhibited snaps changed -> ["some-snap", "some-other-snap"]
@@ -1442,6 +1452,66 @@ func (s *autoRefreshTestSuite) TestMaybeAddRefreshInhibitNoticeWarningFallback(c
 	s.testMaybeAddRefreshInhibitNotice(c, markerInterfaceConnected, warningFallback)
 }
 
+func (s *autoRefreshTestSuite) TestMaybeAddRefreshInhibitNoticeWarningFallbackResetsLastShown(c *C) {
+	st := s.state
+	st.Lock()
+	defer st.Unlock()
+
+	restore := snapstate.MockHasActiveConnection(func(st *state.State, iface string) (bool, error) {
+		return false, nil
+	})
+	defer restore()
+
+	setInhibited := func(name naming.InstanceName, inhibited bool) {
+		var inhibitedTime *time.Time
+		if inhibited {
+			now := time.Now()
+			inhibitedTime = &now
+		}
+		snapstate.Set(st, name, &snapstate.SnapState{
+			Active: true,
+			Sequence: snapstatetest.NewSequenceFromSnapSideInfos([]*snap.SideInfo{
+				{RealName: name.String(), SnapID: name.String() + "-id", Revision: snap.R(1)},
+			}),
+			Current:              snap.R(1),
+			SnapType:             string(snap.TypeApp),
+			RefreshInhibitedTime: inhibitedTime,
+		})
+	}
+
+	setInhibited("some-snap", true)
+	c.Assert(snapstate.MaybeAddRefreshInhibitNotice(st), IsNil)
+
+	pending, t := st.PendingWarnings()
+	c.Assert(pending, HasLen, 1)
+	c.Assert(st.OkayWarnings(t), Equals, 1)
+
+	pending, _ = st.PendingWarnings()
+	c.Check(pending, HasLen, 0)
+
+	// Same set -> same details -> last-shown is preserved.
+	c.Assert(snapstate.MaybeAddRefreshInhibitNotice(st), IsNil)
+	pending, _ = st.PendingWarnings()
+	c.Check(pending, HasLen, 0)
+
+	// Changed set -> changed details -> warning is shown again.
+	setInhibited("some-snap", false)
+	setInhibited("some-other-snap", true)
+	c.Assert(snapstate.MaybeAddRefreshInhibitNotice(st), IsNil)
+
+	pending, _ = st.PendingWarnings()
+	c.Assert(pending, HasLen, 1)
+	c.Check(pending[0].String(), testutil.Contains, "some-other-snap")
+	c.Check(pending[0].String(), testutil.Contains, "close running apps to continue refresh")
+
+	// Still exactly one backing notice, keyed by the generic message.
+	notices := st.Notices(&state.NoticeFilter{
+		Types: []state.NoticeType{state.WarningNotice},
+		Keys:  []string{"cannot refresh due to running apps"},
+	})
+	c.Assert(notices, HasLen, 1)
+}
+
 func checkNoRefreshInhibitWarning(c *C, st *state.State) {
 	for _, warning := range st.AllWarnings() {
 		if strings.HasSuffix(warning.String(), "close running apps to continue refresh.") {
@@ -1467,14 +1537,28 @@ func checkRefreshInhibitWarning(c *C, st *state.State, snaps []string, warningTi
 	// There is always one warning
 	c.Assert(inhibitionWarning, NotNil)
 	w := warningToMap(c, inhibitionWarning)
-	c.Check(w["message"], Matches, "cannot refresh (.*) due running apps; close running apps to continue refresh.")
+	warningMessage := inhibitionWarning.String()
+	snapsCopy := make([]string, 0, len(snaps))
 	for _, snap := range snaps {
-		c.Check(w["message"], testutil.Contains, snap)
+		snapsCopy = append(snapsCopy, snap)
 	}
+	sort.Strings(snapsCopy)
+	snapsStr := strings.Join(snapsCopy, ", ")
+	expectedDetails := fmt.Sprintf("cannot refresh (%s) due to running apps; close running apps to continue refresh.", snapsStr)
+	c.Check(w["message"], Equals, "cannot refresh due to running apps: "+expectedDetails)
+	c.Check(warningMessage, Equals, "cannot refresh due to running apps: "+expectedDetails)
 	c.Check(w["repeat-after"], Equals, "24h0m0s")
 	if !warningTime.IsZero() {
 		c.Check(w["last-added"], Equals, warningTime.UTC().Format(time.RFC3339Nano))
 	}
+	// The warning must stay keyed by its generic message; the snap list is
+	// only in the details.
+	notices := st.Notices(&state.NoticeFilter{
+		Types: []state.NoticeType{state.WarningNotice},
+		Keys:  []string{"cannot refresh due to running apps"},
+	})
+	c.Assert(notices, HasLen, 1)
+	c.Check(notices[0].LastData()["details"], Equals, expectedDetails)
 }
 
 // warningToMap converts a Warning to a map using a JSON marshal-unmarshal round trip.

@@ -20,7 +20,6 @@
 package snapstate
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -876,19 +875,29 @@ func maybeAddRefreshInhibitNotice(st *state.State) error {
 	return nil
 }
 
-// maybeAddRefreshInhibitWarningFallback records a warning if the set of
-// inhibited snaps was changed since the last notice.
+const refreshInhibitWarningKey string = "cannot refresh due to running apps"
+
+// maybeAddRefreshInhibitWarningFallback records, refreshes, or removes the
+// "cannot refresh due to running apps" warning.
+//
+// It is called on every auto-refresh cycle, not only when the set of inhibited
+// snaps changes, so that the warning's details stay current: it is
+// re-added if it disappeared while snaps remain inhibited, and
+// removed once no snaps are inhibited anymore.
 //
 // The warning is recorded only if:
 //  1. There is at least 1 inhibited snap.
 //  2. No snap exists with the marker "snap-refresh-observe" interface connected.
 //
-// Note: If no snaps are inhibited then existing inhibition warning
+// Note: If no snaps are inhibited then an existing inhibition warning
 // will be removed.
 func maybeAddRefreshInhibitWarningFallback(st *state.State, inhibitedSnaps map[string]bool) error {
 	if len(inhibitedSnaps) == 0 {
 		// no more inhibited snaps, remove inhibition warning if it exists.
-		return removeRefreshInhibitWarning(st)
+		if err := st.RemoveWarning(refreshInhibitWarningKey); err != nil && !errors.Is(err, state.ErrNoState) {
+			return err
+		}
+		return nil
 	}
 
 	markerExists, err := HasActiveConnection(st, "snap-refresh-observe")
@@ -903,41 +912,17 @@ func maybeAddRefreshInhibitWarningFallback(st *state.State, inhibitedSnaps map[s
 	// let's fallback to issuing warnings if no snap exists with the
 	// marker snap-refresh-observe interface connected.
 
-	// remove inhibition warning if it exists.
-	if err := removeRefreshInhibitWarning(st); err != nil {
-		return err
-	}
-
 	// building warning message
-	var snapsBuf bytes.Buffer
-	i := 0
+	snaps := make([]string, 0, len(inhibitedSnaps))
 	for snap := range inhibitedSnaps {
-		if i > 0 {
-			snapsBuf.WriteString(", ")
-		}
-		snapsBuf.WriteString(snap)
-		i++
+		snaps = append(snaps, snap)
 	}
-	message := fmt.Sprintf("cannot refresh (%s) due running apps; close running apps to continue refresh.", snapsBuf.String())
+	sort.Strings(snaps)
+	details := fmt.Sprintf("cannot refresh (%s) due to running apps; close running apps to continue refresh.", strings.Join(snaps, ", "))
 
 	// wait some time before showing the same warning to the user again after okaying.
-	st.AddWarning(message, &state.AddWarningOptions{RepeatAfter: 24 * time.Hour})
+	st.AddWarning(refreshInhibitWarningKey, &state.AddWarningOptions{Details: details, ShowAfter: 24 * time.Hour})
 
-	return nil
-}
-
-// removeRefreshInhibitWarning removes inhibition warning if it exists.
-func removeRefreshInhibitWarning(st *state.State) error {
-	// XXX: is it worth it to check for unexpected multiple matches?
-	for _, warning := range st.AllWarnings() {
-		if !strings.HasSuffix(warning.String(), "close running apps to continue refresh.") {
-			continue
-		}
-		if err := st.RemoveWarning(warning.String()); err != nil && !errors.Is(err, state.ErrNoState) {
-			return err
-		}
-		return nil
-	}
 	return nil
 }
 
