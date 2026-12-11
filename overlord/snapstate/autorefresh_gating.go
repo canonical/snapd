@@ -170,15 +170,15 @@ func holdDurationLeft(now time.Time, lastRefresh, firstHeld time.Time, maxDurati
 // or any RFC3339 timestamp.
 // A hold level can be specified indicating which operations are affected by the
 // hold.
-func HoldRefreshesBySystem(st *state.State, level HoldLevel, holdTime string, holdSnaps []string) error {
+func HoldRefreshesBySystem(st *state.State, level HoldLevel, holdTime string, holdSnaps []naming.InstanceName) error {
 	snaps, err := All(st)
 	if err != nil {
 		return err
 	}
 
 	for _, holdSnap := range holdSnaps {
-		if _, ok := snaps[naming.InstanceName(holdSnap)]; !ok {
-			return snap.NotInstalledError{Snap: holdSnap}
+		if _, ok := snaps[holdSnap]; !ok {
+			return snap.NotInstalledError{Snap: holdSnap.String()}
 		}
 	}
 
@@ -193,7 +193,12 @@ func HoldRefreshesBySystem(st *state.State, level HoldLevel, holdTime string, ho
 		holdDuration = holdTime.Sub(timeNow())
 	}
 
-	_, err = HoldRefresh(st, level, "system", holdDuration, holdSnaps...)
+	// TODO remove this as soon as HoldRefresh takes affectingSnaps as naming.InstanceName
+	affectingSnaps := make([]string, 0, len(holdSnaps))
+	for _, holdSnap := range holdSnaps {
+		affectingSnaps = append(affectingSnaps, holdSnap.String())
+	}
+	_, err = HoldRefresh(st, level, "system", holdDuration, affectingSnaps...)
 	return err
 }
 
@@ -329,7 +334,7 @@ func HoldRefresh(st *state.State, level HoldLevel, gatingSnap string, holdDurati
 // ProceedWithRefresh unblocks a set of snaps held by gatingSnap for refresh.
 // If no snaps are specified, all snaps held by gatingSnap are unblocked. This
 // should be called for --proceed on the gatingSnap.
-func ProceedWithRefresh(st *state.State, gatingSnap string, unholdSnaps []string) error {
+func ProceedWithRefresh(st *state.State, gatingSnap string, unholdSnaps []naming.InstanceName) error {
 	gating, err := refreshGating(st)
 	if err != nil {
 		return err
@@ -337,7 +342,7 @@ func ProceedWithRefresh(st *state.State, gatingSnap string, unholdSnaps []string
 
 	var changed bool
 	for heldSnap, gatingSnaps := range gating {
-		if len(unholdSnaps) != 0 && !strutil.ListContains(unholdSnaps, heldSnap) {
+		if len(unholdSnaps) != 0 && !strutil.ListContains(unholdSnaps, naming.InstanceName(heldSnap)) {
 			continue
 		}
 

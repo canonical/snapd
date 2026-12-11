@@ -76,15 +76,28 @@ execute: |
     # Ensure that the bind mounts worked correctly by observing the data from plug side.
     test-snapd-content-advanced-plug.sh -c "$(printf 'test -f $%s/target/canary' "$VAR")"
 
-    # Without discarding the namespace disconnect the content interface. This
-    # should undo the bind mounts and remove the placeholder files and
-    # directories.
+    # Keep the namespace in use so disconnect updates it and cleans up the
+    # mount point in the writable directory.
+    #shellcheck disable=SC2016
+    test-snapd-content-advanced-plug.sh -c 'touch "$SNAP_COMMON/running"; exec sleep 3600' &
+    running_pid=$!
+    trap 'kill '"$running_pid"' 2>/dev/null || true' EXIT
+    retry -n 30 --wait 0.1 test -e /var/snap/test-snapd-content-advanced-plug/common/running
     snap disconnect "$PLUG" "$SLOT"
     test-snapd-content-advanced-plug.sh -c "$(printf 'test ! -d $%s/target' "$VAR")"
     test-snapd-content-advanced-plug.sh -c "$(printf 'test ! -e $%s/target/canary' "$VAR")"
     test-snapd-content-advanced-slot.sh -c "$(printf 'test -d $%s/source' "$VAR")"
     test-snapd-content-advanced-slot.sh -c "$(printf 'test -e $%s/source/canary' "$VAR")"
+    kill "$running_pid"
+    wait "$running_pid" || true
 
-    # Re-connect the content interface. We should now see the data again.
+    # When idle, connecting and disconnecting discard the preserved namespace.
+    ns_file=/run/snapd/ns/test-snapd-content-advanced-plug.mnt
+    test -e "$ns_file"
     snap connect "$PLUG" "$SLOT"
+    test ! -e "$ns_file"
     test-snapd-content-advanced-plug.sh -c "$(printf 'test -e $%s/target/canary' "$VAR")"
+    test -e "$ns_file"
+    snap disconnect "$PLUG" "$SLOT"
+    test ! -e "$ns_file"
+    test-snapd-content-advanced-plug.sh -c "$(printf 'test ! -e $%s/target/canary' "$VAR")"

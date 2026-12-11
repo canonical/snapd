@@ -127,7 +127,7 @@ func (m *mockActivateContext) ActivateContainer(ctx context.Context, container s
 	return err
 }
 
-func (a *mockActivateContext) DeactivateContainer(ctx context.Context, container sb.StorageContainer, reason sb.DeactivationReason) error {
+func (a *mockActivateContext) DeactivateContainerByName(ctx context.Context, volumeName string, reason sb.DeactivationReason) error {
 	return fmt.Errorf("unexpected")
 }
 
@@ -154,10 +154,6 @@ func (m *mockStorageContainer) CredentialName() string {
 }
 
 func (m *mockStorageContainer) Activate(ctx context.Context, ks sb.Keyslot, key []byte, cfg sb.ActivateConfigGetter) error {
-	return fmt.Errorf("unexpected")
-}
-
-func (m *mockStorageContainer) Deactivate(ctx context.Context) error {
 	return fmt.Errorf("unexpected")
 }
 
@@ -6473,10 +6469,6 @@ func (m *mockStorageContainerWithReader) CredentialName() string {
 }
 
 func (m *mockStorageContainerWithReader) Activate(ctx context.Context, ks sb.Keyslot, key []byte, cfg sb.ActivateConfigGetter) error {
-	return fmt.Errorf("unexpected")
-}
-
-func (m *mockStorageContainerWithReader) Deactivate(ctx context.Context) error {
 	return fmt.Errorf("unexpected")
 }
 

@@ -387,7 +387,7 @@ void sc_setup_device_cgroup(const char *security_tag, sc_device_cgroup_mode mode
     if (cgroup != NULL) {
         /* Move ourselves to the device cgroup */
         sc_device_cgroup_attach_pid(cgroup, getpid());
-        debug("associated snap application process %i with device cgroup %s", getpid(), security_tag);
+        debug("associated snap application process %jd with device cgroup %s", (intmax_t)getpid(), security_tag);
     } else {
         debug("device cgroup not set up for  %s", udev_tag);
     }
