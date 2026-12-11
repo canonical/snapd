@@ -2674,6 +2674,62 @@ func (s *linkSnapSuite) TestDoUndoUnlinkCurrentSnapCoreBase(c *C) {
 	c.Check(s.restartRequested, DeepEquals, []restart.RestartType{restart.RestartSystem})
 }
 
+func (s *linkSnapSuite) TestDoUndoUnlinkCurrentSnapPollStateConsistentOnNextBootError(c *C) {
+	// The boot env is unreadable (EOF), so the undo cannot set next boot. The
+	// snap is still re-linked and snapd state must reflect that (Active) rather
+	// than being left marked disabled with a current symlink on disk.
+	s.fakeBackend.setNextBootFailTrigger = filepath.Join(dirs.SnapMountDir, "core18", "1")
+
+	s.state.Lock()
+	si1 := &snap.SideInfo{RealName: "core18", Revision: snap.R(1)}
+	si2 := &snap.SideInfo{RealName: "core18", Revision: snap.R(2)}
+	snapstate.Set(s.state, "core18", &snapstate.SnapState{
+		Sequence: snapstatetest.NewSequenceFromSnapSideInfos([]*snap.SideInfo{si1}),
+		Current:  si1.Revision,
+		Active:   true,
+		SnapType: "base",
+	})
+	t := s.state.NewTask("unlink-current-snap", "test")
+	t.Set("snap-setup", &snapstate.SnapSetup{SideInfo: si2})
+	chg := s.state.NewChange("sample", "...")
+	chg.AddTask(t)
+	terr := s.state.NewTask("error-trigger", "provoking total undo")
+	terr.WaitFor(t)
+	chg.AddTask(terr)
+	s.state.Unlock()
+
+	// setting next boot errors out, which fails the undo; run enough ensure
+	// cycles for the change to settle
+	for i := 0; i < 3; i++ {
+		s.se.Ensure()
+		s.se.Wait()
+	}
+
+	s.state.Lock()
+	defer s.state.Unlock()
+
+	// the undo failed on set next boot for the re-linked old revision, but that
+	// must not prevent the snap state from being persisted as active since
+	// linking was completed
+	foundUndoSetNextBoot := false
+	for _, op := range s.fakeBackend.ops {
+		if op.op == "maybe-set-next-boot" {
+			foundUndoSetNextBoot = foundUndoSetNextBoot || op.isUndo
+		}
+	}
+	c.Check(foundUndoSetNextBoot, Equals, true)
+	// the boot failure was exercised: the unlink task ended up in error
+	c.Check(t.Status(), Equals, state.ErrorStatus)
+
+	// despite the set-next-boot failure the snap is persisted as active,
+	// consistent with it being re-linked as current
+	var snapst snapstate.SnapState
+	err := snapstate.Get(s.state, "core18", &snapst)
+	c.Assert(err, IsNil)
+	c.Check(snapst.Active, Equals, true)
+	c.Check(snapst.Current, Equals, snap.R(1))
+}
+
 func (s *linkSnapSuite) TestDoUndoLinkSnapCoreClassic(c *C) {
 	restore := release.MockOnClassic(true)
 	defer restore()
