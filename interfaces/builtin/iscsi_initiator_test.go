@@ -88,18 +88,8 @@ func (s *iscsiInitiatorInterfaceSuite) TestConnectedPlugSnippet(c *C) {
 	c.Assert(apparmorSpec.SecurityTags(), DeepEquals, []string{"snap.other.app"})
 	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/etc/iscsi/initiatorname.iscsi r,")
 	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/etc/iscsi/iscsid.conf r,")
-	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/etc/iscsi/ifaces/ rwk,")
-	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/etc/iscsi/ifaces/** rw,")
-	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/etc/iscsi/send_targets/ rwk,")
-	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/etc/iscsi/send_targets/** rw,")
-	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/etc/iscsi/fw/ rwk,")
-	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/etc/iscsi/fw/** rw,")
-	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/etc/iscsi/static/ rwk,")
-	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/etc/iscsi/static/** rw,")
-	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/etc/iscsi/isns/ rwk,")
-	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/etc/iscsi/isns/** rw,")
-	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/{etc,var/lib}/iscsi/nodes/ rwk,")
-	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/{etc,var/lib}/iscsi/nodes/** rw,")
+	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/{etc,var/lib}/iscsi/{ifaces,send_targets,fw,static,isns,nodes}/ rwk,")
+	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/{etc,var/lib}/iscsi/{ifaces,send_targets,fw,static,isns,nodes}/** rw,")
 	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/run/lock/iscsi/** rwlk,")
 	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/sys/class/iscsi_session/** rw,")
 	c.Assert(apparmorSpec.SnippetForTag("snap.other.app"), testutil.Contains, "/sys/class/iscsi_host/** r,")
@@ -139,13 +129,13 @@ func (s *iscsiInitiatorInterfaceSuite) TestInterfaces(c *C) {
 }
 
 func (s *iscsiInitiatorInterfaceSuite) TestMountEntryAndNsRule(c *C) {
-	const nsSnippet = "mount options=(bind, rw) /var/lib/snapd/hostfs/var/lib/iscsi/nodes/ -> /var/lib/iscsi/nodes/,"
+	const nsSnippet = "mount options=(bind, rw) /var/lib/snapd/hostfs/var/lib/iscsi/ -> /var/lib/iscsi/,"
 
 	mountSpec := &mount.Specification{}
 	c.Assert(mountSpec.AddConnectedPlug(s.iface, s.plug, s.slot), IsNil)
 	c.Check(mountSpec.MountEntries(), DeepEquals, []osutil.MountEntry{{
-		Name:    "/var/lib/snapd/hostfs/var/lib/iscsi/nodes",
-		Dir:     "/var/lib/iscsi/nodes",
+		Name:    "/var/lib/snapd/hostfs/var/lib/iscsi",
+		Dir:     "/var/lib/iscsi",
 		Options: []string{"bind", "rw"},
 	}})
 
@@ -154,5 +144,9 @@ func (s *iscsiInitiatorInterfaceSuite) TestMountEntryAndNsRule(c *C) {
 	aaSpec := apparmor.NewSpecification(appSet)
 	c.Assert(aaSpec.AddConnectedPlug(s.iface, s.plug, s.slot), IsNil)
 
-	c.Check(strings.Join(aaSpec.UpdateNS(), "\n"), testutil.Contains, nsSnippet)
+	updateNS := strings.Join(aaSpec.UpdateNS(), "\n")
+	c.Check(updateNS, testutil.Contains, nsSnippet)
+	c.Check(updateNS, testutil.Contains, "umount /var/lib/iscsi/,")
+	c.Check(updateNS, testutil.Contains, "mount options=(rprivate) -> /var/lib/iscsi/*{,/},")
+	c.Check(updateNS, testutil.Contains, "umount /var/lib/iscsi/*{,/},")
 }
