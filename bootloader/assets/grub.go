@@ -23,10 +23,25 @@ import (
 	"github.com/snapcore/snapd/arch"
 )
 
+var recoveryCmdlineForArch = map[string][]ForEditions{
+	"amd64": {
+		{FirstEdition: 1, Snippet: []byte("console=ttyS0 console=tty1 panic=-1")},
+		{FirstEdition: 3, Snippet: []byte("panic=-1")},
+	},
+	"arm64": {
+		{FirstEdition: 1, Snippet: []byte("panic=-1")},
+	},
+	"i386": {
+		{FirstEdition: 1, Snippet: []byte("console=ttyS0 console=tty1 panic=-1")},
+		{FirstEdition: 3, Snippet: []byte("panic=-1")},
+	},
+}
+
 var cmdlineForArch = map[string][]ForEditions{
 	"amd64": {
 		{FirstEdition: 1, Snippet: []byte("console=ttyS0 console=tty1 panic=-1")},
 		{FirstEdition: 3, Snippet: []byte("console=ttyS0,115200n8 console=tty1 panic=-1")},
+		{FirstEdition: 4, Snippet: []byte("panic=-1")},
 	},
 	"arm64": {
 		{FirstEdition: 1, Snippet: []byte("panic=-1")},
@@ -34,13 +49,14 @@ var cmdlineForArch = map[string][]ForEditions{
 	"i386": {
 		{FirstEdition: 1, Snippet: []byte("console=ttyS0 console=tty1 panic=-1")},
 		{FirstEdition: 3, Snippet: []byte("console=ttyS0,115200n8 console=tty1 panic=-1")},
+		{FirstEdition: 4, Snippet: []byte("panic=-1")},
 	},
 }
 
 func registerGrubSnippets() {
-	snippets := cmdlineForArch[arch.DpkgArchitecture()]
-	registerSnippetForEditions("grub.cfg:static-cmdline", snippets)
-	registerSnippetForEditions("grub-recovery.cfg:static-cmdline", snippets)
+	currentArch := arch.DpkgArchitecture()
+	registerSnippetForEditions("grub.cfg:static-cmdline", cmdlineForArch[currentArch])
+	registerSnippetForEditions("grub-recovery.cfg:static-cmdline", recoveryCmdlineForArch[currentArch])
 }
 
 func init() {
