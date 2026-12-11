@@ -52,6 +52,21 @@ var (
 func (s *ntpSuite) SetUpTest(c *C) {
 	s.configcoreSuite.SetUpTest(c)
 
+	// Mock systemd-analyze to avoid using the host's version.
+	// UC18 doesn't carry systemd-analyze so tests might fail unexpectedly
+	sysdAnalyzeCmd := testutil.MockCommand(c, "systemd-analyze", `
+[ "$1" = timespan ] || exit 1
+case "$2" in
+    5s) us=5000000 ;;
+    10s) us=10000000 ;;
+    1.5h) us=5400000000 ;;
+    40min) us=2400000000 ;;
+    *) exit 1 ;;
+esac
+printf 'us: %s\n' "$us"
+`)
+	s.AddCleanup(sysdAnalyzeCmd.Restore)
+
 	// Create the config file and write a predictable configuration
 	timesyncdCfgDir := filepath.Join(dirs.GlobalRootDir, "etc/systemd/timesyncd.conf.d")
 	err := os.MkdirAll(timesyncdCfgDir, 0755)
