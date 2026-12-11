@@ -1,7 +1,7 @@
 // -*- Mode: Go; indent-tabs-mode: t -*-
 
 /*
- * Copyright (C) 2016-2019 Canonical Ltd
+ * Copyright (C) 2016-2026 Canonical Ltd
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -133,9 +133,9 @@ func (sc *storeContext) UpdateDeviceAuth(device *auth.DeviceState, newSessionMac
 	}
 
 	// because of remodeling now more than one place (the global store)
-	// can be trying to set sessions, don't update if the original session
-	// doesn't match
-	if cur.SessionMacaroon != device.SessionMacaroon {
+	// can be trying to set sessions, don't update if the device changed
+	// since it was read
+	if *cur != *device {
 		// nothing to do
 		return cur, nil
 	}
