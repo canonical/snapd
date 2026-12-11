@@ -92,7 +92,7 @@ var sysFsOverlaysGood = []string{"class/backlight", "class/bluetooth", "class/gp
 
 var sysFsOverlaysBad = []string{"class/backlight-xxx", "class/spi", "devices/pci"}
 
-func (s *preseedSuite) testRunPreseedUC20Happy(c *C, customAppArmorFeaturesDir, sysfsOverlay string, handleWritablePaths bool) {
+func (s *preseedSuite) testRunPreseedUC20Happy(c *C, customAppArmorFeaturesDir, sysfsOverlay, seccompActionsFile string, handleWritablePaths bool) {
 
 	testKey, _ := assertstest.GenerateKey(752)
 
@@ -263,6 +263,11 @@ func (s *preseedSuite) testRunPreseedUC20Happy(c *C, customAppArmorFeaturesDir, 
 	restoreMountPath := preseed.MockSnapdMountPath(targetSnapdRoot)
 	defer restoreMountPath()
 
+	// the snapd snap of the seed, as mounted; 2.79 is the minimum version
+	// that supports the seccomp actions file
+	c.Assert(os.MkdirAll(filepath.Join(targetSnapdRoot, "usr/lib/snapd"), 0755), IsNil)
+	c.Assert(os.WriteFile(filepath.Join(targetSnapdRoot, "usr/lib/snapd/info"), []byte("VERSION=2.79"), 0644), IsNil)
+
 	restoreSystemSnapFromSeed := preseed.MockSystemSnapFromSeed(func(string, string) (string, string, error) { return "/a/snapd.snap", "/a/base.snap", nil })
 	defer restoreSystemSnapFromSeed()
 
@@ -273,6 +278,7 @@ func (s *preseedSuite) testRunPreseedUC20Happy(c *C, customAppArmorFeaturesDir, 
 		PrepareImageDir:           tmpDir,
 		PreseedSignKey:            "",
 		AppArmorKernelFeaturesDir: customAppArmorFeaturesDir,
+		SeccompActionsFile:        seccompActionsFile,
 		SysfsOverlay:              sysfsOverlay,
 	}
 
@@ -363,6 +369,15 @@ func (s *preseedSuite) testRunPreseedUC20Happy(c *C, customAppArmorFeaturesDir, 
 		// order of umounts is reversed, prepend
 		expectedUmountCalls = append([][]string{{"umount", filepath.Join(preseedTmpDir, "/sys/kernel/security/apparmor/features")}}, expectedUmountCalls...)
 	}
+	if seccompActionsFile != "" {
+		// a canonical copy under the writable dir is mounted, not the original
+		// file; the base snap is mounted over the preseed dir, and
+		// system-data is packed into the artifact, so the copy must be in
+		// neither
+		expectedMountCalls = append(expectedMountCalls, []string{"mount", "--bind", filepath.Join(writableTmpDir, "seccomp-actions"), filepath.Join(preseedTmpDir, "/proc/sys/kernel/seccomp/actions_avail")})
+		// order of umounts is reversed, prepend
+		expectedUmountCalls = append([][]string{{"umount", filepath.Join(preseedTmpDir, "/proc/sys/kernel/seccomp/actions_avail")}}, expectedUmountCalls...)
+	}
 	c.Check(mockMountCmd.Calls(), DeepEquals, expectedMountCalls)
 
 	c.Check(mockTar.Calls(), DeepEquals, [][]string{
@@ -443,17 +458,25 @@ func (s *preseedSuite) testRunPreseedUC20Happy(c *C, customAppArmorFeaturesDir, 
 
 func (s *preseedSuite) TestRunPreseedUC20Happy(c *C) {
 	const handleWritablePaths = false
-	s.testRunPreseedUC20Happy(c, "", "", handleWritablePaths)
+	s.testRunPreseedUC20Happy(c, "", "", "", handleWritablePaths)
 }
 
 func (s *preseedSuite) TestRunPreseedUC20HappyWritablePaths(c *C) {
 	const handleWritablePaths = true
-	s.testRunPreseedUC20Happy(c, "", "", handleWritablePaths)
+	s.testRunPreseedUC20Happy(c, "", "", "", handleWritablePaths)
 }
 
 func (s *preseedSuite) TestRunPreseedUC20HappyCustomApparmorFeaturesDir(c *C) {
 	const handleWritablePaths = false
-	s.testRunPreseedUC20Happy(c, "/custom-aa-features", "", handleWritablePaths)
+	s.testRunPreseedUC20Happy(c, "/custom-aa-features", "", "", handleWritablePaths)
+}
+
+func (s *preseedSuite) TestRunPreseedUC20HappySeccompActionsFile(c *C) {
+	actionsFile := filepath.Join(c.MkDir(), "actions_avail")
+	c.Assert(os.WriteFile(actionsFile, []byte("kill_process errno allow\n"), 0644), IsNil)
+
+	const handleWritablePaths = false
+	s.testRunPreseedUC20Happy(c, "", "", actionsFile, handleWritablePaths)
 }
 
 func (s *preseedSuite) TestRunPreseedUC20HappySysfsOverlay(c *C) {
@@ -495,7 +518,7 @@ func (s *preseedSuite) TestRunPreseedUC20HappySysfsOverlay(c *C) {
 	}
 
 	const handleWritablePaths = false
-	s.testRunPreseedUC20Happy(c, "", tmpdir, handleWritablePaths)
+	s.testRunPreseedUC20Happy(c, "", tmpdir, "", handleWritablePaths)
 }
 
 func (s *preseedSuite) TestRunPreseedUC20ExecFormatError(c *C) {
@@ -520,4 +543,78 @@ func (s *preseedSuite) TestRunPreseedUC20ExecFormatError(c *C) {
 
 	err = preseed.RunUC20PreseedMode(popts)
 	c.Check(err, ErrorMatches, `error running snapd, please try installing the "qemu-user-static" package: fork/exec .* exec format error`)
+}
+
+func (s *preseedSuite) TestCore20SeccompActionsFileErrors(c *C) {
+	// the file does not exist
+	missing := filepath.Join(c.MkDir(), "missing")
+	c.Check(preseed.Core20(&preseed.CoreOptions{SeccompActionsFile: missing}), ErrorMatches,
+		`cannot read seccomp actions file: open .*/missing: no such file or directory`)
+
+	// no actions are listed
+	empty := filepath.Join(c.MkDir(), "actions_avail")
+	c.Assert(os.WriteFile(empty, []byte(""), 0644), IsNil)
+	c.Check(preseed.Core20(&preseed.CoreOptions{SeccompActionsFile: empty}), ErrorMatches,
+		`cannot use seccomp actions file ".*/actions_avail": no actions listed`)
+
+	// noncanonical whitespace is rejected: repeated separators, and leading
+	// or trailing spaces, which snapd would split into an empty action
+	for _, contents := range []string{"allow  errno\n", " allow errno\n", "allow errno \n", "allow\terrno\n"} {
+		noncanonical := filepath.Join(c.MkDir(), "actions_avail")
+		c.Assert(os.WriteFile(noncanonical, []byte(contents), 0644), IsNil)
+		c.Check(preseed.Core20(&preseed.CoreOptions{SeccompActionsFile: noncanonical}), ErrorMatches,
+			`cannot use seccomp actions file ".*/actions_avail": actions must be separated by exactly one space`)
+	}
+}
+
+func (s *preseedSuite) TestCore20SeccompActionsFileSnapdTooOld(c *C) {
+	tmpDir := c.MkDir()
+	dirs.SetRootDir(tmpDir)
+	defer mockChrootDirs(c, tmpDir, true)()
+
+	mockMountCmd := testutil.MockCommand(c, "mount", "")
+	defer mockMountCmd.Restore()
+	mockUmountCmd := testutil.MockCommand(c, "umount", "")
+	defer mockUmountCmd.Restore()
+
+	preseedTmpDir := filepath.Join(tmpDir, "preseed-tmp")
+	restoreMakePreseedTmpDir := preseed.MockMakePreseedTempDir(func() (string, error) {
+		return preseedTmpDir, nil
+	})
+	defer restoreMakePreseedTmpDir()
+	writableTmpDir := filepath.Join(tmpDir, "writable-tmp")
+	restoreMakeWritableTempDir := preseed.MockMakeWritableTempDir(func() (string, error) {
+		return writableTmpDir, nil
+	})
+	defer restoreMakeWritableTempDir()
+	// the real temp dirs are created when they are made
+	c.Assert(os.MkdirAll(preseedTmpDir, 0755), IsNil)
+	c.Assert(os.MkdirAll(writableTmpDir, 0755), IsNil)
+
+	targetSnapdRoot := filepath.Join(tmpDir, "target-core-mounted-here")
+	restoreMountPath := preseed.MockSnapdMountPath(targetSnapdRoot)
+	defer restoreMountPath()
+	c.Assert(os.MkdirAll(filepath.Join(targetSnapdRoot, "usr/lib/snapd"), 0755), IsNil)
+	c.Assert(os.WriteFile(filepath.Join(targetSnapdRoot, "usr/lib/snapd/info"), []byte("VERSION=2.78.5"), 0644), IsNil)
+
+	restoreSystemSnapFromSeed := preseed.MockSystemSnapFromSeed(func(string, string) (string, string, error) { return "/a/snapd.snap", "/a/base.snap", nil })
+	defer restoreSystemSnapFromSeed()
+	c.Assert(os.MkdirAll(filepath.Join(tmpDir, "system-seed/systems/20220203"), 0755), IsNil)
+
+	actionsFile := filepath.Join(c.MkDir(), "actions_avail")
+	c.Assert(os.WriteFile(actionsFile, []byte("kill_process errno allow\n"), 0644), IsNil)
+
+	err := preseed.Core20(&preseed.CoreOptions{
+		PrepareImageDir:    tmpDir,
+		SeccompActionsFile: actionsFile,
+	})
+	c.Check(err, ErrorMatches, "cannot use the seccomp actions file: snapd 2.78.5 from the target system does not support it, the minimum required version is 2.79")
+
+	// everything that was mounted was unmounted again, and the temporary
+	// directories were removed
+	c.Assert(mockMountCmd.Calls(), Not(HasLen), 0)
+	c.Check(mockUmountCmd.Calls(), HasLen, len(mockMountCmd.Calls()))
+	for _, dir := range []string{preseedTmpDir, writableTmpDir, targetSnapdRoot} {
+		c.Check(dir, testutil.FileAbsent)
+	}
 }

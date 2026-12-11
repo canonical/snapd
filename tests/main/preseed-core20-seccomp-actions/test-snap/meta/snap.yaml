@@ -1,0 +1,13 @@
+name: test-snap
+version: 1.0
+summary: A snap with one app, so that a seccomp filter is generated
+description: |
+  A strict snap on the base of the model, preseeded so that the
+  seccomp filter of its app is generated during preseeding.
+
+base: core20
+confinement: strict
+
+apps:
+  read-dev:
+    command: bin/read-dev
