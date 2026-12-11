@@ -41,7 +41,7 @@ var (
 	}
 )
 
-var ctlcmdRun = ctlcmd.Run
+var ctlcmdRun = ctlcmd.RunWithSecurityTag
 
 func runSnapctl(c *Command, r *http.Request, user *auth.UserState) Response {
 	var snapctlPostData client.SnapCtlPostData
@@ -78,7 +78,11 @@ func runSnapctl(c *Command, r *http.Request, user *auth.UserState) Response {
 		features = strings.Split(header, ",")
 	}
 
-	stdout, stderr, changeID, err := ctlcmdRun(context, snapctlPostData.Args, ucred.Uid, features)
+	// The context cookie identifies the snap, not the calling application.
+	// Most commands do not need the peer tag; commands that do must handle
+	// its absence without changing the behavior of unrelated callers.
+	peer, _ := ucred.SecurityTag()
+	stdout, stderr, changeID, err := ctlcmdRun(context, snapctlPostData.Args, ucred.Uid, features, peer)
 	if err != nil {
 		if e, ok := err.(*ctlcmd.UnsuccessfulError); ok {
 			result := map[string]any{

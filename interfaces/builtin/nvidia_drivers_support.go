@@ -53,6 +53,10 @@ allow capability mknod,
 
 # To read dynamically allocated MAJOR for nvidia-uvm
 @{PROC}/devices r,
+
+# Enumerate GPUs and read the device minor assigned by the NVIDIA driver.
+@{PROC}/driver/nvidia/gpus/ r,
+@{PROC}/driver/nvidia/gpus/*/information r,
 `
 
 const nvidiaDriversSupportConnectedPlugSecComp = `
