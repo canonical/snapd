@@ -389,6 +389,22 @@ fs_getattr_xattr_fs(snappy_t)
 fs_getattr_tmpfs(snappy_t)
 fs_list_tmpfs(snappy_t)
 fs_getattr_cgroup(snappy_t)
+# snap removal/disable enumerates and removes device cgroup v1 directories
+gen_require(`
+	type cgroup_t;
+')
+allow snappy_t cgroup_t:dir list_dir_perms;
+delete_dirs_pattern(snappy_t, cgroup_t, cgroup_t)
+
+# on cgroup v2, snap removal/disable unlinks pinned BPF device maps instead
+ifndef(`no_bpf',`
+  gen_require(`
+    type bpf_t;
+  ')
+  allow snappy_t bpf_t:dir list_dir_perms;
+  delete_files_pattern(snappy_t, bpf_t, bpf_t)
+')
+
 # snapd checks whether <snap>.mnt exists before running the mount namespace
 # helper tool
 # fs_getattr_nsfs_files() is not available in selinux devel on CentOS 7.x
