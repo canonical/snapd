@@ -56,6 +56,7 @@ type AtomicFile struct {
 	mtime   time.Time
 	closed  bool
 	renamed bool
+	fatFS   bool
 }
 
 // NewAtomicFile builds an AtomicFile backed by an *os.File that will have
@@ -103,12 +104,23 @@ func NewAtomicFile(filename string, perm os.FileMode, _ AtomicWriteFlags, uid sy
 		return nil, err
 	}
 
+	fatFS := true
+	if !snapdUnsafeIO {
+		// We need to syncfs on FAT. See the two calls to SyncFS
+		// in AtomicFile.commit() for explanations.
+		fatFS, err = osutilIsFAT(fd)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	return &AtomicFile{
 		File:    fd,
 		target:  filename,
 		tmpname: fd.Name(),
 		uid:     uid,
 		gid:     gid,
+		fatFS:   fatFS,
 	}, nil
 }
 
@@ -145,7 +157,12 @@ func (aw *AtomicFile) Cancel() error {
 	return e2
 }
 
-var chown = sys.Chown
+var (
+	chown = sys.Chown
+
+	osutilIsFAT  = isFAT
+	osutilSyncFS = syncFS
+)
 
 const NoChown = sys.FlagID
 
@@ -174,6 +191,13 @@ func (aw *AtomicFile) commit() error {
 		if err := aw.Sync(); err != nil {
 			return err
 		}
+
+		if aw.fatFS {
+			// This sync is only to reduce the time between the rename and second filesystem sync.
+			if err := osutilSyncFS(dir); err != nil {
+				return err
+			}
+		}
 	}
 
 	if err := aw.Close(); err != nil {
@@ -192,7 +216,17 @@ func (aw *AtomicFile) commit() error {
 	aw.renamed = true // it is now too late to Cancel()
 
 	if !snapdUnsafeIO {
-		return dir.Sync()
+		if ret := dir.Sync(); ret != nil {
+			return ret
+		}
+		if aw.fatFS {
+			// dosfstools' fsck will break the files if it
+			// tries to repair the disk between the rename and filesystem
+			// sync.
+			if err := osutilSyncFS(dir); err != nil {
+				return err
+			}
+		}
 	}
 
 	return nil
