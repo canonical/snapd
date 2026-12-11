@@ -36,6 +36,7 @@ import (
 	"github.com/snapcore/snapd/osutil"
 	"github.com/snapcore/snapd/osutil/squashfs"
 	"github.com/snapcore/snapd/snap/naming"
+	"github.com/snapcore/snapd/snapdenv"
 	"github.com/snapcore/snapd/snapdtool"
 	"github.com/snapcore/snapd/strutil"
 	"github.com/snapcore/snapd/timings"
@@ -58,8 +59,9 @@ var (
 // sure critical virtual filesystems (such as proc) are mounted. This is not meant to
 // be exhaustive check, but one that prevents running the tool against a wrong directory
 // by an accident, which would lead to hard to understand errors from snapd in preseed
-// mode.
-func checkChroot(preseedChroot string) error {
+// mode. securityfs is not required when the AppArmor kernel features of the
+// target kernel are provided via aaFeaturesDir.
+func checkChroot(preseedChroot, aaFeaturesDir string) error {
 	exists, isDir, err := osutil.DirExists(preseedChroot)
 	if err != nil {
 		return fmt.Errorf("cannot verify %q: %v", preseedChroot, err)
@@ -75,7 +77,11 @@ func checkChroot(preseedChroot string) error {
 	// validity checks of the critical mountpoints inside chroot directory.
 	required := map[string]bool{}
 	// required mountpoints are relative to the preseed chroot
-	for _, p := range []string{"/sys/kernel/security", "/proc", "/dev"} {
+	requiredMounts := []string{"/proc", "/dev"}
+	if aaFeaturesDir == "" {
+		requiredMounts = append(requiredMounts, "/sys/kernel/security")
+	}
+	for _, p := range requiredMounts {
 		required[filepath.Join(preseedChroot, p)] = true
 	}
 	entries, err := osutil.LoadMountInfo()
@@ -98,9 +104,11 @@ func checkChroot(preseedChroot string) error {
 		return fmt.Errorf("cannot preseed without the following mountpoints:%s", strings.Join(parts, "\n - "))
 	}
 
-	path := filepath.Join(preseedChroot, "/sys/kernel/security/apparmor")
-	if exists := osutil.FileExists(path); !exists {
-		return fmt.Errorf("cannot preseed without access to %q", path)
+	if aaFeaturesDir == "" {
+		path := filepath.Join(preseedChroot, "/sys/kernel/security/apparmor")
+		if exists := osutil.FileExists(path); !exists {
+			return fmt.Errorf("cannot preseed without access to %q", path)
+		}
 	}
 
 	return nil
@@ -171,6 +179,11 @@ var systemSnapFromSeed = func(seedDir, sysLabel string) (systemSnap string, base
 
 const snapdPreseedSupportVer = `2.43.3+`
 const snapdPreseedResetReexec = `2.59`
+
+// snapdPreseedAppArmorFeaturesVer is the first snapd version understanding
+// the AppArmor kernel features directory of the target kernel being handed
+// over via SNAPD_PRESEED_APPARMOR_FEATURES_DIR while preseeding.
+const snapdPreseedAppArmorFeaturesVer = `2.80`
 
 // chooseTargetSnapdVersion checks if the version of snapd under chroot env
 // is good enough for preseeding. It checks both the snapd from the deb
@@ -538,16 +551,67 @@ func getSnapdVersion(rootDir, label string) (string, error) {
 	return ver, nil
 }
 
-func prepareClassicChroot(preseedChroot string, reset bool, label string) (*targetSnapdInfo, func(), error) {
+// chrootAppArmorFeaturesDir is where the AppArmor kernel features directory of
+// the target kernel is copied to inside the chroot.
+const chrootAppArmorFeaturesDir = "/tmp/snapd-preseed-apparmor-features"
+
+// copyAppArmorFeatures copies the AppArmor kernel features directory src to
+// dst, replacing any stale copy at dst. cp is used as it reads files until EOF,
+// while e.g. osutil.CopyFile copies the reported file size, which is 0 for the
+// files in securityfs.
+func copyAppArmorFeatures(src, dst string) (err error) {
+	// remove the partially copied destination on failure, a leftover copy
+	// would remain in the preseeded image
+	defer func() {
+		if err != nil {
+			os.RemoveAll(dst)
+		}
+	}()
+	if err = os.RemoveAll(dst); err != nil {
+		return err
+	}
+	if err = os.MkdirAll(dst, 0755); err != nil {
+		return err
+	}
+	cmd := exec.Command("cp", "-r", src+"/.", dst)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("cannot copy AppArmor kernel features directory %q: %v", src, osutil.OutputErr(out, err))
+	}
+	return nil
+}
+
+// prepareClassicChroot chroots into preseedChroot and prepares it for running
+// snapd in preseed mode. If aaFeaturesDir is set, it is copied into the chroot
+// at chrootAppArmorFeaturesDir, which requires the snapd to run to support
+// the SNAPD_PRESEED_APPARMOR_FEATURES_DIR environment variable.
+func prepareClassicChroot(preseedChroot string, reset bool, label string, aaFeaturesDir string) (*targetSnapdInfo, func(), error) {
+	// the AppArmor features directory is not reachable from inside the
+	// chroot, copy it there first
+	if aaFeaturesDir != "" {
+		// the copy is made before chrooting, so a symlinked /tmp in the
+		// image would be resolved against the host
+		chrootTmp := filepath.Join(preseedChroot, "/tmp")
+		fi, err := os.Lstat(chrootTmp)
+		if err != nil && !os.IsNotExist(err) {
+			return nil, nil, err
+		}
+		if err == nil && !fi.IsDir() {
+			return nil, nil, fmt.Errorf("cannot copy AppArmor kernel features directory: %q is not a directory", chrootTmp)
+		}
+		if err := copyAppArmorFeatures(aaFeaturesDir, filepath.Join(preseedChroot, chrootAppArmorFeaturesDir)); err != nil {
+			return nil, nil, err
+		}
+	}
+
 	if err := syscallChroot(preseedChroot); err != nil {
+		if aaFeaturesDir != "" {
+			os.RemoveAll(filepath.Join(preseedChroot, chrootAppArmorFeaturesDir))
+		}
 		return nil, nil, fmt.Errorf("cannot chroot into %s: %v", preseedChroot, err)
 	}
 
 	logger.Debugf("inside chroot: %s", preseedChroot)
-
-	if err := os.Chdir("/"); err != nil {
-		return nil, nil, fmt.Errorf("cannot chdir to /: %v", err)
-	}
 
 	// GlobalRootDir is now relative to chroot env. We assume all paths
 	// inside the chroot to be identical with the host.
@@ -568,6 +632,18 @@ func prepareClassicChroot(preseedChroot string, reset bool, label string) (*targ
 	defer func() {
 		cleanup()
 	}()
+
+	if aaFeaturesDir != "" {
+		addCleanup(func() {
+			if err := os.RemoveAll(filepath.Join(rootDir, chrootAppArmorFeaturesDir)); err != nil {
+				fmt.Fprintf(Stdout, "cannot remove AppArmor kernel features copy: %v\n", err)
+			}
+		})
+	}
+
+	if err := os.Chdir("/"); err != nil {
+		return nil, nil, fmt.Errorf("cannot chdir to /: %v", err)
+	}
 
 	// The best would have been to check if /proc is a mountpoint.
 	// But we would need /proc/self/mountinfo for that.
@@ -638,6 +714,18 @@ func prepareClassicChroot(preseedChroot string, reset bool, label string) (*targ
 		return nil, nil, err
 	}
 
+	// the snapd to run must be new enough to receive the AppArmor kernel
+	// features of the target kernel via the environment
+	if aaFeaturesDir != "" {
+		res, err := strutil.VersionCompare(targetSnapd.version, snapdPreseedAppArmorFeaturesVer)
+		if err != nil {
+			return nil, nil, err
+		}
+		if res < 0 {
+			return nil, nil, fmt.Errorf("cannot use the AppArmor kernel features directory: snapd %s from the target system does not support it", targetSnapd.version)
+		}
+	}
+
 	stolenCleanup := cleanup
 	cleanup = func() {}
 	return targetSnapd, stolenCleanup, nil
@@ -696,13 +784,18 @@ func createPreseedArtifact(opts *preseedCoreOptions) (digest []byte, err error) 
 
 // runPreseedMode runs snapd in a preseed mode. It assumes running in a chroot.
 // The chroot is expected to be set-up and ready to use (critical system directories mounted).
-func runPreseedMode(preseedChroot string, targetSnapd *targetSnapdInfo, hybrid bool) error {
+// aaFeaturesDir is the path inside the chroot of the AppArmor kernel features
+// of the target kernel, or "" if not provided.
+func runPreseedMode(preseedChroot string, targetSnapd *targetSnapdInfo, hybrid bool, aaFeaturesDir string) error {
 	// run snapd in preseed mode
 	cmd := exec.Command(targetSnapd.path)
 	cmd.Env = os.Environ()
 	cmd.Env = append(cmd.Env, "SNAPD_PRESEED=1")
 	if hybrid {
 		cmd.Env = append(cmd.Env, "SNAPD_PRESEED_HYBRID=1")
+	}
+	if aaFeaturesDir != "" {
+		cmd.Env = append(cmd.Env, snapdenv.EnvPreseedAppArmorFeaturesDir+"="+aaFeaturesDir)
 	}
 	cmd.Stderr = Stderr
 	cmd.Stdout = Stdout
@@ -784,7 +877,12 @@ func classicLikePreseed(chrootDir, label string, opts *ClassicOptions) error {
 		return err
 	}
 
-	if err := checkChroot(chrootDir); err != nil {
+	var aaFeaturesDir string
+	if opts != nil {
+		aaFeaturesDir = opts.AppArmorKernelFeaturesDir
+	}
+
+	if err := checkChroot(chrootDir, aaFeaturesDir); err != nil {
 		return fmt.Errorf("chroot verification failed: %w", err)
 	}
 
@@ -794,7 +892,7 @@ func classicLikePreseed(chrootDir, label string, opts *ClassicOptions) error {
 	// runPreseedMode/runUC20PreseedMode function that handles both classic
 	// and core20.
 	const reset = false
-	targetSnapd, cleanup, err := prepareClassicChroot(chrootDir, reset, label)
+	targetSnapd, cleanup, err := prepareClassicChroot(chrootDir, reset, label, aaFeaturesDir)
 	if err != nil {
 		return fmt.Errorf("cannot prepare chroot: %w", err)
 	}
@@ -802,7 +900,11 @@ func classicLikePreseed(chrootDir, label string, opts *ClassicOptions) error {
 
 	// executing inside the chroot
 	hybrid := label != ""
-	return runPreseedMode(chrootDir, targetSnapd, hybrid)
+	var chrootAaFeaturesDir string
+	if aaFeaturesDir != "" {
+		chrootAaFeaturesDir = chrootAppArmorFeaturesDir
+	}
+	return runPreseedMode(chrootDir, targetSnapd, hybrid, chrootAaFeaturesDir)
 }
 
 // Classic runs preseeding of a classic ubuntu system pointed by chrootDir.
@@ -839,7 +941,7 @@ func classicLikeReset(chrootDir, label string) error {
 	}
 
 	const reset = true
-	targetSnapd, cleanup, err := prepareClassicChroot(chrootDir, reset, label)
+	targetSnapd, cleanup, err := prepareClassicChroot(chrootDir, reset, label, "")
 	if err != nil {
 		return err
 	}
