@@ -8,7 +8,7 @@ parameters:
     schema:
       type: string
     example: system
-  - name: confdb-schema
+  - name: schema
     in: path
     required: true
     schema:

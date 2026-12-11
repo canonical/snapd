@@ -38,7 +38,6 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/gorilla/mux"
 	"gopkg.in/check.v1"
 
 	"github.com/snapcore/snapd/asserts"
@@ -621,26 +620,27 @@ func (s *daemonSuite) TestCommandAccessSane(c *check.C) {
 func (s *daemonSuite) TestAddRoutes(c *check.C) {
 	d := s.newTestDaemon(c)
 
-	expected := make([]string, len(api))
-	for i, v := range api {
-		if v.PathPrefix != "" {
-			expected[i] = v.PathPrefix
-			continue
+	for _, cmd := range api {
+		path := cmd.Path
+		if cmd.PathPrefix != "" {
+			path = cmd.PathPrefix + "heap"
 		}
-		expected[i] = v.Path
+		segments := strings.Split(path, "/")
+		for i, segment := range segments {
+			if strings.HasPrefix(segment, "{") {
+				segments[i] = "test"
+			}
+		}
+		req := httptest.NewRequest("GET", strings.Join(segments, "/"), nil)
+		handler, _ := d.router.Handler(req)
+		c.Check(handler, check.Equals, cmd, check.Commentf("route %q", path))
 	}
 
-	got := make([]string, 0, len(api))
-	c.Assert(d.router.Walk(func(route *mux.Route, router *mux.Router, ancestors []*mux.Route) error {
-		got = append(got, route.GetName())
-		return nil
-	}), check.IsNil)
-
-	c.Check(got, check.DeepEquals, expected) // this'll stop being true if routes are added that aren't commands (e.g. for the favicon)
-
-	// XXX: still waiting to know how to check d.router.NotFoundHandler has been set to NotFound
-	//      the old test relied on undefined behaviour:
-	//      c.Check(fmt.Sprintf("%p", d.router.NotFoundHandler), check.Equals, fmt.Sprintf("%p", NotFound))
+	req := httptest.NewRequest("GET", "/v2/not-an-endpoint", nil)
+	rec := httptest.NewRecorder()
+	d.router.ServeHTTP(rec, req)
+	c.Check(rec.Code, check.Equals, 404)
+	c.Check(rec.Body.String(), testutil.Contains, `"message":"not found"`)
 }
 
 type witnessAcceptListener struct {
@@ -1883,13 +1883,14 @@ func (s *daemonSuite) TestNoticesRequestCanceledOnStop(c *check.C) {
 	c.Assert(err, check.IsNil)
 
 	gotReqC := make(chan struct{})
-	d.router.Use(func(h http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			c.Assert(r.URL.String(), check.Equals, "/v2/notices?timeout=10s")
-			close(gotReqC)
-			h.ServeHTTP(w, r)
-		})
-	})
+	restore := testutil.Backup(&noticesCmd.GET)
+	defer restore()
+	get := noticesCmd.GET
+	noticesCmd.GET = func(cmd *Command, r *http.Request, user *auth.UserState) Response {
+		c.Assert(r.URL.String(), check.Equals, "/v2/notices?timeout=10s")
+		close(gotReqC)
+		return get(cmd, r, user)
+	}
 
 	c.Assert(d.Start(context.Background()), check.IsNil)
 

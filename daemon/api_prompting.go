@@ -27,6 +27,7 @@ import (
 	"strconv"
 
 	"github.com/snapcore/snapd/client"
+	"github.com/snapcore/snapd/httputil"
 	"github.com/snapcore/snapd/interfaces"
 	"github.com/snapcore/snapd/interfaces/prompting"
 	prompting_errors "github.com/snapcore/snapd/interfaces/prompting/errors"
@@ -490,8 +491,8 @@ func getPrompts(c *Command, r *http.Request, user *auth.UserState) Response {
 }
 
 func getPrompt(c *Command, r *http.Request, user *auth.UserState) Response {
-	vars := muxVars(r)
-	id := vars["id"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("id").
+	id := httputil.PathValue(r, "id")
 
 	userID, errorResp := getUserID(r)
 	if errorResp != nil {
@@ -518,8 +519,8 @@ func getPrompt(c *Command, r *http.Request, user *auth.UserState) Response {
 }
 
 func postPrompt(c *Command, r *http.Request, user *auth.UserState) Response {
-	vars := muxVars(r)
-	id := vars["id"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("id").
+	id := httputil.PathValue(r, "id")
 
 	userID, errorResp := getUserID(r)
 	if errorResp != nil {
@@ -643,8 +644,8 @@ func postRules(c *Command, r *http.Request, user *auth.UserState) Response {
 }
 
 func getRule(c *Command, r *http.Request, user *auth.UserState) Response {
-	vars := muxVars(r)
-	id := vars["id"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("id").
+	id := httputil.PathValue(r, "id")
 
 	userID, errorResp := getUserID(r)
 	if errorResp != nil {
@@ -669,8 +670,8 @@ func getRule(c *Command, r *http.Request, user *auth.UserState) Response {
 }
 
 func postRule(c *Command, r *http.Request, user *auth.UserState) Response {
-	vars := muxVars(r)
-	id := vars["id"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("id").
+	id := httputil.PathValue(r, "id")
 
 	userID, errorResp := getUserID(r)
 	if errorResp != nil {

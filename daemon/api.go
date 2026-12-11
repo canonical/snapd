@@ -25,8 +25,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gorilla/mux"
-
 	"github.com/snapcore/snapd/overlord/assertstate"
 	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/overlord/confdbstate"
@@ -176,8 +174,6 @@ func userFromRequest(st *state.State, req *http.Request) (*auth.UserState, error
 	user, err := auth.CheckMacaroon(st, macaroon, discharges)
 	return user, err
 }
-
-var muxVars = mux.Vars
 
 func storeFrom(d *Daemon) snapstate.StoreService {
 	st := d.overlord.State()

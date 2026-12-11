@@ -30,6 +30,7 @@ import (
 	"github.com/snapcore/snapd/asserts"
 	"github.com/snapcore/snapd/asserts/snapasserts"
 	"github.com/snapcore/snapd/client"
+	"github.com/snapcore/snapd/httputil"
 	"github.com/snapcore/snapd/overlord/assertstate"
 	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/overlord/snapstate"
@@ -168,9 +169,10 @@ func validationSetResultFromTracking(st *state.State, tr *assertstate.Validation
 }
 
 func getValidationSet(c *Command, r *http.Request, user *auth.UserState) Response {
-	vars := muxVars(r)
-	accountID := vars["account"]
-	name := vars["name"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("account").
+	accountID := httputil.PathValue(r, "account")
+	// TODO:GOVERSION:1.22: switch to r.PathValue("name").
+	name := httputil.PathValue(r, "name")
 
 	if !asserts.IsValidAccountID(accountID) {
 		return BadRequest("invalid account ID %q", accountID)
@@ -224,9 +226,10 @@ type validationSetApplyRequest struct {
 }
 
 func applyValidationSet(c *Command, r *http.Request, user *auth.UserState) Response {
-	vars := muxVars(r)
-	accountID := vars["account"]
-	name := vars["name"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("account").
+	accountID := httputil.PathValue(r, "account")
+	// TODO:GOVERSION:1.22: switch to r.PathValue("name").
+	name := httputil.PathValue(r, "name")
 
 	if !asserts.IsValidAccountID(accountID) {
 		return BadRequest("invalid account ID %q", accountID)

@@ -24,6 +24,7 @@ import (
 	"net/http"
 
 	"github.com/snapcore/snapd/client"
+	"github.com/snapcore/snapd/httputil"
 	"github.com/snapcore/snapd/jsonutil"
 	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/overlord/configstate"
@@ -49,8 +50,8 @@ var (
 var configureSnapChangeKind = swfeats.RegisterChangeKind("configure-snap")
 
 func getSnapConf(c *Command, r *http.Request, user *auth.UserState) Response {
-	vars := muxVars(r)
-	snapName := configstate.RemapSnapFromRequest(vars["name"])
+	// TODO:GOVERSION:1.22: switch to r.PathValue("name").
+	snapName := configstate.RemapSnapFromRequest(httputil.PathValue(r, "name"))
 
 	keys := strutil.CommaSeparatedList(r.URL.Query().Get("keys"))
 
@@ -149,8 +150,8 @@ func pruneExperimentalFlags(key string, val any) any {
 }
 
 func setSnapConf(c *Command, r *http.Request, user *auth.UserState) Response {
-	vars := muxVars(r)
-	snapName := configstate.RemapSnapFromRequest(vars["name"])
+	// TODO:GOVERSION:1.22: switch to r.PathValue("name").
+	snapName := configstate.RemapSnapFromRequest(httputil.PathValue(r, "name"))
 
 	var patchValues map[string]any
 	if err := jsonutil.DecodeWithNumber(r.Body, &patchValues); err != nil {

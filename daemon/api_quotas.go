@@ -24,6 +24,7 @@ import (
 	"sort"
 
 	"github.com/snapcore/snapd/client"
+	"github.com/snapcore/snapd/httputil"
 	"github.com/snapcore/snapd/jsonutil"
 	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/overlord/servicestate"
@@ -160,8 +161,8 @@ func getQuotaGroups(c *Command, r *http.Request, _ *auth.UserState) Response {
 
 // getQuotaGroupInfo returns details of a single quota Group.
 func getQuotaGroupInfo(c *Command, r *http.Request, _ *auth.UserState) Response {
-	vars := muxVars(r)
-	groupName := vars["group"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("group").
+	groupName := httputil.PathValue(r, "group")
 	if err := naming.ValidateQuotaGroup(groupName); err != nil {
 		return BadRequest(err.Error())
 	}

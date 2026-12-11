@@ -30,12 +30,12 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
-	"github.com/gorilla/mux"
 	"gopkg.in/tomb.v2"
 
 	"github.com/snapcore/snapd/dbusutil"
 	"github.com/snapcore/snapd/desktop/notification"
 	"github.com/snapcore/snapd/dirs"
+	"github.com/snapcore/snapd/httputil"
 	"github.com/snapcore/snapd/logger"
 	"github.com/snapcore/snapd/netutil"
 	"github.com/snapcore/snapd/osutil/sys"
@@ -48,7 +48,7 @@ type SessionAgent struct {
 	listener        net.Listener
 	serve           *http.Server
 	tomb            tomb.Tomb
-	router          *mux.Router
+	router          *httputil.ServeMux // TODO:GOVERSION:1.22: switch to *http.ServeMux.
 	notificationMgr notification.NotificationManager
 
 	idle        *idleTracker
@@ -235,12 +235,16 @@ func (s *SessionAgent) tryConnectSessionBus() (err error) {
 }
 
 func (s *SessionAgent) addRoutes() {
-	s.router = mux.NewRouter()
+	// TODO:GOVERSION:1.22: switch to http.NewServeMux() and register the not-found handler at "/".
+	s.router = httputil.NewServeMux(NotFound("not found"))
 	for _, c := range restApi {
 		c.s = s
-		s.router.Handle(c.Path, c).Name(c.Path)
+		path := c.Path
+		if path == "/" {
+			path = "/{$}"
+		}
+		s.router.Handle(path, c)
 	}
-	s.router.NotFoundHandler = NotFound("not found")
 }
 
 func (s *SessionAgent) Start() {

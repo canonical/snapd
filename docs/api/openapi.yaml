@@ -299,7 +299,7 @@ paths:
     $ref: './v2/paths/cohorts.yaml'
   /v2/confdb:
     $ref: './v2/paths/confdb-control.yaml'
-  /v2/confdb/{account}/{confdb-schema}/{view}:
+  /v2/confdb/{account}/{schema}/{view}:
     $ref: './v2/paths/confdb.yaml'
   /v2/connections:
     $ref: './v2/paths/connections.yaml'

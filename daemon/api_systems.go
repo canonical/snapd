@@ -34,6 +34,7 @@ import (
 	"github.com/snapcore/snapd/client"
 	"github.com/snapcore/snapd/gadget"
 	"github.com/snapcore/snapd/gadget/device"
+	"github.com/snapcore/snapd/httputil"
 	"github.com/snapcore/snapd/overlord/assertstate"
 	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/overlord/devicestate"
@@ -260,7 +261,8 @@ var (
 )
 
 func getSystemDetails(c *Command, r *http.Request, user *auth.UserState) Response {
-	wantedSystemLabel := muxVars(r)["label"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("label").
+	wantedSystemLabel := httputil.PathValue(r, "label")
 
 	deviceMgr := c.d.overlord.DeviceManager()
 
@@ -362,7 +364,8 @@ func postSystemsActionForm(c *Command, r *http.Request, contentTypeParams map[st
 
 func postSystemsActionJSON(c *Command, r *http.Request) Response {
 	var req systemActionRequest
-	systemLabel := muxVars(r)["label"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("label").
+	systemLabel := httputil.PathValue(r, "label")
 
 	decoder := json.NewDecoder(r.Body)
 	if err := decoder.Decode(&req); err != nil {

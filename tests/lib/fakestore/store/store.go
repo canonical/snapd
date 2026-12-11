@@ -38,11 +38,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorilla/mux"
-
 	"github.com/snapcore/snapd/asserts"
 	"github.com/snapcore/snapd/asserts/sysdb"
 	"github.com/snapcore/snapd/asserts/systestkeys"
+	"github.com/snapcore/snapd/httputil"
 	"github.com/snapcore/snapd/logger"
 	"github.com/snapcore/snapd/snap"
 	"github.com/snapcore/snapd/snap/snapfile"
@@ -125,7 +124,8 @@ func logRangeHeader(next http.Handler) http.Handler {
 
 // NewStore creates a new store server serving snaps from the given top directory and assertions from topDir/asserts. If assertFallback is true missing assertions are looked up in the main online store.
 func NewStore(topDir, addr string, assertFallback bool) *Store {
-	r := mux.NewRouter()
+	// TODO:GOVERSION:1.22: switch to http.NewServeMux() and register the not-found handler at "/".
+	r := httputil.NewServeMux(http.NotFoundHandler())
 
 	var sto *store.Store
 	if assertFallback {
@@ -152,32 +152,47 @@ func NewStore(topDir, addr string, assertFallback bool) *Store {
 		endpointStats: make(map[string]uint64),
 	}
 
-	r.Use(logit)
-	r.Use(store.countRequests)
-	r.Use(store.applyKillAfter)
+	// Apply middleware only to matched routes with an allowed method, as before.
+	handle := func(pattern string, handler http.Handler, methods ...string) {
+		handler = logit(store.countRequests(store.applyKillAfter(handler)))
+		r.HandleFunc(pattern, func(w http.ResponseWriter, req *http.Request) {
+			if len(methods) > 0 {
+				allowed := false
+				for _, method := range methods {
+					if req.Method == method {
+						allowed = true
+						break
+					}
+				}
+				if !allowed {
+					w.WriteHeader(405)
+					return
+				}
+			}
+			handler.ServeHTTP(w, req)
+		})
+	}
 
-	r.HandleFunc("/", rootEndpoint)
-	r.HandleFunc("/api/v1/snaps/search", store.searchEndpoint)
-	r.HandleFunc("/api/v1/snaps/details/{name}", store.detailsEndpoint).Methods("GET")
-	r.HandleFunc("/api/v1/snaps/metadata", store.bulkEndpoint).Methods("POST")
+	handle("/{$}", http.HandlerFunc(rootEndpoint))
+	handle("/api/v1/snaps/search", http.HandlerFunc(store.searchEndpoint))
+	handle("/api/v1/snaps/details/{name}", http.HandlerFunc(store.detailsEndpoint), "GET")
+	handle("/api/v1/snaps/metadata", http.HandlerFunc(store.bulkEndpoint), "POST")
 
 	fileServer := http.StripPrefix("/download/", http.FileServer(http.Dir(topDir)))
-	dr := r.PathPrefix("/download/").Subrouter()
-	dr.Use(logRangeHeader)
-	dr.PathPrefix("/").HandlerFunc(fileServer.ServeHTTP).Methods("GET")
+	handle("/download/", logRangeHeader(fileServer), "GET")
 
-	r.HandleFunc("/api/v1/snaps/auth/nonces", store.nonceEndpoint)
-	r.HandleFunc("/api/v1/snaps/auth/sessions", store.sessionEndpoint)
+	handle("/api/v1/snaps/auth/nonces", http.HandlerFunc(store.nonceEndpoint))
+	handle("/api/v1/snaps/auth/sessions", http.HandlerFunc(store.sessionEndpoint))
 
 	// v2
 	// TODO: use path vars for assertion type
-	r.PathPrefix("/v2/assertions/").HandlerFunc(store.assertionsEndpoint).Methods("GET")
-	r.HandleFunc("/v2/snaps/refresh", store.snapActionEndpoint)
+	handle("/v2/assertions/", http.HandlerFunc(store.assertionsEndpoint), "GET")
+	handle("/v2/snaps/refresh", http.HandlerFunc(store.snapActionEndpoint))
 
 	// TODO use path vars for brand and repair IDs
-	r.PathPrefix("/v2/repairs/").HandlerFunc(store.repairsEndpoint).Methods("GET")
+	handle("/v2/repairs/", http.HandlerFunc(store.repairsEndpoint), "GET")
 
-	r.HandleFunc("/debug", store.debugEndpoint).Methods("GET", "POST")
+	handle("/debug", http.HandlerFunc(store.debugEndpoint), "GET", "POST")
 
 	return store
 }
@@ -686,7 +701,8 @@ func (s *Store) repairsEndpoint(w http.ResponseWriter, req *http.Request) {
 }
 
 func (s *Store) detailsEndpoint(w http.ResponseWriter, req *http.Request) {
-	pkg := mux.Vars(req)["name"]
+	// TODO:GOVERSION:1.22: switch to req.PathValue("name").
+	pkg := httputil.PathValue(req, "name")
 
 	bs, err := s.collectAssertions()
 	if err != nil {

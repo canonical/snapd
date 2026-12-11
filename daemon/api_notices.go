@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/snapcore/snapd/dirs"
+	"github.com/snapcore/snapd/httputil"
 	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/overlord/state"
 	"github.com/snapcore/snapd/snap/naming"
@@ -367,7 +368,8 @@ func getNotice(c *Command, r *http.Request, user *auth.UserState) Response {
 	if err != nil {
 		return Forbidden("cannot determine UID of request, so cannot retrieve notice")
 	}
-	noticeID := muxVars(r)["id"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("id").
+	noticeID := httputil.PathValue(r, "id")
 	noticeMgr := c.d.overlord.NoticeManager()
 	notice := noticeMgr.Notice(noticeID)
 	if notice == nil {

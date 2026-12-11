@@ -30,6 +30,7 @@ import (
 	"strings"
 
 	"github.com/snapcore/snapd/client"
+	"github.com/snapcore/snapd/httputil"
 	"github.com/snapcore/snapd/i18n"
 	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/overlord/snapshotstate"
@@ -189,8 +190,8 @@ func getSnapshotExport(c *Command, r *http.Request, user *auth.UserState) Respon
 	st.Lock()
 	defer st.Unlock()
 
-	vars := muxVars(r)
-	sid := vars["id"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("id").
+	sid := httputil.PathValue(r, "id")
 	setID, err := strconv.ParseUint(sid, 10, 64)
 	if err != nil {
 		return BadRequest("'id' must be a positive base 10 number; got %q", sid)

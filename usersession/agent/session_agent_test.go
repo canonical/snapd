@@ -123,6 +123,30 @@ func (s *sessionAgentSuite) TestDying(c *C) {
 	}
 }
 
+func (s *sessionAgentSuite) TestRoutes(c *C) {
+	agent, err := agent.New()
+	c.Assert(err, IsNil)
+	agent.Start()
+	defer func() { c.Check(agent.Stop(), IsNil) }()
+
+	for _, tc := range []struct {
+		path   string
+		status int
+	}{
+		{"/", 405},
+		{"/unknown", 404},
+		{"/v1/session-info", 200},
+		{"/v1/session-info/", 404},
+		{"/v1/session-info/extra", 404},
+	} {
+		response, err := s.client.Get("http://localhost" + tc.path)
+		c.Assert(err, IsNil)
+		c.Check(response.StatusCode, Equals, tc.status, Commentf("path %q", tc.path))
+		c.Check(response.Header.Get("Content-Type"), Equals, "application/json")
+		response.Body.Close()
+	}
+}
+
 func (s *sessionAgentSuite) TestExitOnIdle(c *C) {
 	agent, err := agent.New()
 	c.Assert(err, IsNil)

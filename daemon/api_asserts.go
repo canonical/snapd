@@ -27,6 +27,7 @@ import (
 	"strconv"
 
 	"github.com/snapcore/snapd/asserts"
+	"github.com/snapcore/snapd/httputil"
 	"github.com/snapcore/snapd/overlord/assertstate"
 	"github.com/snapcore/snapd/overlord/auth"
 )
@@ -143,7 +144,8 @@ func assertsFindManyInState(c *Command, at *asserts.AssertionType, headers map[s
 }
 
 func assertsFindMany(c *Command, r *http.Request, user *auth.UserState) Response {
-	assertTypeName := muxVars(r)["assertType"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("assertType").
+	assertTypeName := httputil.PathValue(r, "assertType")
 	assertType := asserts.Type(assertTypeName)
 	if assertType == nil {
 		return BadRequest("invalid assert type: %q", assertTypeName)

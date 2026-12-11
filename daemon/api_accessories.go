@@ -22,6 +22,7 @@ package daemon
 import (
 	"net/http"
 
+	"github.com/snapcore/snapd/httputil"
 	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/overlord/hookstate/ctlcmd"
 )
@@ -40,7 +41,8 @@ var allowedAccessoriesChanges = map[string]bool{
 }
 
 func getAccessoriesChange(c *Command, r *http.Request, user *auth.UserState) Response {
-	chID := muxVars(r)["id"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("id").
+	chID := httputil.PathValue(r, "id")
 	state := c.d.overlord.State()
 	state.Lock()
 	defer state.Unlock()

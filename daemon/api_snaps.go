@@ -26,11 +26,13 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/snapcore/snapd/asserts/snapasserts"
 	"github.com/snapcore/snapd/client"
+	"github.com/snapcore/snapd/httputil"
 	"github.com/snapcore/snapd/i18n"
 	"github.com/snapcore/snapd/logger"
 	"github.com/snapcore/snapd/overlord/assertstate"
@@ -104,8 +106,8 @@ var (
 )
 
 func getSnapInfo(c *Command, r *http.Request, user *auth.UserState) Response {
-	vars := muxVars(r)
-	name := vars["name"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("name").
+	name := httputil.PathValue(r, "name")
 
 	st := c.d.overlord.State()
 	about, err := localSnapInfo(st, name)
@@ -128,15 +130,7 @@ func injectSnapIconURL(result *client.Snap) *client.Snap {
 	if result.Icon == "" || strings.HasPrefix(result.Icon, "http") {
 		return result
 	}
-	result.Icon = ""
-
-	route := snapIconCmd.d.router.Get(snapIconCmd.Path)
-	if route != nil {
-		url, err := route.URL("name", result.Name)
-		if err == nil {
-			result.Icon = url.String()
-		}
-	}
+	result.Icon = "/v2/icons/" + url.PathEscape(result.Name) + "/icon"
 
 	return result
 }
@@ -182,8 +176,8 @@ func postSnap(c *Command, r *http.Request, user *auth.UserState) Response {
 		inst.userID = user.ID
 	}
 
-	vars := muxVars(r)
-	inst.Snaps = []naming.InstanceName{naming.InstanceName(vars["name"])}
+	// TODO:GOVERSION:1.22: switch to r.PathValue("name").
+	inst.Snaps = []naming.InstanceName{naming.InstanceName(httputil.PathValue(r, "name"))}
 
 	if len(inst.CompsRaw) > 0 {
 		// must be a string slice for /v2/snaps/<snap>

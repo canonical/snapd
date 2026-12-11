@@ -23,6 +23,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/snapcore/snapd/httputil"
 	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/overlord/snapstate"
 	"github.com/snapcore/snapd/overlord/state"
@@ -39,8 +40,8 @@ var (
 )
 
 func snapIconGet(c *Command, r *http.Request, user *auth.UserState) Response {
-	vars := muxVars(r)
-	name := vars["name"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("name").
+	name := httputil.PathValue(r, "name")
 
 	return iconGet(c.d.overlord.State(), naming.InstanceName(name))
 }

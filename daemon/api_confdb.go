@@ -28,6 +28,7 @@ import (
 
 	"github.com/snapcore/snapd/confdb"
 	"github.com/snapcore/snapd/features"
+	"github.com/snapcore/snapd/httputil"
 	"github.com/snapcore/snapd/overlord/assertstate"
 	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/overlord/confdbstate"
@@ -39,7 +40,7 @@ import (
 
 var (
 	confdbCmd = &Command{
-		Path:        "/v2/confdb/{account}/{confdb-schema}/{view}",
+		Path:        "/v2/confdb/{account}/{schema}/{view}",
 		GET:         getView,
 		PUT:         setView,
 		ReadAccess:  authenticatedAccess{Polkit: polkitActionManage},
@@ -62,8 +63,12 @@ func getView(c *Command, r *http.Request, _ *auth.UserState) Response {
 		return err
 	}
 
-	vars := muxVars(r)
-	account, schemaName, viewName := vars["account"], vars["confdb-schema"], vars["view"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("account").
+	account := httputil.PathValue(r, "account")
+	// TODO:GOVERSION:1.22: switch to r.PathValue("schema").
+	schemaName := httputil.PathValue(r, "schema")
+	// TODO:GOVERSION:1.22: switch to r.PathValue("view").
+	viewName := httputil.PathValue(r, "view")
 	query := r.URL.Query()
 
 	var keys []string
@@ -124,8 +129,12 @@ func setView(c *Command, r *http.Request, _ *auth.UserState) Response {
 		return err
 	}
 
-	vars := muxVars(r)
-	account, schemaName, viewName := vars["account"], vars["confdb-schema"], vars["view"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("account").
+	account := httputil.PathValue(r, "account")
+	// TODO:GOVERSION:1.22: switch to r.PathValue("schema").
+	schemaName := httputil.PathValue(r, "schema")
+	// TODO:GOVERSION:1.22: switch to r.PathValue("view").
+	viewName := httputil.PathValue(r, "view")
 
 	type setAction struct {
 		Values  map[string]any `json:"values"`

@@ -35,13 +35,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorilla/mux"
 	"gopkg.in/tomb.v2"
 
 	"github.com/snapcore/snapd/asserts"
 	"github.com/snapcore/snapd/boot"
 	"github.com/snapcore/snapd/client"
 	"github.com/snapcore/snapd/dirs"
+	"github.com/snapcore/snapd/httputil"
 	"github.com/snapcore/snapd/logger"
 	"github.com/snapcore/snapd/netutil"
 	"github.com/snapcore/snapd/osutil"
@@ -81,7 +81,7 @@ type Daemon struct {
 	connTracker     *connTracker
 	serve           *http.Server
 	tomb            tomb.Tomb
-	router          *mux.Router
+	router          *httputil.ServeMux // TODO:GOVERSION:1.22: switch to *http.ServeMux.
 	standbyOpinions *standby.StandbyOpinions
 
 	// set to what kind of restart was requested (if any)
@@ -449,20 +449,19 @@ func (d *Daemon) SetDegradedMode(err error) {
 }
 
 func (d *Daemon) addRoutes() {
-	d.router = mux.NewRouter()
+	// TODO:GOVERSION:1.22: switch to http.NewServeMux() and register the not-found handler at "/".
+	d.router = httputil.NewServeMux(NotFound("not found"))
 
 	for _, c := range api {
 		c.d = d
-		if c.PathPrefix == "" {
-			d.router.Handle(c.Path, c).Name(c.Path)
-		} else {
-			d.router.PathPrefix(c.PathPrefix).Handler(c).Name(c.PathPrefix)
+		path := c.Path
+		if c.PathPrefix != "" {
+			path = c.PathPrefix
+		} else if path == "/" {
+			path = "/{$}"
 		}
+		d.router.Handle(path, c)
 	}
-
-	// also maybe add a /favicon.ico handler...
-
-	d.router.NotFoundHandler = NotFound("not found")
 }
 
 var (

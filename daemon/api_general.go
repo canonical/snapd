@@ -32,6 +32,7 @@ import (
 	"github.com/snapcore/snapd/client"
 	"github.com/snapcore/snapd/dirs"
 	"github.com/snapcore/snapd/features"
+	"github.com/snapcore/snapd/httputil"
 	"github.com/snapcore/snapd/interfaces"
 	"github.com/snapcore/snapd/logger"
 	"github.com/snapcore/snapd/osutil"
@@ -300,7 +301,8 @@ func sandboxFeatures(backends []interfaces.SecurityBackend) map[string][]string 
 }
 
 func getChange(c *Command, r *http.Request, user *auth.UserState) Response {
-	chID := muxVars(r)["id"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("id").
+	chID := httputil.PathValue(r, "id")
 	state := c.d.overlord.State()
 	state.Lock()
 	defer state.Unlock()
@@ -372,7 +374,8 @@ func getChanges(c *Command, r *http.Request, user *auth.UserState) Response {
 }
 
 func abortChange(c *Command, r *http.Request, user *auth.UserState) Response {
-	chID := muxVars(r)["id"]
+	// TODO:GOVERSION:1.22: switch to r.PathValue("id").
+	chID := httputil.PathValue(r, "id")
 	state := c.d.overlord.State()
 	state.Lock()
 	defer state.Unlock()

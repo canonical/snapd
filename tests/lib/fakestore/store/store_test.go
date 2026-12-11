@@ -1429,6 +1429,31 @@ func (s *storeTestSuite) TestDebugEndpointMethodNotAllowed(c *C) {
 	c.Assert(resp.StatusCode, Equals, 405)
 }
 
+func (s *storeTestSuite) TestRoutes(c *C) {
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{
+		{"GET", "/", 418},
+		{"GET", "/unknown", 404},
+		{"GET", "/debug/extra", 404},
+		{"GET", "/api/v1/snaps/details/", 404},
+		{"GET", "/api/v1/snaps/details/foo/extra", 404},
+		{"GET", "/api/v1/snaps/metadata", 405},
+		{"HEAD", "/api/v1/snaps/details/foo", 405},
+		{"POST", "/download/foo.snap", 405},
+		{"POST", "/v2/assertions/snap-declaration", 405},
+		{"GET", "/v2/assertions-other/snap-declaration", 404},
+	} {
+		req, err := http.NewRequest(tc.method, s.store.URL()+tc.path, nil)
+		c.Assert(err, IsNil)
+		resp, err := s.client.Do(req)
+		c.Assert(err, IsNil)
+		c.Check(resp.StatusCode, Equals, tc.status, Commentf("%s %s", tc.method, tc.path))
+		resp.Body.Close()
+	}
+}
+
 func (s *storeTestSuite) TestDebugActionReset(c *C) {
 	resp, err := s.StorePostJSON("/debug", []byte(`{
 		"action": "kill-request",
