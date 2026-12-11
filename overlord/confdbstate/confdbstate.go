@@ -382,8 +382,7 @@ func WriteConfdbFromSnap(hookCtx *hookstate.Context, view *confdb.View, values m
 	if IsConfdbHookCtx(hookCtx) {
 		// running in the context of a transaction, so if the referenced confdb schema
 		// doesn't match that tx, we only allow the caller to read through the other confdb schema
-		t, _ := hookCtx.Task()
-		tx, _, saveTxChanges, err := GetStoredTransaction(t)
+		tx, err := contextTransaction(hookCtx)
 		if err != nil {
 			return fmt.Errorf("cannot write confdb view %s: cannot get transaction: %v", view.ID(), err)
 		}
@@ -392,13 +391,12 @@ func WriteConfdbFromSnap(hookCtx *hookstate.Context, view *confdb.View, values m
 			return fmt.Errorf("cannot write confdb view %s: ongoing transaction for %s/%s", view.ID(), tx.ConfdbAccount, tx.ConfdbName)
 		}
 
-		// update the commit task to save transaction changes made by the hook
-		hookCtx.OnDone(func() error {
-			saveTxChanges()
-			return nil
-		})
-
-		return setViaView(tx, view, values)
+		tx.Checkpoint()
+		if err := setViaView(tx, view, values); err != nil {
+			tx.Restore()
+			return err
+		}
+		return nil
 	}
 
 	var timeout *time.Duration
@@ -719,6 +717,47 @@ func GetStoredTransaction(t *state.Task) (tx *Transaction, txTask *state.Task, s
 	return tx, ct, saveTxChanges, nil
 }
 
+type contextTransactionKey struct{}
+
+// contextTransaction returns the transaction shared by a confdb hook, reading
+// it from the hook context cache or from the task's data.
+func contextTransaction(ctx *hookstate.Context) (*Transaction, error) {
+	if tx, ok := ctx.Cached(contextTransactionKey{}).(*Transaction); ok {
+		return tx, nil
+	}
+
+	t, _ := ctx.Task()
+	tx, _, saveChanges, err := GetStoredTransaction(t)
+	if err != nil {
+		return nil, err
+	}
+	ctx.Cache(contextTransactionKey{}, tx)
+
+	// persist the transaction when the hook finishes
+	ctx.OnDone(func() error {
+		saveChanges()
+		return nil
+	})
+	return tx, nil
+}
+
+// AbortTransactionFromSnap immediately persists a hook's rejection and updates its
+// pending transaction. The caller must lock the context.
+func AbortTransactionFromSnap(ctx *hookstate.Context, reason string) error {
+	t, _ := ctx.Task()
+	tx, txTask, _, err := GetStoredTransaction(t)
+	if err != nil {
+		return err
+	}
+
+	if cached, ok := ctx.Cached(contextTransactionKey{}).(*Transaction); ok {
+		tx = cached
+	}
+	tx.Abort(ctx.InstanceName().String(), reason)
+	txTask.Set("confdb-transaction", tx)
+	return nil
+}
+
 // IsConfdbHookCtx returns whether the hook context belongs to a confdb hook.
 func IsConfdbHookCtx(ctx *hookstate.Context) bool {
 	return !ctx.IsEphemeral() && IsConfdbHookname(ctx.HookName())
@@ -758,8 +797,7 @@ func ReadConfdbFromSnap(hookCtx *hookstate.Context, view *confdb.View, paths []s
 	if IsConfdbHookCtx(hookCtx) {
 		// running in the context of a transaction, so if the referenced confdb
 		// doesn't match that tx, we only allow the caller to read the other confdb
-		t, _ := hookCtx.Task()
-		tx, _, _, err := GetStoredTransaction(t)
+		tx, err := contextTransaction(hookCtx)
 		if err != nil {
 			return nil, fmt.Errorf("cannot read confdb view %s: cannot get transaction: %v", view.ID(), err)
 		}

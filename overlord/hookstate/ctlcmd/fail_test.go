@@ -20,51 +20,38 @@
 package ctlcmd_test
 
 import (
+	"errors"
+
 	. "gopkg.in/check.v1"
 
 	"github.com/snapcore/snapd/i18n"
-	"github.com/snapcore/snapd/overlord/confdbstate"
 	"github.com/snapcore/snapd/overlord/hookstate"
 	"github.com/snapcore/snapd/overlord/hookstate/ctlcmd"
 	"github.com/snapcore/snapd/snap"
 )
 
-func (s *confdbSuite) TestFailAbortsConfdbTransaction(c *C) {
+func (s *confdbSuite) TestFailAbortsTransaction(c *C) {
 	s.state.Lock()
-	chg := s.state.NewChange("test", "")
-	commitTask := s.state.NewTask("commit-confdb-tx", "")
-	chg.AddTask(commitTask)
-	tx, err := confdbstate.NewTransaction(s.state, "my-acc", "my-reg")
-	c.Assert(err, IsNil)
-
-	err = tx.Set(parsePath(c, "foo"), "bar")
-	c.Assert(err, IsNil)
-
-	commitTask.Set("confdb-transaction", tx)
-
-	task := s.state.NewTask("run-hook", "")
-	chg.AddTask(task)
-	setup := &hookstate.HookSetup{Snap: "test-snap", Revision: snap.R(1), Hook: "change-view-plug"}
-	task.Set("tx-task", commitTask.ID())
+	task := s.state.NewTask("run-hook", "my test task")
 	s.state.Unlock()
-
-	mockContext, err := hookstate.NewContext(task, s.state, setup, s.mockHandler, "")
+	setup := &hookstate.HookSetup{Snap: "test-snap", Revision: snap.R(1), Hook: "change-view-plug"}
+	ctx, err := hookstate.NewContext(task, s.state, setup, s.mockHandler, "")
 	c.Assert(err, IsNil)
 
-	stdout, stderr, _, err := ctlcmd.Run(mockContext, []string{"fail", "don't like changes"}, 0, nil)
+	calls := 0
+	restore := ctlcmd.MockConfdbstateAbortTransactionFromSnap(func(gotCtx *hookstate.Context, reason string) error {
+		calls++
+		c.Check(gotCtx, Equals, ctx)
+		c.Check(reason, Equals, "don't like changes")
+		return nil
+	})
+	defer restore()
+
+	stdout, stderr, _, err := ctlcmd.Run(ctx, []string{"fail", "don't like changes"}, 0, nil)
 	c.Assert(err, IsNil)
 	c.Check(stdout, IsNil)
 	c.Check(stderr, IsNil)
-
-	tx = nil
-	s.state.Lock()
-	err = commitTask.Get("confdb-transaction", &tx)
-	s.state.Unlock()
-	c.Assert(err, IsNil)
-
-	snap, reason := tx.AbortInfo()
-	c.Assert(reason, Equals, "don't like changes")
-	c.Assert(snap, Equals, "test-snap")
+	c.Check(calls, Equals, 1)
 }
 
 func (s *confdbSuite) TestFailErrors(c *C) {
@@ -114,9 +101,15 @@ func (s *confdbSuite) TestFailErrors(c *C) {
 	s.mockContext, err = hookstate.NewContext(task, s.state, setup, s.mockHandler, "")
 	c.Assert(err, IsNil)
 
+	restore := ctlcmd.MockConfdbstateAbortTransactionFromSnap(func(ctx *hookstate.Context, reason string) error {
+		c.Check(ctx, Equals, s.mockContext)
+		c.Check(reason, Equals, "reason")
+		return errors.New("abort error")
+	})
+	defer restore()
+
 	stdout, stderr, _, err = ctlcmd.Run(s.mockContext, []string{"fail", "reason"}, 0, nil)
-	// this shouldn't happen but check we handle it well anyway
-	c.Assert(err, ErrorMatches, i18n.G("internal error: cannot get confdb transaction to fail: no state entry for key \"tx-task\""))
+	c.Assert(err, ErrorMatches, i18n.G("internal error: cannot get confdb transaction to fail: abort error"))
 	c.Check(stdout, IsNil)
 	c.Check(stderr, IsNil)
 }

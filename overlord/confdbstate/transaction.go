@@ -43,6 +43,7 @@ type Transaction struct {
 	modified   confdb.JSONDatabag
 	operations []operation
 	appliedOps int
+	checkpoint int
 
 	abortingSnap string
 	abortReason  string
@@ -289,6 +290,26 @@ func (t *Transaction) UnmarshalJSON(data []byte) error {
 	t.abortReason = mt.AbortReason
 
 	return nil
+}
+
+// Checkpoint record the current op count such that RestoreCheckpoint can
+// discard any writes that come after it.
+func (t *Transaction) Checkpoint() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.checkpoint = len(t.operations)
+}
+
+// Restore discards anything written after the most recent Checkpoint call,
+// assuming no Reset or Commit was called since.
+func (t *Transaction) Restore() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	t.operations = t.operations[:t.checkpoint]
+	// Validation can apply discarded operations to the working databag, so rebuild it on the next read.
+	t.modified = nil
+	t.appliedOps = 0
 }
 
 // Set sets a value in the transaction's databag. The change isn't persisted
