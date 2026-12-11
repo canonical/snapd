@@ -1,7 +1,7 @@
 name: Tests
 on:
   pull_request:
-    branches: [ "master", "seed-a-b-boot", "fips", "release/**", "core-snap-security-release/**", "prepare-release-*", "hotfix/**" ]
+    branches: [ "master", "seed-a-b-boot", "release/**", "core-snap-security-release/**", "prepare-release-*", "hotfix/**" ]
   push:
     branches: [ "release/**", "core-snap-security-release/**", "prepare-release-*" ]
 
@@ -57,9 +57,9 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           REF: ${{ github.ref }}
         run: |
-          if [[ "$BASE_REF" == fips || "$REF" == refs/heads/fips ]]; then
-            # only FIPS builds are possible on the fips branch, snapcraft.yaml
-            # assumes the required FIPS libraries are available
+          if [[ "$BASE_REF" == release/*-fips || "$REF" == refs/heads/release/*-fips ]]; then
+            # the versioned FIPS release branch already has the FIPS recipe
+            # as snapcraft.yaml, so a default build would not be a default snap
             echo 'toolchains=["FIPS"]' >> "$GITHUB_OUTPUT"
           else
             # whereas on other branches, the workflow can make the necessary
@@ -97,9 +97,11 @@ jobs:
             variant: pristine
 
   ubuntu-image-build-not-required:
+    if: ${{ !endsWith(github.base_ref, '-fips') && !endsWith(github.ref, '-fips') }}
     uses: ./.github/workflows/ubuntu-image-build.yaml
 
   package-builds:
+    if: ${{ !endsWith(github.base_ref, '-fips') && !endsWith(github.ref, '-fips') }}
     uses: ./.github/workflows/package-builds.yaml
     secrets: inherit
 
@@ -519,7 +521,7 @@ jobs:
   spread-fundamental:
     uses: ./.github/workflows/spread-tests.yaml
     needs: [unit-tests, unit-tests-c, snap-builds, read-systems]
-    if: github.base_ref != 'fips' && contains(needs.read-systems.outputs.fundamental-systems, 'systems')
+    if: ${{ !endsWith(github.base_ref, '-fips') && !endsWith(github.ref, '-fips') && contains(needs.read-systems.outputs.fundamental-systems, 'systems') }}
     name: "spread ${{ matrix.group }}"
     secrets: inherit
     with:
@@ -547,8 +549,7 @@ jobs:
     uses: ./.github/workflows/spread-tests.yaml
     needs: [unit-tests, unit-tests-c, snap-builds, read-systems]
     if: |
-      github.event_name == 'pull_request' &&
-      github.base_ref == 'fips' &&
+      (startsWith(github.base_ref, 'release/') || startsWith(github.ref, 'refs/heads/release/')) &&
       contains(needs.read-systems.outputs.fips-systems, 'systems')
     name: "spread ${{ matrix.group }}"
     secrets: inherit
@@ -574,7 +575,7 @@ jobs:
       needs.read-systems.result == 'success' &&
       ( needs.spread-fundamental.result == 'success' || needs.spread-fundamental.result == 'skipped' ) &&
       github.event_name == 'pull_request' && 
-      github.base_ref != 'fips' &&
+      !endsWith(github.base_ref, '-fips') &&
       !contains(github.base_ref, 'release') && 
       !contains(github.event.pull_request.labels.*.name, 'cross-distro') && 
       contains(needs.read-systems.outputs.non-fundamental-systems, 'systems')
@@ -606,7 +607,8 @@ jobs:
   spread-not-fundamental-not-pr:
     uses: ./.github/workflows/spread-tests.yaml
     if: |
-      github.base_ref != 'fips' &&
+      !endsWith(github.base_ref, '-fips') &&
+      !endsWith(github.ref, '-fips') &&
       contains(needs.read-systems.outputs.non-fundamental-systems, 'systems') &&
       ( 
         github.event_name != 'pull_request' || 
@@ -641,7 +643,7 @@ jobs:
   spread-nested:
     uses: ./.github/workflows/spread-tests.yaml
     needs: [unit-tests, unit-tests-c, snap-builds, read-systems]
-    if: github.base_ref != 'fips' && contains(needs.read-systems.outputs.nested-systems, 'systems')
+    if: ${{ !endsWith(github.base_ref, '-fips') && !endsWith(github.ref, '-fips') && contains(needs.read-systems.outputs.nested-systems, 'systems') }}
     name: "spread ${{ matrix.group }}"
     secrets: inherit
     with:
