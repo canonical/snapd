@@ -127,7 +127,7 @@ func (s *transactionTestSuite) TestCommitPreservesPruningBoundaries(c *C) {
 	c.Assert(err, IsNil)
 	err = view.Unset(tx, "users[0].name", nil)
 	c.Assert(err, IsNil)
-	err = view.Set(tx, "users[0].name", "updated")
+	err = view.Set(tx, "users[0].name", "updated", nil)
 	c.Assert(err, IsNil)
 
 	users, err := tx.Get(parsePath(c, "users"), nil)
@@ -179,13 +179,31 @@ func (s *transactionTestSuite) TestResolveReadsUncommitted(c *C) {
 	})
 	c.Assert(err, IsNil)
 
-	paths, err := tx.Resolve(
+	paths, err := tx.ResolveRemoval(
 		parsePath(c, "items.{item}[.kind={kind}].value"),
 		map[string]any{"kind": "remove"},
 	)
 	c.Assert(err, IsNil)
 	c.Assert(paths, HasLen, 1)
 	c.Assert(confdb.JoinAccessors(paths[0]), Equals, "items.first.value")
+
+	for _, skipMissing := range []bool{false, true} {
+		resolve := tx.ResolveWrite
+		if skipMissing {
+			resolve = tx.ResolveRemoval
+		}
+		paths, err := resolve(
+			parsePath(c, "items.{item}[.kind={kind}].missing"),
+			map[string]any{"kind": "remove"},
+		)
+		c.Assert(err, IsNil)
+		if skipMissing {
+			c.Check(paths, HasLen, 0)
+		} else {
+			c.Assert(paths, HasLen, 1)
+			c.Check(confdb.JoinAccessors(paths[0]), Equals, "items.first.missing")
+		}
+	}
 }
 
 type failingSchema struct {
@@ -595,7 +613,10 @@ func (s *transactionTestSuite) TestAbortPreventsReadsAndWrites(c *C) {
 	_, err = tx.Get(parsePath(c, "foo"), nil)
 	c.Assert(err, ErrorMatches, "cannot read from aborted transaction")
 
-	_, err = tx.Resolve(parsePath(c, "foo"), nil)
+	_, err = tx.ResolveRemoval(parsePath(c, "foo"), nil)
+	c.Assert(err, ErrorMatches, "cannot read from aborted transaction")
+
+	_, err = tx.ResolveWrite(parsePath(c, "foo"), nil)
 	c.Assert(err, ErrorMatches, "cannot read from aborted transaction")
 
 	_, err = tx.Data()
