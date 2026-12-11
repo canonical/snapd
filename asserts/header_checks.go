@@ -307,12 +307,13 @@ func CheckRevision(assert AssertionBase, name string) (int, error) {
 	return checkSnapRevisionWhat(assert.headers, name, "header")
 }
 
-// CheckIntegrity checks and returns the optional integrity header using the
-// same format and validation rules as snap-revision and
-// snap-resource-revision assertions. It returns nil, nil if the header is
-// absent or an empty list. It does not verify the artifact's contents.
-func CheckIntegrity(assert AssertionBase) ([]IntegrityData, error) {
-	return checkSnapIntegrity(assert.headers)
+// CheckIntegrity checks and returns the named optional integrity header using
+// the same format and validation rules as the snap-integrity header of
+// snap-revision and the resource-integrity header of snap-resource-revision
+// assertions. It returns nil, nil if the header is absent or an empty list.
+// It does not verify the artifact's contents.
+func CheckIntegrity(assert AssertionBase, name string) ([]IntegrityData, error) {
+	return checkSnapIntegrity(assert.headers, name)
 }
 
 // CheckNotEmptyString checks that the named header is a non-empty string.

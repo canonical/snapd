@@ -49,7 +49,7 @@ func (s *headerChecksSuite) TestCheckRevision(c *C) {
 
 func (s *headerChecksSuite) TestCheckIntegrity(c *C) {
 	assert := asserts.NewAssertionBase(map[string]any{
-		"integrity": []any{map[string]any{
+		"snap-integrity": []any{map[string]any{
 			"type":            "dm-verity",
 			"digest":          hexSHA256,
 			"version":         "1",
@@ -60,7 +60,7 @@ func (s *headerChecksSuite) TestCheckIntegrity(c *C) {
 		}},
 	})
 
-	integrity, err := asserts.CheckIntegrity(assert)
+	integrity, err := asserts.CheckIntegrity(assert, "snap-integrity")
 	c.Assert(err, IsNil)
 	c.Assert(integrity, HasLen, 1)
 	c.Check(integrity[0], DeepEquals, asserts.IntegrityData{
@@ -73,17 +73,26 @@ func (s *headerChecksSuite) TestCheckIntegrity(c *C) {
 		Salt:          hexSHA256,
 	})
 
-	assert = asserts.NewAssertionBase(map[string]any{"integrity": "invalid"})
-	_, err = asserts.CheckIntegrity(assert)
-	c.Check(err, ErrorMatches, `"integrity" header must contain a list of integrity data`)
-
-	assert = asserts.NewAssertionBase(map[string]any{})
-	integrity, err = asserts.CheckIntegrity(assert)
+	// only the named header is considered
+	integrity, err = asserts.CheckIntegrity(assert, "resource-integrity")
 	c.Assert(err, IsNil)
 	c.Check(integrity, IsNil)
 
-	assert = asserts.NewAssertionBase(map[string]any{"integrity": []any{}})
-	integrity, err = asserts.CheckIntegrity(assert)
+	assert = asserts.NewAssertionBase(map[string]any{"resource-integrity": "invalid"})
+	_, err = asserts.CheckIntegrity(assert, "resource-integrity")
+	c.Check(err, ErrorMatches, `"resource-integrity" header must contain a list of integrity data`)
+
+	assert = asserts.NewAssertionBase(map[string]any{"snap-integrity": []any{"invalid"}})
+	_, err = asserts.CheckIntegrity(assert, "snap-integrity")
+	c.Check(err, ErrorMatches, `"snap-integrity" header must contain a list of integrity data`)
+
+	assert = asserts.NewAssertionBase(map[string]any{})
+	integrity, err = asserts.CheckIntegrity(assert, "snap-integrity")
+	c.Assert(err, IsNil)
+	c.Check(integrity, IsNil)
+
+	assert = asserts.NewAssertionBase(map[string]any{"snap-integrity": []any{}})
+	integrity, err = asserts.CheckIntegrity(assert, "snap-integrity")
 	c.Assert(err, IsNil)
 	c.Check(integrity, IsNil)
 }
