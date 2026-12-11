@@ -27,6 +27,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/snapcore/snapd/osutil"
 )
@@ -44,8 +45,16 @@ var (
 	// 7ac348ac9c934269214b00d1692dfa50d5d4a157 2.3.3
 	// 03e996919907bc7163bc83b95bca0ecab31300f20dfa365ea14047c698340e7c
 	// bpf-actlog
-	validVersionInfo = regexp.MustCompile(`^[0-9a-f]{1,166} [0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5} [0-9a-f]{1,64} [-a-z0-9:]{1,30}$`)
+	validVersionInfoOnce sync.Once
+	validVersionInfoRe   *regexp.Regexp
 )
+
+func validVersionInfo() *regexp.Regexp {
+	validVersionInfoOnce.Do(func() {
+		validVersionInfoRe = regexp.MustCompile(`^[0-9a-f]{1,166} [0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5} [0-9a-f]{1,64} [-a-z0-9:]{1,30}$`)
+	})
+	return validVersionInfoRe
+}
 
 type Compiler struct {
 	snapSeccomp string
@@ -82,7 +91,7 @@ func (c *Compiler) VersionInfo() (VersionInfo, error) {
 	raw := bytes.TrimSpace(output)
 	// Example valid output:
 	// 7ac348ac9c934269214b00d1692dfa50d5d4a157 2.3.3 03e996919907bc7163bc83b95bca0ecab31300f20dfa365ea14047c698340e7c bpf-actlog
-	if match := validVersionInfo.Match(raw); !match {
+	if match := validVersionInfo().Match(raw); !match {
 		return "", fmt.Errorf("invalid format of version-info: %q", raw)
 	}
 
@@ -124,7 +133,7 @@ func (vi VersionInfo) LibseccompVersion() (string, error) {
 	if vi == "" {
 		return "", errEmptyVersionInfo
 	}
-	if match := validVersionInfo.Match([]byte(vi)); !match {
+	if match := validVersionInfo().Match([]byte(vi)); !match {
 		return "", fmt.Errorf("invalid format of version-info: %q", vi)
 	}
 	return strings.Split(string(vi), " ")[1], nil
@@ -136,7 +145,7 @@ func (vi VersionInfo) Features() (string, error) {
 	if vi == "" {
 		return "", errEmptyVersionInfo
 	}
-	if match := validVersionInfo.Match([]byte(vi)); !match {
+	if match := validVersionInfo().Match([]byte(vi)); !match {
 		return "", fmt.Errorf("invalid format of version-info: %q", vi)
 	}
 	return strings.Split(string(vi), " ")[3], nil
