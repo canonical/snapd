@@ -22,7 +22,6 @@ package builtin
 import (
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 
 	"github.com/snapcore/snapd/interfaces"
@@ -64,7 +63,9 @@ type kvmInterface struct {
 }
 
 var procCpuinfo = "/proc/cpuinfo"
-var flagsMatcher = regexp.MustCompile(`(?m)^flags\s+:\s+(.*)$`).FindSubmatch
+var flagsMatcherRe = strutil.LazyRegexp(`(?m)^flags\s+:\s+(.*)$`)
+
+func flagsMatcher(b []byte) [][]byte { return flagsMatcherRe().FindSubmatch(b) }
 
 func getCpuFlags() (flags []string, err error) {
 	buf, err := os.ReadFile(procCpuinfo)

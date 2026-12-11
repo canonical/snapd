@@ -22,7 +22,6 @@ package builtin
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/snapcore/snapd/interfaces"
@@ -89,7 +88,7 @@ var posixMQDefaultPlugPermissions = []string{
 //	that is, a null-terminated string of up to NAME_MAX (i.e., 255)
 //	characters consisting of an initial slash, followed by one or more
 //	characters, none of which are slashes.
-var posixMQNamePattern = regexp.MustCompile(`^/[^/]{1,255}$`)
+var posixMQNamePattern = strutil.LazyRegexp(`^/[^/]{1,255}$`)
 
 type posixMQInterface struct {
 	commonInterface
@@ -200,7 +199,7 @@ func (iface *posixMQInterface) getPaths(attrs interfaces.Attrer, name string) ([
 }
 
 func (iface *posixMQInterface) validatePath(name, path string) error {
-	if !posixMQNamePattern.MatchString(path) {
+	if !posixMQNamePattern().MatchString(path) {
 		return fmt.Errorf(`posix-mq "path" attribute must conform to the POSIX message queue name specifications (see "man mq_overview"): %v`, path)
 	}
 

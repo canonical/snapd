@@ -24,7 +24,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/snapcore/snapd/interfaces"
@@ -58,7 +57,7 @@ var (
 	// disallow `@{`. For completeness, we allow paths with a trailing @ as
 	// well. This is not the case for common-files-derived interfaces, since
 	// these append {,/,/**} pattern to the end of filepath.
-	customDevicePathRegexp = regexp.MustCompile(`^/([^"@]|@[^{])*@?$`)
+	customDevicePathRegexp = strutil.LazyRegexp(`^/([^"@]|@[^{])*@?$`)
 
 	// Validating regexp for udev device names.
 	// We forbid:
@@ -66,17 +65,17 @@ var (
 	// - `{}`: have a special meaning for AppArmor
 	// - `"`: it's just dangerous (both for udev and AppArmor)
 	// - `\`: also dangerous
-	customDeviceUDevDeviceRegexp = regexp.MustCompile(`^/dev/[^"|{}\\]+$`)
+	customDeviceUDevDeviceRegexp = strutil.LazyRegexp(`^/dev/[^"|{}\\]+$`)
 
 	// Validating regexp for udev tag values (all but kernel devices)
-	customDeviceUDevValueRegexp = regexp.MustCompile(`^[^"{}\\]+$`)
+	customDeviceUDevValueRegexp = strutil.LazyRegexp(`^[^"{}\\]+$`)
 )
 
 // customDeviceInterface allows sharing customDevice between snaps
 type customDeviceInterface struct{}
 
 func (iface *customDeviceInterface) validateFilePath(path string, attrName string) error {
-	if !customDevicePathRegexp.MatchString(path) {
+	if !customDevicePathRegexp().MatchString(path) {
 		return fmt.Errorf(`custom-device %q path must start with / and cannot contain special characters: %q`, attrName, path)
 	}
 
@@ -100,7 +99,7 @@ func (iface *customDeviceInterface) validateFilePath(path string, attrName strin
 
 func (iface *customDeviceInterface) validateDevice(path string, attrName string) error {
 	// The device must satisfy udev's device name rules and generic path rules
-	if !customDeviceUDevDeviceRegexp.MatchString(path) {
+	if !customDeviceUDevDeviceRegexp().MatchString(path) {
 		return fmt.Errorf(`custom-device %q path must start with /dev/ and cannot contain special characters: %q`, attrName, path)
 	}
 
@@ -127,7 +126,7 @@ func (iface *customDeviceInterface) validateUDevValue(value any) error {
 		return fmt.Errorf(`value "%v" is not a string`, value)
 	}
 
-	if !customDeviceUDevValueRegexp.MatchString(stringValue) {
+	if !customDeviceUDevValueRegexp().MatchString(stringValue) {
 		return fmt.Errorf(`value "%v" contains invalid characters`, stringValue)
 	}
 
@@ -141,7 +140,7 @@ func (iface *customDeviceInterface) validateUDevValueMap(value any) error {
 	}
 
 	for key, val := range valueMap {
-		if !customDeviceUDevValueRegexp.MatchString(key) {
+		if !customDeviceUDevValueRegexp().MatchString(key) {
 			return fmt.Errorf(`key "%v" contains invalid characters`, key)
 		}
 		if err := iface.validateUDevValue(val); err != nil {

@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/snapcore/snapd/interfaces"
@@ -31,6 +30,7 @@ import (
 	"github.com/snapcore/snapd/interfaces/udev"
 	"github.com/snapcore/snapd/logger"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/strutil"
 )
 
 // https://www.kernel.org/doc/html/latest/driver-api/uio-howto.html
@@ -58,16 +58,16 @@ func (iface *uioInterface) StaticInfo() interfaces.StaticInfo {
 	}
 }
 
-var uioPattern = regexp.MustCompile(`^/dev/uio[0-9]+$`)
+var uioPattern = strutil.LazyRegexp(`^/dev/uio[0-9]+$`)
 
 const invalidUioDeviceNodeSlotPathErrFmt = "slot %q path attribute must be a valid UIO device node"
 
 func (iface *uioInterface) path(slotRef *interfaces.SlotRef, attrs interfaces.Attrer) (string, error) {
-	return verifySlotPathAttribute(slotRef, attrs, uioPattern, invalidUioDeviceNodeSlotPathErrFmt)
+	return verifySlotPathAttribute(slotRef, attrs, uioPattern(), invalidUioDeviceNodeSlotPathErrFmt)
 }
 
 func (iface *uioInterface) BeforePrepareSlot(slot *snap.SlotInfo) error {
-	_, err := verifySlotPathAttribute(&interfaces.SlotRef{Snap: slot.Snap.InstanceName(), Name: slot.Name}, slot, uioPattern, invalidUioDeviceNodeSlotPathErrFmt)
+	_, err := verifySlotPathAttribute(&interfaces.SlotRef{Snap: slot.Snap.InstanceName(), Name: slot.Name}, slot, uioPattern(), invalidUioDeviceNodeSlotPathErrFmt)
 	return err
 }
 

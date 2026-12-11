@@ -27,6 +27,7 @@ import (
 	"github.com/snapcore/snapd/interfaces"
 	"github.com/snapcore/snapd/interfaces/apparmor"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/strutil"
 )
 
 const boolFileSummary = `allows access to specific file with bool semantics`
@@ -60,13 +61,13 @@ func (iface *boolFileInterface) StaticInfo() interfaces.StaticInfo {
 	}
 }
 
-var boolFileGPIOValuePattern = regexp.MustCompile(
+var boolFileGPIOValuePattern = strutil.LazyRegexp(
 	"^/sys/class/gpio/gpio[0-9]+/value$")
-var boolFileLedPattern = regexp.MustCompile(
+var boolFileLedPattern = strutil.LazyRegexp(
 	"^/sys/devices/platform/.+/leds/[^/]+/brightness$")
-var boolFileAllowedPathPatterns = []*regexp.Regexp{
+var boolFileAllowedPathPatterns = []func() *regexp.Regexp{
 	// The brightness of standard LED class device
-	regexp.MustCompile("^/sys/class/leds/[^/]+/brightness$"),
+	strutil.LazyRegexp("^/sys/class/leds/[^/]+/brightness$"),
 	// The value of standard exported GPIO
 	boolFileGPIOValuePattern,
 }
@@ -84,7 +85,7 @@ func (iface *boolFileInterface) BeforePrepareSlot(slot *snap.SlotInfo) error {
 	// performs additional verification.
 	path = filepath.Clean(path)
 	for _, pattern := range boolFileAllowedPathPatterns {
-		if pattern.MatchString(path) {
+		if pattern().MatchString(path) {
 			return nil
 		}
 	}
@@ -114,7 +115,7 @@ func (iface *boolFileInterface) AppArmorConnectedPlug(spec *apparmor.Specificati
 	}
 	spec.AddSnippet(fmt.Sprintf("%s rwk,", path))
 	// Provide read/write access to trigger, delay_on and delay_off kernel files
-	if boolFileLedPattern.MatchString(path) {
+	if boolFileLedPattern().MatchString(path) {
 		pathDir := filepath.Dir(path)
 		spec.AddSnippet(fmt.Sprintf("%s/trigger rw,", pathDir))
 		spec.AddSnippet(fmt.Sprintf("%s/delay_on rw,", pathDir))
@@ -141,7 +142,7 @@ func (iface *boolFileInterface) isGPIO(slot *snap.SlotInfo) bool {
 	var path string
 	if err := slot.Attr("path", &path); err == nil {
 		path = filepath.Clean(path)
-		return boolFileGPIOValuePattern.MatchString(path)
+		return boolFileGPIOValuePattern().MatchString(path)
 	}
 	panic("slot is not sanitized")
 }
