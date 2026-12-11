@@ -23,9 +23,11 @@ package configcore
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/snapcore/snapd/overlord/devicestate"
+	"github.com/snapcore/snapd/snap/squashfs"
 	"github.com/snapcore/snapd/strutil"
 	"github.com/snapcore/snapd/timeutil"
 )
@@ -42,6 +44,7 @@ func init() {
 	supportedConfigurations["core.refresh.metered"] = true
 	supportedConfigurations["core.refresh.retain"] = true
 	supportedConfigurations["core.refresh.rate-limit"] = true
+	supportedConfigurations["core.refresh.delta-formats"] = true
 	supportedConfigurations["core.refresh.max-inhibition-days"] = true
 }
 
@@ -161,5 +164,34 @@ func validateRefreshRateLimit(tr RunTransaction) error {
 	if _, err := strutil.ParseByteSize(refreshRateLimit); err != nil {
 		return err
 	}
+	return nil
+}
+
+func validateRefreshDeltaFormats(tr RunTransaction) error {
+	// Only validate explicit changes: stored formats from a newer snapd
+	// must not block unrelated configuration changes after a downgrade.
+	if !strutil.ListContains(tr.Changes(), "core.refresh.delta-formats") {
+		return nil
+	}
+
+	option, err := coreCfg(tr, "refresh.delta-formats")
+	if err != nil {
+		return err
+	}
+	if option == "" {
+		return nil
+	}
+
+	formats := strings.Split(option, ",")
+	supported := squashfs.SupportedDeltaFormats(squashfs.DeltaFormatOpts{WithSnapDeltaFormat: true})
+	for i, format := range formats {
+		if !strutil.ListContains(supported, format) {
+			return fmt.Errorf("unsupported format %q in refresh.delta-formats, delta format must be one of: %s", format, strutil.Quoted(supported))
+		}
+		if strutil.ListContains(formats[:i], format) {
+			return fmt.Errorf("duplicate delta format %q in refresh.delta-formats", format)
+		}
+	}
+
 	return nil
 }

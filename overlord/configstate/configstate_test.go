@@ -326,6 +326,57 @@ func (s *configcoreHijackSuite) TestConfigMngrInitHomeDirs(c *C) {
 	c.Check(dirs.SnapHomeDirs(), DeepEquals, snapHomeDirs)
 }
 
+func (s *configcoreHijackSuite) TestConfigMngrInitPreservesSnapDeltaFormatWithoutMigration(c *C) {
+	for _, tc := range []struct {
+		flag    any
+		formats any
+	}{
+		{},
+		{flag: true},
+		{flag: false},
+		{formats: "snap-1-1-xdelta3,xdelta3"},
+		{flag: true, formats: "xdelta3"},
+		{flag: false, formats: "snap-1-1-xdelta3"},
+		{flag: true, formats: "future-format"},
+		{flag: "invalid"},
+	} {
+		o := overlord.Mock()
+		st := o.State()
+		hookMgr, err := hookstate.Manager(st, o.TaskRunner())
+		c.Assert(err, IsNil)
+		st.Lock()
+		tr := config.NewTransaction(st)
+		if tc.flag != nil {
+			c.Assert(tr.Set("core", "experimental.snap-delta-format", tc.flag), IsNil)
+		}
+		if tc.formats != nil {
+			c.Assert(tr.Set("core", "refresh.delta-formats", tc.formats), IsNil)
+		}
+		tr.Commit()
+		st.Unlock()
+		c.Assert(configstate.Init(st, hookMgr), IsNil)
+
+		st.Lock()
+		var formats any
+		err = config.NewTransaction(st).Get("core", "refresh.delta-formats", &formats)
+		if tc.formats == nil {
+			c.Check(config.IsNoOption(err), Equals, true)
+			if tc.flag == nil {
+				cfg, err := config.GetSnapConfig(st, "core")
+				c.Check(err, IsNil)
+				c.Check(cfg, IsNil)
+			}
+		} else {
+			c.Check(err, IsNil)
+			c.Check(formats, Equals, tc.formats)
+		}
+		var flag any
+		c.Check(config.NewTransaction(st).GetMaybe("core", "experimental.snap-delta-format", &flag), IsNil)
+		c.Check(flag, Equals, tc.flag)
+		st.Unlock()
+	}
+}
+
 func (s *configcoreHijackSuite) TestConfigMngrInitPrunesGraduatedExperimentalFeatures(c *C) {
 	s.o = overlord.Mock()
 	s.state = s.o.State()
