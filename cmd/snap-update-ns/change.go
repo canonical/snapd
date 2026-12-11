@@ -557,8 +557,10 @@ type mountEntryId struct {
 	fsType string
 }
 
-// neededChanges is the real implementation of NeededChanges
-func neededChanges(currentProfile, desiredProfile *osutil.MountProfile) []*Change {
+// mountProfileChanges compares profiles without inspecting the filesystem.
+// Keep and Unmount changes are in reverse application order, followed by Mount
+// candidates which still need filesystem-dependent ordering and deduplication.
+var mountProfileChanges = func(currentProfile, desiredProfile *osutil.MountProfile) []*Change {
 	// Copy both profiles as we will want to mutate them.
 	current := make([]osutil.MountEntry, len(currentProfile.Entries))
 	copy(current, currentProfile.Entries)
@@ -715,13 +717,28 @@ func neededChanges(currentProfile, desiredProfile *osutil.MountProfile) []*Chang
 		}
 	}
 
-	var desiredNotReused []osutil.MountEntry
 	for _, entry := range desired {
 		if !reuse[mountEntryId{entry.Dir, entry.Type}] {
-			desiredNotReused = append(desiredNotReused, entry)
+			changes = append(changes, &Change{Action: Mount, Entry: entry})
 		}
 	}
+	return changes
+}
 
+// orderMountChanges preserves the Keep/Unmount prefix and replaces the Mount
+// candidates with ordered, deduplicated Mount changes. It inspects mount targets
+// to group mounts by potential writable mimic, so callers updating a live
+// namespace must freeze snap processes first.
+var orderMountChanges = func(changes []*Change) []*Change {
+	var desiredNotReused []osutil.MountEntry
+	var ordered []*Change
+	for _, change := range changes {
+		if change.Action == Mount {
+			desiredNotReused = append(desiredNotReused, change.Entry)
+		} else {
+			ordered = append(ordered, change)
+		}
+	}
 	// Mount desired entries not reused, ordering by the mimic directories they
 	// need created
 	// We proceeds in three steps:
@@ -829,12 +846,13 @@ func neededChanges(currentProfile, desiredProfile *osutil.MountProfile) []*Chang
 
 	sort.Sort(byOriginAndMountPoint(newIndependentDesiredEntries))
 	allEntries := append(newIndependentDesiredEntries, newDesiredEntries...)
-	dumpMountEntries(allEntries, "mount entries ordered as they will be applied")
+	logger.Debug("mount entries ordered as they will be applied")
 	for _, entry := range allEntries {
-		changes = append(changes, &Change{Action: Mount, Entry: entry})
+		logger.Debugf("- %v", entry)
+		ordered = append(ordered, &Change{Action: Mount, Entry: entry})
 	}
 
-	return changes
+	return ordered
 }
 
 func findFirstRootDirectoryThatExists(desiredParentDir string) string {
@@ -847,12 +865,4 @@ func findFirstRootDirectoryThatExists(desiredParentDir string) string {
 	// we would place the mimic - note that this cannot recurse infinitely,
 	// since at some point we will reach "/" which always exists
 	return findFirstRootDirectoryThatExists(filepath.Dir(desiredParentDir))
-}
-
-// NeededChanges computes the changes required to change current to desired mount entries.
-//
-// A diff-like operation on the mount profile is computed. Some of the mount
-// entries from the current profile may be reused.
-var NeededChanges = func(current, desired *osutil.MountProfile) []*Change {
-	return neededChanges(current, desired)
 }
