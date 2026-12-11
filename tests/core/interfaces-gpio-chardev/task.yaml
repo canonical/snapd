@@ -14,15 +14,20 @@ prepare: |
     cat << EOF > /etc/systemd/system/gpio-sim.service
     [Unit]
     Description=Emulate gpio chips early in boot
-    After=sysinit.target
-    Wants=sysinit.target
+    # Run before sysinit.target so the chips exist before snapd's gpio-chardev
+    # slot setup units (ordered after basic.target) start. On Ubuntu Core /home
+    # is a separate mount, hence RequiresMountsFor.
+    DefaultDependencies=no
+    After=sys-kernel-config.mount
+    RequiresMountsFor=$PWD
+    Before=sysinit.target
     [Service]
     Type=oneshot
     RemainAfterExit=true
     ExecStart=$PWD/mk-sim-chips.sh
     ExecStop=$PWD/rm-sim-chips.sh
     [Install]
-    WantedBy=multi-user.target
+    WantedBy=sysinit.target
     EOF
     tests.cleanup defer rm /etc/systemd/system/gpio-sim.service
 
