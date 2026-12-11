@@ -37,6 +37,7 @@ var (
 	SetWriteTransaction     = setWriteTransaction
 	AddReadTransaction      = addReadTransaction
 	UnsetOngoingTransaction = unsetOngoingTransaction
+	SetViaView              = setViaView
 )
 
 type (
@@ -74,6 +75,10 @@ func MockTransactionTimeout(dur time.Duration) func() {
 
 func MockDefaultWaitTimeout(dur time.Duration) func() {
 	return testutil.Mock(&defaultWaitTimeout, dur)
+}
+
+func MockMaxDatabagSize(size int) func() {
+	return testutil.Mock(&maxDatabagSize, size)
 }
 
 func SetBlockingSignal(key string, signalChan chan struct{}) {

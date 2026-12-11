@@ -21,6 +21,8 @@ package confdbstate_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 
 	. "gopkg.in/check.v1"
 
@@ -101,6 +103,29 @@ func (s *transactionTestSuite) TestCommit(c *C) {
 	c.Assert(err, IsNil)
 	c.Assert(value, Equals, "bar")
 	c.Assert(s.writeCalled, Equals, 1)
+}
+
+func (s *transactionTestSuite) TestCommitEnforcesDatabagSizeLimit(c *C) {
+	const testMaxDatabagSize = 1024
+	restore := confdbstate.MockMaxDatabagSize(testMaxDatabagSize)
+	defer restore()
+
+	tx, err := confdbstate.NewTransaction(s.state, "my-account", "my-confdb")
+	c.Assert(err, IsNil)
+
+	err = tx.Set(parsePath(c, "foo"), strings.Repeat("a", testMaxDatabagSize))
+	c.Assert(err, IsNil)
+
+	err = tx.Commit(s.state, confdb.NewJSONSchema())
+	c.Assert(err, testutil.ErrorIs, &confdbstate.DatabagSizeError{})
+	c.Assert(err, ErrorMatches, fmt.Sprintf(`databag size \d+ exceeds maximum size %d bytes`, testMaxDatabagSize))
+	c.Assert(s.writeCalled, Equals, 0)
+
+	bag, err := confdbstate.ReadDatabag(s.state, "my-account", "my-confdb")
+	c.Assert(err, IsNil)
+
+	_, err = bag.Get(parsePath(c, "foo"), nil)
+	c.Assert(err, testutil.ErrorIs, &confdb.NoDataError{})
 }
 
 func (s *transactionTestSuite) TestCommitPreservesPruningBoundaries(c *C) {

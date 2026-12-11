@@ -61,7 +61,33 @@ var (
 	}
 
 	transactionTimeout = 2 * time.Minute
+
+	// maxDatabagSize is the maximum size of a databag.
+	maxDatabagSize = 1 * 1024 * 1024
 )
+
+// DatabagSizeError is returned when a databag exceeds the maximum allowed size.
+type DatabagSizeError struct {
+	size int
+}
+
+func (e *DatabagSizeError) Is(err error) bool {
+	_, ok := err.(*DatabagSizeError)
+	return ok
+}
+
+func (e *DatabagSizeError) Error() string {
+	return fmt.Sprintf("databag size %d exceeds maximum size %d bytes", e.size, maxDatabagSize)
+}
+
+// validateDatabagSize checks that data, the JSON encoding of a databag, does
+// not exceed the maximum allowed size.
+func validateDatabagSize(data []byte) error {
+	if size := len(data); size > maxDatabagSize {
+		return &DatabagSizeError{size: size}
+	}
+	return nil
+}
 
 // setViaView uses the view to set the requests in the transaction's databag.
 func setViaView(bag confdb.Databag, view *confdb.View, requests map[string]any) error {
@@ -76,6 +102,15 @@ func setViaView(bag confdb.Databag, view *confdb.View, requests map[string]any) 
 		if err != nil {
 			return err
 		}
+	}
+
+	data, err := bag.Data()
+	if err != nil {
+		return err
+	}
+
+	if err := validateDatabagSize(data); err != nil {
+		return err
 	}
 
 	return nil
@@ -392,13 +427,16 @@ func WriteConfdbFromSnap(hookCtx *hookstate.Context, view *confdb.View, values m
 			return fmt.Errorf("cannot write confdb view %s: ongoing transaction for %s/%s", view.ID(), tx.ConfdbAccount, tx.ConfdbName)
 		}
 
+		if err := setViaView(tx, view, values); err != nil {
+			return err
+		}
 		// update the commit task to save transaction changes made by the hook
 		hookCtx.OnDone(func() error {
 			saveTxChanges()
 			return nil
 		})
 
-		return setViaView(tx, view, values)
+		return nil
 	}
 
 	var timeout *time.Duration
