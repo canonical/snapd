@@ -45,6 +45,7 @@ import (
 	"github.com/snapcore/snapd/overlord/assertstate"
 	"github.com/snapcore/snapd/overlord/assertstate/assertstatetest"
 	"github.com/snapcore/snapd/overlord/auth"
+	"github.com/snapcore/snapd/overlord/configstate/config"
 	"github.com/snapcore/snapd/overlord/devicestate"
 	"github.com/snapcore/snapd/overlord/devicestate/devicestatetest"
 	"github.com/snapcore/snapd/overlord/restart"
@@ -997,11 +998,15 @@ func (s *deviceMgrRemodelSuite) TestRemodelLessRequiredSnaps(c *C) {
 type freshSessionStore struct {
 	storetest.Store
 
-	ensureDeviceSession int
+	ensureDeviceSession   int
+	onEnsureDeviceSession func() error
 }
 
 func (sto *freshSessionStore) EnsureDeviceSession() error {
 	sto.ensureDeviceSession += 1
+	if sto.onEnsureDeviceSession != nil {
+		return sto.onEnsureDeviceSession()
+	}
 	return nil
 }
 
@@ -10827,4 +10832,132 @@ volumes:
 		"create-recovery-system", "finalize-recovery-system",
 		"set-model",
 	})
+}
+
+func (s *deviceMgrRemodelSuite) prepareStoreSwitchRemodel(c *C, sto snapstate.StoreService) *asserts.Model {
+	s.state.Set("seeded", true)
+	s.state.Set("refresh-privacy-key", "some-privacy-key")
+
+	snapstatetest.InstallEssentialSnaps(c, s.state, "core18", nil, nil)
+
+	restore := devicestate.MockSnapstateUpdateOne(func(ctx context.Context, st *state.State, goal snapstate.UpdateGoal, filter func(*snap.Info, *snapstate.SnapState) bool, opts snapstate.Options) (*state.TaskSet, error) {
+		g := goal.(*storeUpdateGoalRecorder)
+		name := g.snaps[0].InstanceName
+
+		download := s.state.NewTask("fake-download", fmt.Sprintf("Download %s", name))
+		download.Set("snap-setup", &snapstate.SnapSetup{
+			SideInfo: &snap.SideInfo{
+				RealName: name.SnapName().String(),
+			},
+		})
+		validate := s.state.NewTask("validate-snap", fmt.Sprintf("Validate %s", name))
+		validate.WaitFor(download)
+		install := s.state.NewTask("fake-install", fmt.Sprintf("Install %s", name))
+		install.WaitFor(validate)
+		ts := state.NewTaskSet(download, validate, install)
+		ts.MarkEdge(validate, snapstate.LastBeforeLocalModificationsEdge)
+		return ts, nil
+	})
+	s.AddCleanup(restore)
+
+	s.makeModelAssertionInState(c, "canonical", "pc-model", map[string]any{
+		"architecture": "amd64",
+		"kernel":       "pc-kernel",
+		"gadget":       "pc",
+		"base":         "core18",
+	})
+	s.makeSerialAssertionInState(c, "canonical", "pc-model", "1234")
+	devicestatetest.SetDevice(s.state, &auth.DeviceState{
+		Brand:  "canonical",
+		Model:  "pc-model",
+		Serial: "1234",
+		KeyID:  "key-id",
+	})
+
+	tr := config.NewTransaction(s.state)
+	c.Assert(tr.Set("core", "device.allow-unregister", true), IsNil)
+	tr.Commit()
+
+	s.newFakeStore = func(devBE storecontext.DeviceBackend) snapstate.StoreService {
+		return sto
+	}
+
+	return s.brands.Model("canonical", "pc-model", map[string]any{
+		"architecture":   "amd64",
+		"kernel":         "pc-kernel",
+		"gadget":         "pc",
+		"base":           "core18",
+		"store":          "switched-store",
+		"required-snaps": []any{"new-required-snap-1"},
+		"revision":       "1",
+	})
+}
+
+func (s *deviceMgrRemodelSuite) TestRemodelStoreSwitchUnregisterConflict(c *C) {
+	s.state.Lock()
+	defer s.state.Unlock()
+
+	var unregisterErr error
+	sto := &freshSessionStore{}
+	sto.onEnsureDeviceSession = func() error {
+		s.state.Lock()
+		defer s.state.Unlock()
+		_, unregisterErr = devicestate.Unregister(s.state, nil)
+		return nil
+	}
+	new := s.prepareStoreSwitchRemodel(c, sto)
+
+	chg, err := devicestate.Remodel(s.state, new, devicestate.RemodelOptions{})
+	c.Assert(err, IsNil)
+	c.Check(chg.Kind(), Equals, "remodel")
+
+	c.Check(unregisterErr, testutil.ErrorIs, &snapstate.ChangeConflictError{})
+	c.Check(unregisterErr, ErrorMatches, `cannot unregister device, remodel in progress`)
+}
+
+func (s *deviceMgrRemodelSuite) TestRemodelStoreSwitchClashWithRemodelInProgress(c *C) {
+	s.state.Lock()
+	defer s.state.Unlock()
+
+	var new *asserts.Model
+	var nestedErr error
+	nested := false
+	sto := &freshSessionStore{}
+	sto.onEnsureDeviceSession = func() error {
+		if nested {
+			return nil
+		}
+		nested = true
+
+		s.state.Lock()
+		defer s.state.Unlock()
+		_, nestedErr = devicestate.Remodel(s.state, new, devicestate.RemodelOptions{})
+		return nil
+	}
+	new = s.prepareStoreSwitchRemodel(c, sto)
+
+	chg, err := devicestate.Remodel(s.state, new, devicestate.RemodelOptions{})
+	c.Assert(err, IsNil)
+	c.Check(chg.Kind(), Equals, "remodel")
+
+	c.Check(nestedErr, testutil.ErrorIs, &snapstate.ChangeConflictError{})
+	c.Check(nestedErr, ErrorMatches, `cannot start remodel, clashing with concurrent one`)
+}
+
+func (s *deviceMgrRemodelSuite) TestRemodelStoreSwitchErrorThenUnregister(c *C) {
+	s.state.Lock()
+	defer s.state.Unlock()
+
+	sto := &freshSessionStore{}
+	sto.onEnsureDeviceSession = func() error {
+		return errors.New("boom")
+	}
+	new := s.prepareStoreSwitchRemodel(c, sto)
+
+	_, err := devicestate.Remodel(s.state, new, devicestate.RemodelOptions{})
+	c.Assert(err, ErrorMatches, `cannot get a store session based on the new model assertion: boom`)
+
+	chg, err := devicestate.Unregister(s.state, nil)
+	c.Assert(err, IsNil)
+	c.Check(chg.Kind(), Equals, "unregister-device")
 }

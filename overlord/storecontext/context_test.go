@@ -1,7 +1,7 @@
 // -*- Mode: Go; indent-tabs-mode: t -*-
 
 /*
- * Copyright (C) 2016-2019 Canonical Ltd
+ * Copyright (C) 2016-2026 Canonical Ltd
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -194,6 +194,31 @@ func (s *storeCtxSuite) TestUpdateDeviceAuthOtherUpdate(c *C) {
 	c.Check(curDevice, DeepEquals, &auth.DeviceState{
 		KeyID:           "KEYID",
 		SessionMacaroon: "other-session-macaroon",
+	})
+}
+
+func (s *storeCtxSuite) TestUpdateDeviceAuthIdentityChange(c *C) {
+	device := &auth.DeviceState{
+		Brand:  "brand",
+		Model:  "model",
+		Serial: "serial",
+		KeyID:  "KEYID",
+	}
+	unregistered := &auth.DeviceState{
+		Brand: "brand",
+		Model: "model",
+	}
+
+	b := &testBackend{device: unregistered}
+	storeCtx := storecontext.New(s.state, b)
+
+	curDevice, err := storeCtx.UpdateDeviceAuth(device, "late-session")
+	c.Assert(err, IsNil)
+
+	c.Check(b.device, DeepEquals, curDevice)
+	c.Check(curDevice, DeepEquals, &auth.DeviceState{
+		Brand: "brand",
+		Model: "model",
 	})
 }
 
