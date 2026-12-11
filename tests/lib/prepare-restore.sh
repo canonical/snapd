@@ -387,8 +387,8 @@ prepare_project() {
         if [ -f /etc/apparmor.d/tar ] && systemctl is-active --quiet apparmor.service; then
             install -d /etc/apparmor.d/local
             touch /etc/apparmor.d/local/tar
-            if ! grep -Fxq 'file r /,' /etc/apparmor.d/local/tar; then
-                printf '\nfile r /,\n' >> /etc/apparmor.d/local/tar
+            if ! grep -Fxq '/ r,' /etc/apparmor.d/local/tar; then
+                printf '\n/ r,\n' >> /etc/apparmor.d/local/tar
             fi
             apparmor_parser --replace /etc/apparmor.d/tar
         fi
