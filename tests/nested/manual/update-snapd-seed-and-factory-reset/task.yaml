@@ -233,7 +233,7 @@ prepare: |
 
     NESTED_REPACK_KERNEL_SNAP=false NESTED_BUILD_SNAPD_FROM_CURRENT=false tests.nested build-image core
 
-    tests.nested create-vm core
+    USE_PKGPROXY=false tests.nested create-vm core
 
 restore: |
     systemctl stop fakedevicesvc || true
