@@ -22,12 +22,12 @@ package builtin
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/snapcore/snapd/interfaces"
 	"github.com/snapcore/snapd/interfaces/kmod"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/strutil"
 )
 
 const kernelModuleLoadSummary = `allows constrained control over kernel module loading`
@@ -68,8 +68,8 @@ type ModuleInfo struct {
 	options string
 }
 
-var kernelModuleNameRegexp = regexp.MustCompile(`^[-a-zA-Z0-9_]+$`)
-var kernelModuleOptionsRegexp = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9_]*(=[[:graph:]]+)? *)+$`)
+var kernelModuleNameRegexp = strutil.LazyRegexp(`^[-a-zA-Z0-9_]+$`)
+var kernelModuleOptionsRegexp = strutil.LazyRegexp(`^([a-zA-Z][a-zA-Z0-9_]*(=[[:graph:]]+)? *)+$`)
 
 func enumerateModules(plug interfaces.Attrer, handleModule func(moduleInfo *ModuleInfo) error) error {
 	var modules []map[string]any
@@ -126,7 +126,7 @@ func enumerateModules(plug interfaces.Attrer, handleModule func(moduleInfo *Modu
 }
 
 func validateNameAttr(name string) error {
-	if !kernelModuleNameRegexp.MatchString(name) {
+	if !kernelModuleNameRegexp().MatchString(name) {
 		return errors.New(`kernel-module-load "name" attribute is not a valid module name`)
 	}
 
@@ -143,7 +143,7 @@ func validateOptionsAttr(moduleInfo *ModuleInfo) error {
 	}
 
 	dynamicLoadingWithAnyOptions := moduleInfo.load == loadDynamic && moduleInfo.options == "*"
-	if !dynamicLoadingWithAnyOptions && !kernelModuleOptionsRegexp.MatchString(moduleInfo.options) {
+	if !dynamicLoadingWithAnyOptions && !kernelModuleOptionsRegexp().MatchString(moduleInfo.options) {
 		return fmt.Errorf(`kernel-module-load "options" attribute contains invalid characters: %q`, moduleInfo.options)
 	}
 

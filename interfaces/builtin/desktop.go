@@ -21,7 +21,6 @@ package builtin
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/snapcore/snapd/dirs"
@@ -880,7 +879,7 @@ func (iface *desktopInterface) AppArmorConnectedSlot(spec *apparmor.Specificatio
 //
 // XXX: dashes "-" are not recommended but supported, should they be removed?
 // https://dbus.freedesktop.org/doc/dbus-specification.html#message-protocol-names
-var desktopFileIDRegexp = regexp.MustCompile(`^([A-Za-z_-][\w-]*)(\.[A-Za-z_-][\w-]*)*$`)
+var desktopFileIDRegexp = strutil.LazyRegexp(`^([A-Za-z_-][\w-]*)(\.[A-Za-z_-][\w-]*)*$`)
 
 func (iface *desktopInterface) validateDesktopFileIDs(attribs interfaces.Attrer) error {
 	attrVal, exists := attribs.Lookup("desktop-file-ids")
@@ -899,7 +898,7 @@ func (iface *desktopInterface) validateDesktopFileIDs(attribs interfaces.Attrer)
 		if !ok {
 			return fmt.Errorf(`cannot add %s plug: "desktop-file-ids" must be a list of strings`, iface.name)
 		}
-		if !desktopFileIDRegexp.MatchString(desktopFileID) {
+		if !desktopFileIDRegexp().MatchString(desktopFileID) {
 			return fmt.Errorf("desktop-file-ids entry %q is not a valid D-Bus well-known name", desktopFileID)
 		}
 	}

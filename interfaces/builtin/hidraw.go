@@ -22,13 +22,13 @@ package builtin
 import (
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/snapcore/snapd/interfaces"
 	"github.com/snapcore/snapd/interfaces/apparmor"
 	"github.com/snapcore/snapd/interfaces/udev"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/strutil"
 )
 
 const hidrawSummary = `allows access to specific hidraw device`
@@ -63,12 +63,12 @@ func (iface *hidrawInterface) String() string {
 
 // Pattern to match allowed hidraw device nodes, path attributes will be
 // compared to this for validity when not using udev identification
-var hidrawDeviceNodePattern = regexp.MustCompile("^/dev/hidraw[0-9]{1,3}$")
+var hidrawDeviceNodePattern = strutil.LazyRegexp("^/dev/hidraw[0-9]{1,3}$")
 
 // Pattern that is considered valid for the udev symlink to the hidraw device,
 // path attributes will be compared to this for validity when usb vid and pid
 // are also specified
-var hidrawUDevSymlinkPattern = regexp.MustCompile("^/dev/hidraw-[a-z0-9]+$")
+var hidrawUDevSymlinkPattern = strutil.LazyRegexp("^/dev/hidraw-[a-z0-9]+$")
 
 // BeforePrepareSlot checks validity of the defined slot
 func (iface *hidrawInterface) BeforePrepareSlot(slot *snap.SlotInfo) error {
@@ -87,7 +87,7 @@ func (iface *hidrawInterface) BeforePrepareSlot(slot *snap.SlotInfo) error {
 	if iface.hasUsbAttrs(slot) {
 		// Must be path attribute where symlink will be placed and usb vendor and product identifiers
 		// Check the path attribute is in the allowable pattern
-		if !hidrawUDevSymlinkPattern.MatchString(path) {
+		if !hidrawUDevSymlinkPattern().MatchString(path) {
 			return fmt.Errorf("hidraw path attribute specifies invalid symlink location")
 		}
 
@@ -109,7 +109,7 @@ func (iface *hidrawInterface) BeforePrepareSlot(slot *snap.SlotInfo) error {
 	} else {
 		// Just a path attribute - must be a valid usb device node
 		// Check the path attribute is in the allowable pattern
-		if !hidrawDeviceNodePattern.MatchString(path) {
+		if !hidrawDeviceNodePattern().MatchString(path) {
 			return fmt.Errorf("hidraw path attribute must be a valid device node")
 		}
 	}

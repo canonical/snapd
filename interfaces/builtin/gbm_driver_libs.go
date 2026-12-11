@@ -25,7 +25,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/snapcore/snapd/interfaces"
@@ -36,6 +35,7 @@ import (
 	"github.com/snapcore/snapd/osutil"
 	"github.com/snapcore/snapd/release"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/strutil"
 )
 
 const gbmDriverLibsSummary = `allows exposing GBM driver libraries to the system`
@@ -66,7 +66,9 @@ type gbmDriverLibsInterface struct {
 	commonInterface
 }
 
-var reClientDriver = regexp.MustCompile("^[-0-9a-zA-Z_.]+$").Match
+var reClientDriverRe = strutil.LazyRegexp("^[-0-9a-zA-Z_.]+$")
+
+func reClientDriver(b []byte) bool { return reClientDriverRe().Match(b) }
 
 func (iface *gbmDriverLibsInterface) BeforePrepareSlot(slot *snap.SlotInfo) error {
 	// Validate attributes

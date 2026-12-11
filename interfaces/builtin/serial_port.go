@@ -22,7 +22,6 @@ package builtin
 import (
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -31,6 +30,7 @@ import (
 	"github.com/snapcore/snapd/interfaces/hotplug"
 	"github.com/snapcore/snapd/interfaces/udev"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/strutil"
 )
 
 const serialPortSummary = `allows accessing a specific serial port`
@@ -79,12 +79,12 @@ func (iface *serialPortInterface) String() string {
 //   - ttyLPX (NXP Layerscape SoC UART serial ports)
 //   - ttyRPMSGX (RPMSG TTY driver serial ports)
 //   - ttyMAX (MAX3100 TTY driver serial ports)
-var serialDeviceNodePattern = regexp.MustCompile("^/dev/tty(mxc|USB|ACM|AMA|XRUSB|S|O|SC|MSM|HS|GS|LP|RPMSG|MAX)[0-9]+$")
+var serialDeviceNodePattern = strutil.LazyRegexp("^/dev/tty(mxc|USB|ACM|AMA|XRUSB|S|O|SC|MSM|HS|GS|LP|RPMSG|MAX)[0-9]+$")
 
 // Pattern that is considered valid for the udev symlink to the serial device,
 // path attributes will be compared to this for validity when usb vid and pid
 // are also specified
-var serialUDevSymlinkPattern = regexp.MustCompile("^/dev/serial-port-[a-z0-9]+$")
+var serialUDevSymlinkPattern = strutil.LazyRegexp("^/dev/serial-port-[a-z0-9]+$")
 
 // BeforePrepareSlot checks validity of the defined slot
 func (iface *serialPortInterface) BeforePrepareSlot(slot *snap.SlotInfo) error {
@@ -103,7 +103,7 @@ func (iface *serialPortInterface) BeforePrepareSlot(slot *snap.SlotInfo) error {
 	if iface.hasUsbAttrs(slot) {
 		// Must be path attribute where symlink will be placed and usb vendor and product identifiers
 		// Check the path attribute is in the allowable pattern
-		if !serialUDevSymlinkPattern.MatchString(path) {
+		if !serialUDevSymlinkPattern().MatchString(path) {
 			return fmt.Errorf("serial-port path attribute specifies invalid symlink location")
 		}
 
@@ -130,7 +130,7 @@ func (iface *serialPortInterface) BeforePrepareSlot(slot *snap.SlotInfo) error {
 	} else {
 		// Just a path attribute - must be a valid usb device node
 		// Check the path attribute is in the allowable pattern
-		if !serialDeviceNodePattern.MatchString(path) {
+		if !serialDeviceNodePattern().MatchString(path) {
 			return fmt.Errorf("serial-port path attribute must be a valid device node")
 		}
 	}
@@ -218,7 +218,7 @@ func (iface *serialPortInterface) AutoConnect(*snap.PlugInfo, *snap.SlotInfo) bo
 
 func (iface *serialPortInterface) HotplugDeviceDetected(di *hotplug.HotplugDeviceInfo) (*hotplug.ProposedSlot, error) {
 	bus, _ := di.Attribute("ID_BUS")
-	if di.Subsystem() != "tty" || bus != "usb" || !serialDeviceNodePattern.MatchString(di.DeviceName()) {
+	if di.Subsystem() != "tty" || bus != "usb" || !serialDeviceNodePattern().MatchString(di.DeviceName()) {
 		return nil, nil
 	}
 

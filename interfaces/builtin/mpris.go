@@ -21,13 +21,13 @@ package builtin
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/snapcore/snapd/interfaces"
 	"github.com/snapcore/snapd/interfaces/apparmor"
 	"github.com/snapcore/snapd/release"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/strutil"
 )
 
 const mprisSummary = `allows operating as an MPRIS player`
@@ -212,7 +212,9 @@ func (iface *mprisInterface) AppArmorConnectedSlot(spec *apparmor.Specification,
 	return nil
 }
 
-var isValidDBusElement = regexp.MustCompile("^[a-zA-Z0-9_-]*$").MatchString
+var isValidDBusElementRe = strutil.LazyRegexp("^[a-zA-Z0-9_-]*$")
+
+func isValidDBusElement(s string) bool { return isValidDBusElementRe().MatchString(s) }
 
 func (iface *mprisInterface) getName(attribs map[string]any) (string, error) {
 	// default to snap instance name if 'name' attribute not set

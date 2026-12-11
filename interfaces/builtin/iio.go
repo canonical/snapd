@@ -22,13 +22,13 @@ package builtin
 import (
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/snapcore/snapd/interfaces"
 	"github.com/snapcore/snapd/interfaces/apparmor"
 	"github.com/snapcore/snapd/interfaces/udev"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/strutil"
 )
 
 const iioSummary = `allows access to a specific IIO device`
@@ -72,7 +72,7 @@ func (iface *iioInterface) String() string {
 // Pattern to match allowed iio device nodes. It is going to be used to check the
 // validity of the path attributes in case the udev is not used for
 // identification
-var iioControlDeviceNodePattern = regexp.MustCompile("^/dev/iio:device[0-9]+$")
+var iioControlDeviceNodePattern = strutil.LazyRegexp("^/dev/iio:device[0-9]+$")
 
 // Check validity of the defined slot
 func (iface *iioInterface) BeforePrepareSlot(slot *snap.SlotInfo) error {
@@ -88,7 +88,7 @@ func (iface *iioInterface) BeforePrepareSlot(slot *snap.SlotInfo) error {
 	// performs additional verification.
 	path = filepath.Clean(path)
 
-	if !iioControlDeviceNodePattern.MatchString(path) {
+	if !iioControlDeviceNodePattern().MatchString(path) {
 		return fmt.Errorf("%s path attribute must be a valid device node", iface.Name())
 	}
 
