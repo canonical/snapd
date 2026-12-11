@@ -29,6 +29,7 @@ import (
 
 	"gopkg.in/yaml.v2"
 
+	"github.com/snapcore/snapd/features"
 	"github.com/snapcore/snapd/metautil"
 	"github.com/snapcore/snapd/strutil"
 	"github.com/snapcore/snapd/timeout"
@@ -59,6 +60,7 @@ type snapYaml struct {
 	SystemUsernames map[string]any           `yaml:"system-usernames,omitempty"`
 	Links           map[string][]string      `yaml:"links,omitempty"`
 	Components      map[string]componentYaml `yaml:"components,omitempty"`
+	Workloads       map[string]workloadYaml  `yaml:"-"` // decoded only when the workloads feature is enabled
 	SnapdInfo       snapdInfoYaml            `yaml:"snapd-info,omitempty"`
 	// true if the snapd-info key was present
 	snapdInfoPresent bool
@@ -80,7 +82,7 @@ type ignored struct{}
 // UnmarshalYAML skips the value so only the map key is kept.
 func (*ignored) UnmarshalYAML(func(any) error) error { return nil }
 
-// UnmarshalYAML decodes snap.yaml and records whether the snapd-info key was present.
+// UnmarshalYAML decodes snap.yaml, tracking snapd-info presence and gating workloads.
 func (y *snapYaml) UnmarshalYAML(unmarshal func(any) error) error {
 	// same fields, no UnmarshalYAML, so this does not recurse
 	type plain snapYaml
@@ -93,6 +95,25 @@ func (y *snapYaml) UnmarshalYAML(unmarshal func(any) error) error {
 		return err
 	}
 	_, y.snapdInfoPresent = topLevelKeys[snapdInfoKey]
+	if _, present := topLevelKeys["workloads"]; present {
+		return y.unmarshalWorkloads(unmarshal)
+	}
+	return nil
+}
+
+func (y *snapYaml) unmarshalWorkloads(unmarshal func(any) error) error {
+	// A WIP flag does not consult configuration state.
+	enabled, err := features.Flag(nil, features.Workloads)
+	if err != nil || !enabled {
+		return err
+	}
+	var metadata struct {
+		Workloads map[string]workloadYaml `yaml:"workloads,omitempty"`
+	}
+	if err := unmarshal(&metadata); err != nil {
+		return err
+	}
+	y.Workloads = metadata.Workloads
 	return nil
 }
 
@@ -164,6 +185,12 @@ type componentYaml struct {
 	Hooks       map[string]hookYaml `yaml:"hooks,omitempty"`
 }
 
+type workloadYaml struct {
+	PlugNames   []string           `yaml:"plugs,omitempty"`
+	SlotNames   []string           `yaml:"slots,omitempty"`
+	Environment strutil.OrderedMap `yaml:"environment,omitempty"`
+}
+
 type layoutYaml struct {
 	Bind     string `yaml:"bind,omitempty"`
 	BindFile string `yaml:"bind-file,omitempty"`
@@ -185,7 +212,7 @@ func InfoFromSnapYaml(yamlData []byte) (*Info, error) {
 }
 
 // scopedTracker helps keeping track of which slots/plugs are scoped
-// to apps and hooks.
+// to apps, hooks, and workloads.
 type scopedTracker struct {
 	plugs map[*PlugInfo]bool
 	slots map[*SlotInfo]bool
@@ -245,6 +272,7 @@ func infoFromSnapYaml(yamlData []byte, strk *scopedTracker) (*Info, error) {
 		return nil, err
 	}
 	setHooksFromSnapYaml(y, snap, strk)
+	setWorkloadsFromSnapYaml(y, snap, strk)
 
 	// Bind plugs and slots that are not scoped to all known apps and hooks.
 	bindUnscopedPlugs(snap, strk)
@@ -473,6 +501,45 @@ func setSlotsFromSnapYaml(y snapYaml, snap *Info) error {
 	}
 
 	return nil
+}
+
+func setWorkloadsFromSnapYaml(y snapYaml, snap *Info, strk *scopedTracker) {
+	if len(y.Workloads) == 0 {
+		return
+	}
+	snap.Workloads = make(map[string]*WorkloadInfo, len(y.Workloads))
+	for name, data := range y.Workloads {
+		workload := &WorkloadInfo{
+			Snap:        snap,
+			Name:        name,
+			Environment: data.Environment,
+		}
+		if len(data.PlugNames) > 0 {
+			workload.Plugs = make(map[string]*PlugInfo, len(data.PlugNames))
+		}
+		for _, name := range data.PlugNames {
+			plug, ok := snap.Plugs[name]
+			if !ok {
+				plug = &PlugInfo{Snap: snap, Name: name, Interface: name}
+				snap.Plugs[name] = plug
+			}
+			strk.markPlug(plug)
+			workload.Plugs[name] = plug
+		}
+		if len(data.SlotNames) > 0 {
+			workload.Slots = make(map[string]*SlotInfo, len(data.SlotNames))
+		}
+		for _, name := range data.SlotNames {
+			slot, ok := snap.Slots[name]
+			if !ok {
+				slot = &SlotInfo{Snap: snap, Name: name, Interface: name}
+				snap.Slots[name] = slot
+			}
+			strk.markSlot(slot)
+			workload.Slots[name] = slot
+		}
+		snap.Workloads[name] = workload
+	}
 }
 
 func setAppsFromSnapYaml(y snapYaml, snap *Info, strk *scopedTracker) error {

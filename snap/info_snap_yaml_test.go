@@ -28,6 +28,7 @@ import (
 
 	. "gopkg.in/check.v1"
 
+	"github.com/snapcore/snapd/features"
 	"github.com/snapcore/snapd/snap"
 	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/strutil"
@@ -139,6 +140,105 @@ func (s *YamlSuite) TestUnmarshalEmpty(c *C) {
 	c.Assert(info.Plugs, HasLen, 0)
 	c.Assert(info.Slots, HasLen, 0)
 	c.Assert(info.Apps, HasLen, 0)
+}
+
+func (s *YamlSuite) TestWorkloadsDisabled(c *C) {
+	defer features.MockFeaturesWIPEnvironment()()
+	const base = `
+name: sample
+plugs:
+  network:
+slots:
+  content:
+apps:
+  app:
+hooks:
+  install:
+`
+	want, err := snap.InfoFromSnapYaml([]byte(base))
+	c.Assert(err, IsNil)
+	for _, stanza := range []string{
+		"workloads: not-a-map\n",
+		"workloads:\n  worker:\n    plugs: not-a-list\n",
+		"workloads:\n  worker:\n    plugs: [network, workload-only-plug]\n    slots: [content, workload-only-slot]\n",
+	} {
+		info, err := snap.InfoFromSnapYaml([]byte(base + stanza))
+		c.Assert(err, IsNil, Commentf("%s", stanza))
+		c.Check(info, DeepEquals, want, Commentf("%s", stanza))
+	}
+}
+
+func (s *YamlSuite) TestUnmarshalWorkloads(c *C) {
+	defer features.MockFeaturesWIPEnvironment(features.Workloads)()
+	info, err := snap.InfoFromSnapYaml([]byte(`
+name: sample
+plugs:
+  named-plug:
+    interface: network
+  global-plug:
+slots:
+  named-slot:
+    interface: content
+  global-slot:
+apps:
+  app:
+    plugs: [named-plug]
+hooks:
+  install:
+workloads:
+  first:
+    unknown-field: ignored
+    plugs: [named-plug, workload-only-plug]
+    slots: [named-slot, workload-only-slot]
+    environment:
+      LOCAL: value
+  second:
+    plugs: [workload-only-plug]
+    slots: [workload-only-slot]
+`))
+	c.Assert(err, IsNil)
+	c.Assert(info.Workloads, HasLen, 2)
+	first, second := info.Workloads["first"], info.Workloads["second"]
+	c.Assert(first, NotNil)
+	c.Assert(second, NotNil)
+	c.Check(first.Snap, Equals, info)
+	c.Check(first.Name, Equals, "first")
+	c.Check(first.Plugs["named-plug"], Equals, info.Plugs["named-plug"])
+	c.Check(first.Slots["named-slot"], Equals, info.Slots["named-slot"])
+	c.Check(first.Plugs["workload-only-plug"], Equals, info.Plugs["workload-only-plug"])
+	c.Check(first.Slots["workload-only-slot"], Equals, info.Slots["workload-only-slot"])
+	c.Check(second.Plugs["workload-only-plug"], Equals, first.Plugs["workload-only-plug"])
+	c.Check(second.Slots["workload-only-slot"], Equals, first.Slots["workload-only-slot"])
+	c.Check(info.Plugs["workload-only-plug"].Interface, Equals, "workload-only-plug")
+	c.Check(info.Slots["workload-only-slot"].Interface, Equals, "workload-only-slot")
+	c.Check(info.Apps["app"].Plugs["named-plug"], Equals, first.Plugs["named-plug"])
+	c.Check(info.Apps["app"].Plugs["workload-only-plug"], IsNil)
+	c.Check(info.Apps["app"].Slots["named-slot"], IsNil)
+	c.Check(info.Apps["app"].Slots["workload-only-slot"], IsNil)
+	c.Check(info.Hooks["install"].Plugs["workload-only-plug"], IsNil)
+	c.Check(info.Hooks["install"].Slots["workload-only-slot"], IsNil)
+	c.Check(info.Apps["app"].Plugs["global-plug"], Equals, info.Plugs["global-plug"])
+	c.Check(info.Apps["app"].Slots["global-slot"], Equals, info.Slots["global-slot"])
+	c.Check(first.Plugs["global-plug"], IsNil)
+	c.Check(first.Slots["global-slot"], IsNil)
+	c.Check(first.Environment.Get("LOCAL"), Equals, "value")
+}
+
+func (s *YamlSuite) TestUnmarshalWorkloadMalformed(c *C) {
+	defer features.MockFeaturesWIPEnvironment(features.Workloads)()
+	for _, stanza := range []string{
+		"workloads: not-a-map\n",
+		"workloads:\n  worker: not-a-map\n",
+		"workloads:\n  worker:\n    plugs: not-a-list\n",
+		"workloads:\n  worker:\n    plugs: [network, {name: home}]\n",
+		"workloads:\n  worker:\n    slots: not-a-list\n",
+		"workloads:\n  worker:\n    slots: [content, {name: home}]\n",
+		"workloads:\n  worker:\n    environment: not-a-map\n",
+		"workloads:\n  worker:\n    environment: {LOCAL: [one, two]}\n",
+	} {
+		_, err := snap.InfoFromSnapYaml([]byte("name: sample\n" + stanza))
+		c.Check(err, ErrorMatches, `(?s)cannot parse snap\.yaml: yaml: unmarshal errors:.*`, Commentf("%s", stanza))
+	}
 }
 
 // Tests focusing on plugs

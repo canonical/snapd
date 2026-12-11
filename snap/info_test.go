@@ -33,6 +33,7 @@ import (
 	"gopkg.in/yaml.v2"
 
 	"github.com/snapcore/snapd/dirs"
+	"github.com/snapcore/snapd/features"
 	"github.com/snapcore/snapd/osutil"
 	"github.com/snapcore/snapd/snap"
 	"github.com/snapcore/snapd/snap/naming"
@@ -40,6 +41,7 @@ import (
 	"github.com/snapcore/snapd/snap/snapfile"
 	"github.com/snapcore/snapd/snap/snaptest"
 	"github.com/snapcore/snapd/snap/squashfs"
+	"github.com/snapcore/snapd/strutil"
 	"github.com/snapcore/snapd/testutil"
 )
 
@@ -687,6 +689,30 @@ type: app`
 
 	_, err = snap.ReadInfoFromSnapFile(snapf, nil)
 	c.Assert(err, ErrorMatches, "cannot read snapshot manifest: yaml: unmarshal errors:\n.*")
+}
+
+func (s *infoSuite) TestWorkloadEnvChain(c *C) {
+	defer features.MockFeaturesWIPEnvironment(features.Workloads)()
+	info, err := snap.InfoFromSnapYaml([]byte(`name: foo
+environment:
+  INHERITED: global
+  OVERRIDE: before
+workloads:
+  worker:
+    environment:
+      OVERRIDE: after-$OVERRIDE
+      LOCAL: $INHERITED
+  other:
+`))
+	c.Assert(err, IsNil)
+	c.Check(info.Workloads["worker"].EnvChain(), DeepEquals, []osutil.ExpandableEnv{
+		osutil.NewExpandableEnv("INHERITED", "global", "OVERRIDE", "before"),
+		osutil.NewExpandableEnv("OVERRIDE", "after-$OVERRIDE", "LOCAL", "$INHERITED"),
+	})
+	c.Check(info.Workloads["other"].EnvChain(), DeepEquals, []osutil.ExpandableEnv{
+		osutil.NewExpandableEnv("INHERITED", "global", "OVERRIDE", "before"),
+		{OrderedMap: new(strutil.OrderedMap)},
+	})
 }
 
 func (s *infoSuite) TestAppEnvSimple(c *C) {

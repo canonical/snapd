@@ -467,6 +467,15 @@ func Validate(info *Info) error {
 		}
 	}
 
+	for wname := range info.Workloads {
+		if err := ValidateName(wname); err != nil {
+			return fmt.Errorf("invalid workload name: %q", wname)
+		}
+		if _, ok := info.Components[wname]; ok {
+			return fmt.Errorf("workload and component cannot have the same name: %q", wname)
+		}
+	}
+
 	if err := validateTitle(info.Title()); err != nil {
 		return err
 	}

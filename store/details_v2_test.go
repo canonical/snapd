@@ -495,6 +495,7 @@ func (s *detailsV2Suite) TestInfoFromStoreSnap(c *C) {
 		"LegacyWebsite",
 		"UbuntuCoreTracks",
 		"BuildBase", // only from kernel snap-yaml (see TestInfoFromStoreSnapBuildBase)
+		"Workloads", // not populated from Store metadata
 	}
 	var checker func(string, reflect.Value)
 	checker = func(pfx string, x reflect.Value) {

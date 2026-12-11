@@ -378,7 +378,7 @@ func MustParseChannel(s string, architecture string) channel.Channel {
 	return c
 }
 
-// RenameSlot renames gives an existing slot a new name.
+// RenameSlot gives an existing slot a new name and updates its references.
 //
 // The new slot name cannot clash with an existing plug or slot and must
 // be a valid slot name.
@@ -405,7 +405,7 @@ func RenameSlot(snapInfo *snap.Info, oldName, newName string) error {
 	delete(snapInfo.Slots, oldName)
 	slotInfo.Name = newName
 
-	// Update references to the slot in all applications and hooks.
+	// Update references to the slot in all applications, hooks, and workloads.
 	for _, appInfo := range snapInfo.Apps {
 		if _, ok := appInfo.Slots[oldName]; ok {
 			delete(appInfo.Slots, oldName)
@@ -416,6 +416,12 @@ func RenameSlot(snapInfo *snap.Info, oldName, newName string) error {
 		if _, ok := hookInfo.Slots[oldName]; ok {
 			delete(hookInfo.Slots, oldName)
 			hookInfo.Slots[newName] = slotInfo
+		}
+	}
+	for _, workload := range snapInfo.Workloads {
+		if _, ok := workload.Slots[oldName]; ok {
+			delete(workload.Slots, oldName)
+			workload.Slots[newName] = slotInfo
 		}
 	}
 
