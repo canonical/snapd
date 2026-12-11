@@ -114,8 +114,10 @@ setup_snapd_pkgproxy() {
     fi
 
     # Make snapd download through pkgproxy, with a drop-in for its service.
+    # The 00- prefix makes this drop-in sort first, so that any other drop-in
+    # setting SNAPPY_FORCE_API_URL, such as the one for the fake store, wins.
     mkdir -p /etc/systemd/system/snapd.service.d
-    cat <<EOF > /etc/systemd/system/snapd.service.d/pkgproxy.conf
+    cat <<EOF > /etc/systemd/system/snapd.service.d/00-pkgproxy.conf
 [Service]
 Environment=SNAPPY_FORCE_API_URL=$PKGPROXY_URL
 EOF
@@ -290,6 +292,11 @@ update_core_snap_for_classic_reexec() {
     # fine with whatever is in the core snap
     if [ "$MODIFY_CORE_SNAP_FOR_REEXEC" != "1" ]; then
         echo "Not modifying the core snap as requested via MODIFY_CORE_SNAP_FOR_REEXEC"
+        # Keep a copy of the unmodified core snap, tests such as remove-core
+        # install it after removing the snapd snap.
+        if [ -n "$target_dir" ]; then
+            save_installed_core_snap "$target_dir"
+        fi
         return
     fi
 
@@ -612,7 +619,8 @@ prepare_classic() {
     # it here too. Otherwise we end up hitting systemd restart limit.
     setup_snapd_proxy false
     setup_snapd_pkgproxy
-    setup_apt_pkgproxy
+
+    setup_systemd_snapd_overrides
 
     build_dir="$SNAPD_WORK_DIR/snapd_snap_for_classic"
     rm -rf "$build_dir"
@@ -629,8 +637,6 @@ prepare_classic() {
         echo "ensure it has been correctly built (wipe snapcraft containers and rebuild)"
         exit 1
     fi
-
-    setup_systemd_snapd_overrides
 
     if [ "$REMOTE_STORE" = staging ]; then
         # reset seeding data that is likely tainted with production keys

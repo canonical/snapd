@@ -63,6 +63,8 @@ execute: |
     # Connect the plug to the slot.
     snap connect "$PLUG_SNAP:shared-content-plug" "$SLOT_SNAP:shared-content-slot"
 
+    # An idle namespace may have been discarded; recreate it before inspecting it.
+    snap run --shell "$PLUG_SNAP.content-plug" -c true
     # Run the update tool manually to see that it is idempotent.
     compare_requested_and_actual_fstab "$PLUG_SNAP"
     snapd.tool exec snap-update-ns "$PLUG_SNAP"
@@ -75,6 +77,7 @@ execute: |
     # Disconnect the plug from the slot so that we can test the other way.
     snap disconnect "$PLUG_SNAP:shared-content-plug" "$SLOT_SNAP:shared-content-slot"
 
+    snap run --shell "$PLUG_SNAP.content-plug" -c true
     # Run the update tool manually to see that it is idempotent.
     compare_requested_and_actual_fstab "$PLUG_SNAP"
     snapd.tool exec snap-update-ns "$PLUG_SNAP"

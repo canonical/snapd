@@ -506,6 +506,9 @@ backends:
             - ubuntu-26.04-64:
                   username: ubuntu
                   password: ubuntu
+            - ubuntu-26.10-64:
+                  username: ubuntu
+                  password: ubuntu
             - debian-12-64:
                   username: debian
                   password: debian
@@ -584,6 +587,9 @@ backends:
                   username: root
                   password: root
             - ubuntu-26.04-64:
+                  username: root
+                  password: root
+            - ubuntu-26.10-64:
                   username: root
                   password: root
             - debian-12-64:
@@ -720,6 +726,22 @@ backends:
                   username: ubuntu
                   password: ubuntu
             - ubuntu-26.04-arm64:
+                  username: ubuntu
+                  password: ubuntu
+            # stonking
+            - ubuntu-26.10-amd64:
+                  username: ubuntu
+                  password: ubuntu
+            - ubuntu-26.10-ppc64el:
+                  username: ubuntu
+                  password: ubuntu
+            - ubuntu-26.10-armhf:
+                  username: ubuntu
+                  password: ubuntu
+            - ubuntu-26.10-s390x:
+                  username: ubuntu
+                  password: ubuntu
+            - ubuntu-26.10-arm64:
                   username: ubuntu
                   password: ubuntu
             # Debian Forky
@@ -1506,8 +1528,6 @@ suites:
             - openstack-ext-dev
             - openstack-validation
         environment:
-            # Many tests use the fakestore, which conflicts with pkgproxy
-            USE_PKGPROXY: false
             NESTED_TYPE: "classic"
             # Enable kvm in the qemu command line
             NESTED_ENABLE_KVM: '$(HOST: echo "${NESTED_ENABLE_KVM:-true}")'

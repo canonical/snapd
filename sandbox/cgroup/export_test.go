@@ -20,6 +20,7 @@ package cgroup
 
 import (
 	"context"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -157,6 +158,10 @@ func MockOsReadFile(fn func(name string) ([]byte, error)) (restore func()) {
 	return testutil.Mock(&osReadFile, fn)
 }
 
+func MockFilepathWalk(fn func(root string, walkFn filepath.WalkFunc) error) (restore func()) {
+	return testutil.Mock(&filepathWalk, fn)
+}
+
 func MockMaxKillTimeout(t time.Duration) (restore func()) {
 	return testutil.Mock(&maxKillTimeout, t)
 }
@@ -169,6 +174,6 @@ func MockLoadDeviceMap(fn func(string) (DeviceMapAccessor, error)) (restore func
 	return testutil.Mock(&loadDeviceMapFunc, fn)
 }
 
-func MockFindDeviceMapsForSnap(fn func(string) ([]string, error)) (restore func()) {
-	return testutil.Mock(&findDeviceMapsForSnapFunc, fn)
+func MockFindActiveDeviceMapTagsForSnap(fn func(string) ([]string, error)) (restore func()) {
+	return testutil.Mock(&findActiveDeviceMapTagsForSnapFunc, fn)
 }

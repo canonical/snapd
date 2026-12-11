@@ -38,13 +38,19 @@ import (
 )
 
 type simpleMockActivateContext struct {
+	deactivateCalls int
+	volumeName      string
+	reason          sb.DeactivationReason
 }
 
 func (m *simpleMockActivateContext) ActivateContainer(ctx context.Context, container sb.StorageContainer, opts ...sb.ActivateOption) error {
 	return nil
 }
 
-func (m *simpleMockActivateContext) DeactivateContainer(ctx context.Context, container sb.StorageContainer, reason sb.DeactivationReason) error {
+func (m *simpleMockActivateContext) DeactivateContainerByName(ctx context.Context, volumeName string, reason sb.DeactivationReason) error {
+	m.deactivateCalls++
+	m.volumeName = volumeName
+	m.reason = reason
 	return nil
 }
 
@@ -95,11 +101,15 @@ func (s *encryptSuite) TestNewEncryptedDeviceLUKS(c *C) {
 			expectedErr:     "cannot open encrypted device on /dev/node1: open error",
 		},
 	} {
+		activateCtx := &simpleMockActivateContext{}
 		defer install.MockSecbootNewSimpleActivateContext(func(ctx context.Context) (secboot.ActivateContext, error) {
-			return &simpleMockActivateContext{}, nil
+			return activateCtx, nil
 		})()
 
+		var unlockedName string
 		defer install.MockSecbootUnlockEncryptedVolumeUsingKey(func(activation secboot.ActivateContext, devNode string, name string, key []byte) (secboot.StorageContainer, error) {
+			c.Assert(activation, Equals, activateCtx)
+			unlockedName = name
 			if tc.mockedOpenErr != "" {
 				return nil, errors.New(tc.mockedOpenErr)
 			}
@@ -116,17 +126,23 @@ func (s *encryptSuite) TestNewEncryptedDeviceLUKS(c *C) {
 		})
 		defer restore()
 
-		dev, err := install.NewEncryptedDeviceLUKS("/dev/node1", device.EncryptionTypeLUKS, secboot.DiskUnlockKey(s.mockedEncryptionKey), "some-label", "some-label")
+		dev, err := install.NewEncryptedDeviceLUKS("/dev/node1", device.EncryptionTypeLUKS, secboot.DiskUnlockKey(s.mockedEncryptionKey), "some-label", "mapper-name")
 		c.Assert(calls, Equals, 1)
 		if tc.expectedErr == "" {
 			c.Assert(err, IsNil)
 		} else {
 			c.Assert(err, ErrorMatches, tc.expectedErr)
+			c.Assert(activateCtx.deactivateCalls, Equals, 0)
 			continue
 		}
-		c.Assert(dev.Node(), Equals, "/dev/mapper/some-label")
+		c.Assert(unlockedName, Equals, "mapper-name")
+		c.Assert(dev.Node(), Equals, "/dev/mapper/mapper-name")
+		c.Assert(activateCtx.deactivateCalls, Equals, 0)
 
 		err = dev.Close()
 		c.Assert(err, IsNil)
+		c.Assert(activateCtx.deactivateCalls, Equals, 1)
+		c.Assert(activateCtx.volumeName, Equals, unlockedName)
+		c.Assert(activateCtx.reason, Equals, sb.DeactivationReason("normal closing"))
 	}
 }

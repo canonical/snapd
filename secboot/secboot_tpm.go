@@ -284,7 +284,7 @@ func hasOldSealedKeyPrefix(keyfile string) (bool, error) {
 	buf := make([]byte, len(rawPrefix))
 	l, err := io.ReadFull(f, buf)
 	if err != nil && err != io.ErrUnexpectedEOF {
-		return false, err
+		return false, fmt.Errorf("cannot read key prefix from %q: %w", keyfile, err)
 	}
 
 	return l == len(rawPrefix) && bytes.HasPrefix(buf, rawPrefix), nil

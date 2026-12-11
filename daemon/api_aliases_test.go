@@ -37,6 +37,7 @@ import (
 	"github.com/snapcore/snapd/overlord/snapstate/snapstatetest"
 	"github.com/snapcore/snapd/overlord/state"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 var _ = check.Suite(&aliasesSuite{})
@@ -596,7 +597,7 @@ func (s *aliasesSuite) TestInstallUnaliased(c *check.C) {
 		Action: "install",
 		// Install the snap without enabled automatic aliases
 		Unaliased: true,
-		Snaps:     []string{"fake"},
+		Snaps:     []naming.InstanceName{"fake"},
 	}
 
 	st := d.Overlord().State()
@@ -623,7 +624,7 @@ func (s *aliasesSuite) TestInstallIgnoreRunning(c *check.C) {
 		Action: "install",
 		// Install the snap without enabled automatic aliases
 		IgnoreRunning: true,
-		Snaps:         []string{"fake"},
+		Snaps:         []naming.InstanceName{"fake"},
 	}
 
 	st := d.Overlord().State()
@@ -649,7 +650,7 @@ func (s *aliasesSuite) TestInstallPrefer(c *check.C) {
 	inst := &daemon.SnapInstruction{
 		Action: "install",
 		Prefer: true,
-		Snaps:  []string{"fake"},
+		Snaps:  []naming.InstanceName{"fake"},
 	}
 
 	st := d.Overlord().State()

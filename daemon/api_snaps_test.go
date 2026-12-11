@@ -551,9 +551,9 @@ func (s *snapsSuite) TestPostSnapsRemoveWithTerminate(c *check.C) {
 	d := s.daemonWithOverlordMockAndStore()
 
 	var snapstateRemoveCalled int
-	defer daemon.MockSnapstateRemove(func(st *state.State, name string, revision snap.Revision, flags *snapstate.RemoveFlags) (*state.TaskSet, error) {
+	defer daemon.MockSnapstateRemove(func(st *state.State, name naming.InstanceName, revision snap.Revision, flags *snapstate.RemoveFlags) (*state.TaskSet, error) {
 		snapstateRemoveCalled++
-		c.Check(name, check.Equals, "foo")
+		c.Check(name.String(), check.Equals, "foo")
 		c.Check(flags.Terminate, check.Equals, true)
 		t := st.NewTask("fake-remove", "Remove one")
 		return state.NewTaskSet(t), nil
@@ -580,7 +580,7 @@ func (s *snapsSuite) TestPostSnapsRemoveManyWithTerminate(c *check.C) {
 	d := s.daemonWithOverlordMockAndStore()
 
 	var snapstateRemoveManyCalled int
-	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []string, opts *snapstate.RemoveFlags) ([]string, []*state.TaskSet, error) {
+	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []naming.InstanceName, opts *snapstate.RemoveFlags) ([]naming.InstanceName, []*state.TaskSet, error) {
 		snapstateRemoveManyCalled++
 		c.Check(names, check.HasLen, 2)
 		c.Check(opts.Terminate, check.Equals, true)
@@ -608,7 +608,7 @@ func (s *snapsSuite) TestPostSnapsRemoveManyWithTerminate(c *check.C) {
 func (s *snapsSuite) TestPostSnapsRemoveManyWithPurge(c *check.C) {
 	d := s.daemonWithOverlordMockAndStore()
 
-	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []string, opts *snapstate.RemoveFlags) ([]string, []*state.TaskSet, error) {
+	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []naming.InstanceName, opts *snapstate.RemoveFlags) ([]naming.InstanceName, []*state.TaskSet, error) {
 		c.Check(names, check.HasLen, 2)
 		c.Check(opts.Purge, check.Equals, true)
 		t := s.NewTask("fake-remove-2", "Remove two")
@@ -841,7 +841,7 @@ func (s *snapsSuite) TestRefreshManyTransactionally(c *check.C) {
 	inst := &daemon.SnapInstruction{
 		Action:      "refresh",
 		Transaction: client.TransactionAllSnaps,
-		Snaps:       []string{"foo", "bar"},
+		Snaps:       []naming.InstanceName{"foo", "bar"},
 	}
 	st := d.Overlord().State()
 	st.Lock()
@@ -876,7 +876,7 @@ func (s *snapsSuite) TestRefreshMany(c *check.C) {
 	})()
 
 	d := s.daemon(c)
-	inst := &daemon.SnapInstruction{Action: "refresh", Snaps: []string{"foo", "bar"}}
+	inst := &daemon.SnapInstruction{Action: "refresh", Snaps: []naming.InstanceName{"foo", "bar"}}
 	inst.SetUserID(17)
 	st := d.Overlord().State()
 	st.Lock()
@@ -909,7 +909,7 @@ func (s *snapsSuite) TestRefreshManyIgnoreRunning(c *check.C) {
 	d := s.daemon(c)
 	inst := &daemon.SnapInstruction{
 		Action:        "refresh",
-		Snaps:         []string{"foo", "bar"},
+		Snaps:         []naming.InstanceName{"foo", "bar"},
 		IgnoreRunning: true,
 	}
 	st := d.Overlord().State()
@@ -937,7 +937,7 @@ func (s *snapsSuite) TestRefreshMany1(c *check.C) {
 	})()
 
 	d := s.daemon(c)
-	inst := &daemon.SnapInstruction{Action: "refresh", Snaps: []string{"foo"}}
+	inst := &daemon.SnapInstruction{Action: "refresh", Snaps: []naming.InstanceName{"foo"}}
 	st := d.Overlord().State()
 	st.Lock()
 	res, err := inst.DispatchForMany()(context.Background(), inst, st)
@@ -972,7 +972,7 @@ func (s *snapsSuite) TestInstallMany(c *check.C) {
 	})()
 
 	d := s.daemon(c)
-	inst := &daemon.SnapInstruction{Action: "install", Snaps: []string{"foo", "bar"}}
+	inst := &daemon.SnapInstruction{Action: "install", Snaps: []naming.InstanceName{"foo", "bar"}}
 	st := d.Overlord().State()
 	st.Lock()
 	res, err := inst.DispatchForMany()(context.Background(), inst, st)
@@ -999,7 +999,7 @@ func (s *snapsSuite) TestInstallManyTransactionally(c *check.C) {
 	inst := &daemon.SnapInstruction{
 		Action:      "install",
 		Transaction: client.TransactionAllSnaps,
-		Snaps:       []string{"foo", "bar"},
+		Snaps:       []naming.InstanceName{"foo", "bar"},
 	}
 
 	st := d.Overlord().State()
@@ -1018,7 +1018,7 @@ func (s *snapsSuite) TestInstallManyEmptyName(c *check.C) {
 		return nil, nil, errors.New("should not be called")
 	})()
 	d := s.daemon(c)
-	inst := &daemon.SnapInstruction{Action: "install", Snaps: []string{"", "bar"}}
+	inst := &daemon.SnapInstruction{Action: "install", Snaps: []naming.InstanceName{"", "bar"}}
 	st := d.Overlord().State()
 	st.Lock()
 	res, err := inst.DispatchForMany()(context.Background(), inst, st)
@@ -1028,7 +1028,7 @@ func (s *snapsSuite) TestInstallManyEmptyName(c *check.C) {
 }
 
 func (s *snapsSuite) TestRemoveMany(c *check.C) {
-	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []string, opts *snapstate.RemoveFlags) ([]string, []*state.TaskSet, error) {
+	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []naming.InstanceName, opts *snapstate.RemoveFlags) ([]naming.InstanceName, []*state.TaskSet, error) {
 		c.Check(names, check.HasLen, 2)
 		c.Check(opts.Purge, check.Equals, false)
 		t := s.NewTask("fake-remove-2", "Remove two")
@@ -1036,7 +1036,7 @@ func (s *snapsSuite) TestRemoveMany(c *check.C) {
 	})()
 
 	d := s.daemon(c)
-	inst := &daemon.SnapInstruction{Action: "remove", Snaps: []string{"foo", "bar"}}
+	inst := &daemon.SnapInstruction{Action: "remove", Snaps: []naming.InstanceName{"foo", "bar"}}
 	st := d.Overlord().State()
 	st.Lock()
 	res, err := inst.DispatchForMany()(context.Background(), inst, st)
@@ -1047,7 +1047,7 @@ func (s *snapsSuite) TestRemoveMany(c *check.C) {
 }
 
 func (s *snapsSuite) TestRemoveManyWithPurge(c *check.C) {
-	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []string, opts *snapstate.RemoveFlags) ([]string, []*state.TaskSet, error) {
+	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []naming.InstanceName, opts *snapstate.RemoveFlags) ([]naming.InstanceName, []*state.TaskSet, error) {
 		c.Check(names, check.HasLen, 2)
 		c.Check(opts.Purge, check.Equals, true)
 		t := s.NewTask("fake-remove-2", "Remove two")
@@ -1055,7 +1055,7 @@ func (s *snapsSuite) TestRemoveManyWithPurge(c *check.C) {
 	})()
 
 	d := s.daemon(c)
-	inst := &daemon.SnapInstruction{Action: "remove", Purge: true, Snaps: []string{"foo", "bar"}}
+	inst := &daemon.SnapInstruction{Action: "remove", Purge: true, Snaps: []naming.InstanceName{"foo", "bar"}}
 	st := d.Overlord().State()
 	st.Lock()
 	res, err := inst.DispatchForMany()(context.Background(), inst, st)
@@ -2264,7 +2264,7 @@ func (s *snapsSuite) TestPostSnapTerminateWrongAction(c *check.C) {
 func (s *snapsSuite) TestPostSnapTerminateWithRevisionSet(c *check.C) {
 	s.daemonWithOverlordMock()
 
-	defer daemon.MockSnapstateRemove(func(st *state.State, name string, revision snap.Revision, flags *snapstate.RemoveFlags) (*state.TaskSet, error) {
+	defer daemon.MockSnapstateRemove(func(st *state.State, name naming.InstanceName, revision snap.Revision, flags *snapstate.RemoveFlags) (*state.TaskSet, error) {
 		c.Check(name, check.Equals, "some-snap")
 		c.Check(flags.Terminate, check.Equals, true)
 		t := st.NewTask("fake-remove", "Remove one")
@@ -2420,7 +2420,7 @@ func (s *snapsSuite) TestInstall(c *check.C) {
 		Action: "install",
 		// Install the snap in developer mode
 		DevMode: true,
-		Snaps:   []string{"fake"},
+		Snaps:   []naming.InstanceName{"fake"},
 	}
 
 	st := d.Overlord().State()
@@ -2444,7 +2444,7 @@ func (s *snapsSuite) TestInstallWithQuotaGroup(c *check.C) {
 	d := s.daemon(c)
 	inst := &daemon.SnapInstruction{
 		Action:         "install",
-		Snaps:          []string{"fake"},
+		Snaps:          []naming.InstanceName{"fake"},
 		QuotaGroupName: "test-group",
 	}
 
@@ -2471,7 +2471,7 @@ func (s *snapsSuite) TestInstallDevMode(c *check.C) {
 		Action: "install",
 		// Install the snap in developer mode
 		DevMode: true,
-		Snaps:   []string{"fake"},
+		Snaps:   []naming.InstanceName{"fake"},
 	}
 
 	st := d.Overlord().State()
@@ -2497,7 +2497,7 @@ func (s *snapsSuite) TestInstallJailMode(c *check.C) {
 	inst := &daemon.SnapInstruction{
 		Action:   "install",
 		JailMode: true,
-		Snaps:    []string{"fake"},
+		Snaps:    []naming.InstanceName{"fake"},
 	}
 
 	st := d.Overlord().State()
@@ -2517,7 +2517,7 @@ func (s *snapsSuite) TestInstallJailModeDevModeOS(c *check.C) {
 	inst := &daemon.SnapInstruction{
 		Action:   "install",
 		JailMode: true,
-		Snaps:    []string{"foo"},
+		Snaps:    []naming.InstanceName{"foo"},
 	}
 
 	st := d.Overlord().State()
@@ -2533,7 +2533,7 @@ func (s *snapsSuite) TestInstallJailModeDevMode(c *check.C) {
 		Action:   "install",
 		DevMode:  true,
 		JailMode: true,
-		Snaps:    []string{"foo"},
+		Snaps:    []naming.InstanceName{"foo"},
 	}
 
 	st := d.Overlord().State()
@@ -2562,7 +2562,7 @@ func (s *snapsSuite) TestInstallCohort(c *check.C) {
 	d := s.daemon(c)
 	inst := &daemon.SnapInstruction{
 		Action: "install",
-		Snaps:  []string{"fake"},
+		Snaps:  []naming.InstanceName{"fake"},
 	}
 	inst.CohortKey = "To the legion of the lost ones, to the cohort of the damned."
 
@@ -2599,7 +2599,7 @@ func (s *snapsSuite) TestInstallIgnoreValidation(c *check.C) {
 	inst := &daemon.SnapInstruction{
 		Action:           "install",
 		IgnoreValidation: true,
-		Snaps:            []string{"some-snap"},
+		Snaps:            []naming.InstanceName{"some-snap"},
 	}
 
 	st := d.Overlord().State()
@@ -2628,7 +2628,7 @@ func (s *snapsSuite) TestInstallAllowUnsupportedInstances(c *check.C) {
 	})()
 
 	d := s.daemon(c)
-	inst := &daemon.SnapInstruction{Action: "install", Snaps: []string{"some-snap"}, AllowUnsupportedInstances: true}
+	inst := &daemon.SnapInstruction{Action: "install", Snaps: []naming.InstanceName{"some-snap"}, AllowUnsupportedInstances: true}
 	st := d.Overlord().State()
 	st.Lock()
 	defer st.Unlock()
@@ -2644,7 +2644,7 @@ func (s *snapsSuite) TestInstallEmptyName(c *check.C) {
 	d := s.daemon(c)
 	inst := &daemon.SnapInstruction{
 		Action: "install",
-		Snaps:  []string{""},
+		Snaps:  []naming.InstanceName{""},
 	}
 
 	st := d.Overlord().State()
@@ -2662,7 +2662,7 @@ func (s *snapsSuite) TestInstallOneAlreadyInstalledSnap(c *check.C) {
 	d := s.daemon(c)
 	inst := &daemon.SnapInstruction{
 		Action: "install",
-		Snaps:  []string{"some-snap"},
+		Snaps:  []naming.InstanceName{"some-snap"},
 	}
 
 	st := d.Overlord().State()
@@ -2695,8 +2695,8 @@ func (s *snapsSuite) TestInstallOneAlreadyInstalledComponent(c *check.C) {
 	d := s.daemon(c)
 	inst := &daemon.SnapInstruction{
 		Action:        "install",
-		Snaps:         []string{"some-snap"},
-		CompsForSnaps: map[string][]string{"some-snap": {"one"}},
+		Snaps:         []naming.InstanceName{"some-snap"},
+		CompsForSnaps: map[naming.InstanceName][]string{"some-snap": {"one"}},
 	}
 
 	st := d.Overlord().State()
@@ -2743,8 +2743,8 @@ func (s *snapsSuite) TestInstallManySomeSnapsAndComponentsAlreadyInstalled(c *ch
 	d := s.daemon(c)
 	inst := &daemon.SnapInstruction{
 		Action:        "install",
-		Snaps:         []string{"some-snap", "other-snap", "some-other-snap"},
-		CompsForSnaps: map[string][]string{"some-snap": {"one"}, "other-snap": {"one"}},
+		Snaps:         []naming.InstanceName{"some-snap", "other-snap", "some-other-snap"},
+		CompsForSnaps: map[naming.InstanceName][]string{"some-snap": {"one"}, "other-snap": {"one"}},
 	}
 
 	st := d.Overlord().State()
@@ -2788,8 +2788,8 @@ func (s *snapsSuite) TestInstallManySomeSnapsAndComponentsAlreadyInstalled(c *ch
 
 	res, err := inst.DispatchForMany()(context.Background(), inst, st)
 	c.Check(err, check.IsNil)
-	c.Check(res.Affected, check.DeepEquals, []string{"some-other-snap"})
-	c.Check(res.AffectedComponents, check.DeepEquals, map[string][]string{"other-snap": {"one"}})
+	c.Check(res.Affected, check.DeepEquals, []naming.InstanceName{"some-other-snap"})
+	c.Check(res.AffectedComponents, check.DeepEquals, map[naming.InstanceName][]string{"other-snap": {"one"}})
 
 }
 
@@ -2928,7 +2928,7 @@ func (s *snapsSuite) TestRefresh(c *check.C) {
 	d := s.daemon(c)
 	inst := &daemon.SnapInstruction{
 		Action: "refresh",
-		Snaps:  []string{"some-snap"},
+		Snaps:  []naming.InstanceName{"some-snap"},
 	}
 	inst.SetUserID(17)
 
@@ -2970,7 +2970,7 @@ func (s *snapsSuite) TestRefreshDevMode(c *check.C) {
 	inst := &daemon.SnapInstruction{
 		Action:  "refresh",
 		DevMode: true,
-		Snaps:   []string{"some-snap"},
+		Snaps:   []naming.InstanceName{"some-snap"},
 	}
 	inst.SetUserID(17)
 
@@ -3006,7 +3006,7 @@ func (s *snapsSuite) TestRefreshClassic(c *check.C) {
 	inst := &daemon.SnapInstruction{
 		Action:  "refresh",
 		Classic: true,
-		Snaps:   []string{"some-snap"},
+		Snaps:   []naming.InstanceName{"some-snap"},
 	}
 	inst.SetUserID(17)
 
@@ -3044,7 +3044,7 @@ func (s *snapsSuite) TestRefreshIgnoreValidation(c *check.C) {
 	inst := &daemon.SnapInstruction{
 		Action:           "refresh",
 		IgnoreValidation: true,
-		Snaps:            []string{"some-snap"},
+		Snaps:            []naming.InstanceName{"some-snap"},
 	}
 	inst.SetUserID(17)
 
@@ -3086,7 +3086,7 @@ func (s *snapsSuite) TestRefreshIgnoreRunning(c *check.C) {
 	inst := &daemon.SnapInstruction{
 		Action:        "refresh",
 		IgnoreRunning: true,
-		Snaps:         []string{"some-snap"},
+		Snaps:         []naming.InstanceName{"some-snap"},
 	}
 
 	st := d.Overlord().State()
@@ -3121,7 +3121,7 @@ func (s *snapsSuite) TestRefreshAllowUnsupportedInstances(c *check.C) {
 	inst := &daemon.SnapInstruction{
 		Action:                    "refresh",
 		AllowUnsupportedInstances: true,
-		Snaps:                     []string{"some-snap_foo"},
+		Snaps:                     []naming.InstanceName{"some-snap_foo"},
 	}
 
 	st := d.Overlord().State()
@@ -3152,7 +3152,7 @@ func (s *snapsSuite) TestRefreshCohort(c *check.C) {
 	d := s.daemon(c)
 	inst := &daemon.SnapInstruction{
 		Action: "refresh",
-		Snaps:  []string{"some-snap"},
+		Snaps:  []naming.InstanceName{"some-snap"},
 	}
 	inst.CohortKey = "xyzzy"
 
@@ -3183,7 +3183,7 @@ func (s *snapsSuite) TestRefreshLeaveCohort(c *check.C) {
 	d := s.daemon(c)
 	inst := &daemon.SnapInstruction{
 		Action: "refresh",
-		Snaps:  []string{"some-snap"},
+		Snaps:  []naming.InstanceName{"some-snap"},
 	}
 	inst.LeaveCohort = true
 
@@ -3232,7 +3232,7 @@ func (s *snapsSuite) TestSwitchInstruction(c *check.C) {
 		leave = nil
 		inst := &daemon.SnapInstruction{
 			Action: "switch",
-			Snaps:  []string{"some-snap"},
+			Snaps:  []naming.InstanceName{"some-snap"},
 		}
 		inst.CohortKey = t.cohort
 		inst.LeaveCohort = t.leave
@@ -3256,12 +3256,12 @@ func (s *snapsSuite) testRevertSnap(inst *daemon.SnapInstruction, c *check.C) {
 	instFlags, err := inst.ModeFlags()
 	c.Assert(err, check.IsNil)
 
-	defer daemon.MockSnapstateRevert(func(s *state.State, name string, flags snapstate.Flags, fromChange string) (*state.TaskSet, error) {
+	defer daemon.MockSnapstateRevert(func(s *state.State, name naming.InstanceName, flags snapstate.Flags, fromChange string) (*state.TaskSet, error) {
 		c.Check(flags, check.Equals, instFlags)
-		queue = append(queue, name)
+		queue = append(queue, name.String())
 		return nil, nil
 	})()
-	defer daemon.MockSnapstateRevertToRevision(func(s *state.State, name string, rev snap.Revision, flags snapstate.Flags, fromChange string) (*state.TaskSet, error) {
+	defer daemon.MockSnapstateRevertToRevision(func(s *state.State, name naming.InstanceName, rev snap.Revision, flags snapstate.Flags, fromChange string) (*state.TaskSet, error) {
 		c.Check(flags, check.Equals, instFlags)
 		queue = append(queue, fmt.Sprintf("%s (%s)", name, rev))
 		return nil, nil
@@ -3269,7 +3269,7 @@ func (s *snapsSuite) testRevertSnap(inst *daemon.SnapInstruction, c *check.C) {
 
 	d := s.daemon(c)
 	inst.Action = "revert"
-	inst.Snaps = []string{"some-snap"}
+	inst.Snaps = []naming.InstanceName{"some-snap"}
 
 	st := d.Overlord().State()
 	st.Lock()
@@ -3277,7 +3277,7 @@ func (s *snapsSuite) testRevertSnap(inst *daemon.SnapInstruction, c *check.C) {
 	res, err := inst.Dispatch()(context.Background(), inst, st)
 	c.Check(err, check.IsNil)
 	if inst.Revision.Unset() {
-		c.Check(queue, check.DeepEquals, []string{inst.Snaps[0]})
+		c.Check(queue, check.DeepEquals, []string{inst.Snaps[0].String()})
 	} else {
 		c.Check(queue, check.DeepEquals, []string{fmt.Sprintf("%s (%s)", inst.Snaps[0], inst.Revision)})
 	}
@@ -3355,7 +3355,7 @@ func (s *snapsSuite) TestErrToResponseNoSnapsDoesNotPanic(c *check.C) {
 }
 
 func (s *snapsSuite) TestErrToResponseForRevisionNotAvailable(c *check.C) {
-	si := &daemon.SnapInstruction{Action: "frobble", Snaps: []string{"foo"}}
+	si := &daemon.SnapInstruction{Action: "frobble", Snaps: []naming.InstanceName{"foo"}}
 
 	thisArch := arch.DpkgArchitecture()
 
@@ -3416,7 +3416,7 @@ func (s *snapsSuite) TestErrToResponseForRevisionNotAvailable(c *check.C) {
 }
 
 func (s *snapsSuite) TestErrToResponseForChangeConflict(c *check.C) {
-	si := &daemon.SnapInstruction{Action: "frobble", Snaps: []string{"foo"}}
+	si := &daemon.SnapInstruction{Action: "frobble", Snaps: []naming.InstanceName{"foo"}}
 
 	err := &snapstate.ChangeConflictError{Snap: "foo", ChangeKind: "install"}
 	rspe := si.ErrToResponse(err)
@@ -3549,7 +3549,7 @@ func (s *snapsSuite) TestRefreshEnforce(c *check.C) {
 	res, err := inst.DispatchForMany()(context.Background(), inst, st)
 	c.Assert(err, check.IsNil)
 	c.Check(res.Summary, check.Equals, `Enforce validation sets "foo/bar=2", "foo/baz" for snaps "install-snap", "update-snap"`)
-	c.Check(res.Affected, check.DeepEquals, []string{"install-snap", "update-snap"})
+	c.Check(res.Affected, check.DeepEquals, []naming.InstanceName{"install-snap", "update-snap"})
 }
 
 func (s *snapsSuite) TestRefreshEnforceWithPreexistingSet(c *check.C) {
@@ -3657,7 +3657,7 @@ func (s *snapsSuite) TestRefreshEnforceWithPreexistingSet(c *check.C) {
 	res, err := inst.DispatchForMany()(context.Background(), inst, st)
 	c.Assert(err, check.IsNil)
 	c.Check(res.Summary, check.Equals, `Enforce validation sets "foo/new=2" for snaps "install-snap"`)
-	c.Check(res.Affected, check.DeepEquals, []string{"install-snap"})
+	c.Check(res.Affected, check.DeepEquals, []naming.InstanceName{"install-snap"})
 }
 
 func (s *snapsSuite) TestRefreshEnforceTryEnforceValidationSetsError(c *check.C) {
@@ -3722,7 +3722,7 @@ func (s *snapsSuite) TestRefreshEnforceWithSnapsIsAnError(c *check.C) {
 	})()
 
 	d := s.daemon(c)
-	inst := &daemon.SnapInstruction{Action: "refresh", Snaps: []string{"some-snap"}, ValidationSets: []string{"foo/baz"}}
+	inst := &daemon.SnapInstruction{Action: "refresh", Snaps: []naming.InstanceName{"some-snap"}, ValidationSets: []string{"foo/baz"}}
 
 	st := d.Overlord().State()
 	st.Lock()
@@ -3824,7 +3824,7 @@ func (s *snapsSuite) TestHoldAllRefreshes(c *check.C) {
 }
 
 func (s *snapsSuite) TestHoldManyRefreshes(c *check.C) {
-	snaps := []string{"some-snap", "other-snap"}
+	snaps := []naming.InstanceName{"some-snap", "other-snap"}
 	d := s.daemon(c)
 	st := d.Overlord().State()
 	st.Lock()
@@ -3832,7 +3832,7 @@ func (s *snapsSuite) TestHoldManyRefreshes(c *check.C) {
 
 	for _, time := range []string{"forever", "0001-02-03T00:00:00Z"} {
 		called := false
-		restore := daemon.MockSnapstateHoldRefreshesBySystem(func(s *state.State, level snapstate.HoldLevel, mockTime string, mockSnaps []string) error {
+		restore := daemon.MockSnapstateHoldRefreshesBySystem(func(s *state.State, level snapstate.HoldLevel, mockTime string, mockSnaps []naming.InstanceName) error {
 			called = true
 			c.Assert(level, check.Equals, snapstate.HoldAutoRefresh)
 			c.Assert(mockTime, check.Equals, time)
@@ -3865,17 +3865,17 @@ func (s *snapsSuite) TestHoldRefresh(c *check.C) {
 
 	for _, time := range []string{"forever", "0001-02-03T00:00:00Z"} {
 		called := false
-		restore := daemon.MockSnapstateHoldRefreshesBySystem(func(s *state.State, level snapstate.HoldLevel, mockTime string, mockSnaps []string) error {
+		restore := daemon.MockSnapstateHoldRefreshesBySystem(func(s *state.State, level snapstate.HoldLevel, mockTime string, mockSnaps []naming.InstanceName) error {
 			called = true
 			c.Assert(level, check.Equals, snapstate.HoldGeneral)
 			c.Assert(mockTime, check.Equals, time)
-			c.Assert(mockSnaps, check.DeepEquals, []string{"some-snap"})
+			c.Assert(mockSnaps, check.DeepEquals, []naming.InstanceName{"some-snap"})
 			return nil
 		})
 
 		inst := &daemon.SnapInstruction{
 			Action:    "hold",
-			Snaps:     []string{"some-snap"},
+			Snaps:     []naming.InstanceName{"some-snap"},
 			Time:      time,
 			HoldLevel: "general",
 		}
@@ -3914,9 +3914,9 @@ func (s *snapsSuite) TestUnholdAllRefreshes(c *check.C) {
 }
 
 func (s *snapsSuite) TestUnholdManyRefreshes(c *check.C) {
-	snaps := []string{"some-snap", "other-snap"}
+	snaps := []naming.InstanceName{"some-snap", "other-snap"}
 
-	restore := daemon.MockSnapstateProceedWithRefresh(func(s *state.State, gatingSnap string, mockSnaps []string) error {
+	restore := daemon.MockSnapstateProceedWithRefresh(func(s *state.State, gatingSnap string, mockSnaps []naming.InstanceName) error {
 		c.Assert(mockSnaps, check.DeepEquals, snaps)
 		c.Assert(gatingSnap, check.Equals, "system")
 		return nil
@@ -3941,8 +3941,8 @@ func (s *snapsSuite) TestUnholdManyRefreshes(c *check.C) {
 }
 
 func (s *snapsSuite) TestUnholdRefresh(c *check.C) {
-	restore := daemon.MockSnapstateProceedWithRefresh(func(s *state.State, gatingSnap string, mockSnaps []string) error {
-		c.Assert(mockSnaps, check.DeepEquals, []string{"some-snap"})
+	restore := daemon.MockSnapstateProceedWithRefresh(func(s *state.State, gatingSnap string, mockSnaps []naming.InstanceName) error {
+		c.Assert(mockSnaps, check.DeepEquals, []naming.InstanceName{"some-snap"})
 		c.Assert(gatingSnap, check.Equals, "system")
 		return nil
 	})
@@ -3950,7 +3950,7 @@ func (s *snapsSuite) TestUnholdRefresh(c *check.C) {
 
 	inst := &daemon.SnapInstruction{
 		Action: "unhold",
-		Snaps:  []string{"some-snap"},
+		Snaps:  []naming.InstanceName{"some-snap"},
 	}
 
 	d := s.daemon(c)
@@ -3966,8 +3966,8 @@ func (s *snapsSuite) TestUnholdRefresh(c *check.C) {
 }
 
 func (s *snapsSuite) TestUnholEndpoint(c *check.C) {
-	restoreProceedWithRefresh := daemon.MockSnapstateProceedWithRefresh(func(s *state.State, gatingSnap string, mockSnaps []string) error {
-		c.Assert(mockSnaps, check.DeepEquals, []string{"some-snap"})
+	restoreProceedWithRefresh := daemon.MockSnapstateProceedWithRefresh(func(s *state.State, gatingSnap string, mockSnaps []naming.InstanceName) error {
+		c.Assert(mockSnaps, check.DeepEquals, []naming.InstanceName{"some-snap"})
 		c.Assert(gatingSnap, check.Equals, "system")
 		return nil
 	})
@@ -4248,7 +4248,7 @@ func (s *snapsSuite) TestPostComponentsRemoveManyWithSnaps(c *check.C) {
 	d := s.daemonWithOverlordMockAndStore()
 
 	var snapTsk *state.Task
-	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []string, opts *snapstate.RemoveFlags) ([]string, []*state.TaskSet, error) {
+	defer daemon.MockSnapstateRemoveMany(func(s *state.State, names []naming.InstanceName, opts *snapstate.RemoveFlags) ([]naming.InstanceName, []*state.TaskSet, error) {
 		c.Check(names, check.HasLen, 2)
 		snapTsk = s.NewTask("fake-remove-2", "Remove two")
 		return names, []*state.TaskSet{state.NewTaskSet(snapTsk)}, nil

@@ -2535,67 +2535,16 @@ snapd-info:
 	c.Assert(err, ErrorMatches, `(?s)cannot parse snap.yaml: yaml: unmarshal errors:.*`)
 }
 
-func (s *YamlSuite) TestUnmarshalUbuntuCoreTracksRejectsNonTrackOnly(c *C) {
-	const tmpl = `
-name: snapd
-version: 1.0
-snapd-info:
-  ubuntu-core-tracks:
-    "18":
-      %s
-`
-	for _, t := range []struct {
-		rule string
-		err  string
-	}{
-		{`latest: "18/stable"`, `target track "18/stable" for boot base 18 is not a track-only channel`},
-		{`latest: "stable"`, `target track "stable" for boot base 18 is not a track-only channel`},
-		{`latest: ""`, `target track "" for boot base 18 is not a track-only channel`},
-		{`latest/stable: "18"`, `input track "latest/stable" for boot base 18 is not a track-only channel`},
-		{`"": "18"`, `input track "" for boot base 18 is not a track-only channel`},
-		{`stable: "18"`, `input track "stable" for boot base 18 is not a track-only channel`},
-	} {
-		_, err := snap.InfoFromSnapYaml([]byte(fmt.Sprintf(tmpl, t.rule)))
-		c.Check(err, ErrorMatches, `invalid ubuntu-core-tracks: `+t.err, Commentf("rule %s", t.rule))
-	}
-}
-
-func (s *YamlSuite) TestUnmarshalUbuntuCoreTracksRejectsBadBootBase(c *C) {
-	const tmpl = `
-name: snapd
-version: 1.0
-snapd-info:
-  ubuntu-core-tracks:
-    "%s":
-      latest: "18"
-`
-	for _, t := range []struct {
-		bootBase string
-		err      string
-	}{
-		{"", `empty boot base`},
-		{"core18", `cannot parse boot base "core18":.*`},
-		// an odd spelling would never be found by uctrack.Resolve, and
-		// normalizing it instead would let "018" and "18" collide
-		{"018", `boot base "018" is not a plain Ubuntu Core version number`},
-		{"+18", `boot base "\+18" is not a plain Ubuntu Core version number`},
-		{"-18", `boot base "-18" is not a plain Ubuntu Core version number`},
-		{"0", `boot base "0" is not a plain Ubuntu Core version number`},
-	} {
-		_, err := snap.InfoFromSnapYaml([]byte(fmt.Sprintf(tmpl, t.bootBase)))
-		c.Check(err, ErrorMatches, `invalid ubuntu-core-tracks: `+t.err, Commentf("boot base %q", t.bootBase))
-	}
-}
-
-func (s *YamlSuite) TestUnmarshalUbuntuCoreTracksRejectsEmptyTrackMap(c *C) {
+func (s *YamlSuite) TestUnmarshalUbuntuCoreTracksRejectsBadTarget(c *C) {
 	_, err := snap.InfoFromSnapYaml([]byte(`
 name: snapd
 version: 1.0
 snapd-info:
   ubuntu-core-tracks:
-    "18": {}
+    "18":
+      latest: "24"
 `))
-	c.Check(err, ErrorMatches, `invalid ubuntu-core-tracks: empty track map for boot base 18`)
+	c.Check(err, ErrorMatches, `invalid ubuntu-core-tracks: target track "24" for boot base version 18 must be 18 or 18- followed by a non-empty suffix`)
 }
 
 func (s *YamlSuite) TestUnmarshalSnapdInfoRejectedOnApp(c *C) {

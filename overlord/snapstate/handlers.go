@@ -3679,6 +3679,12 @@ func (m *SnapManager) doDiscardSnap(t *state.Task, _ *tomb.Tomb) error {
 			t.Errorf("cannot discard snap namespace %q, will retry in 3 mins: %s", snapsup.InstanceName(), err)
 			return &state.Retry{After: 3 * time.Minute}
 		}
+		// Remove the freezer cgroup before clearing any run inhibition so that
+		// inhibited launches cannot resume and recreate the group during cleanup.
+		// Running processes may remain, so cleanup must not prevent snap removal.
+		if err := m.backend.RemoveSnapFreezerCgroup(snapsup.InstanceName(), st.Unlocker()); err != nil {
+			logger.Noticef("cannot remove freezer cgroup for snap %q: %v", snapsup.InstanceName(), err)
+		}
 		err = m.backend.RemoveSnapInhibitLock(snapsup.InstanceName(), st.Unlocker())
 		if err != nil {
 			return err
@@ -4948,16 +4954,16 @@ var maybeRestoreValidationSetsAndRevertSnaps = func(st *state.State, refreshedSn
 
 	// revert some or all snaps
 	var tss []*state.TaskSet
-	for _, snapName := range refreshedSnaps {
-		if verr.WrongRevisionSnaps[snapName.String()] != nil {
+	for _, instanceName := range refreshedSnaps {
+		if verr.WrongRevisionSnaps[instanceName.String()] != nil {
 			// XXX: should we be extra paranoid and use RevertToRevision with
 			// the specific revision from verr.WrongRevisionSnaps?
-			ts, err := Revert(st, snapName.String(), Flags{RevertStatus: NotBlocked}, fromChange)
+			ts, err := Revert(st, instanceName, Flags{RevertStatus: NotBlocked}, fromChange)
 			if err != nil {
-				return nil, fmt.Errorf("cannot revert snap %q: %v", snapName, err)
+				return nil, fmt.Errorf("cannot revert snap %q: %v", instanceName, err)
 			}
 			tss = append(tss, ts)
-			delete(verr.WrongRevisionSnaps, snapName.String())
+			delete(verr.WrongRevisionSnaps, instanceName.String())
 		}
 	}
 

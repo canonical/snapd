@@ -42,5 +42,7 @@ execute: |
     export SPREAD_HTTPS_PROXY="$HTTPS_PROXY"
     export SPREAD_NO_PROXY="$NO_PROXY"
     export SPREAD_SNAPD_USE_PROXY="$SNAPD_USE_PROXY"
+    export SPREAD_USE_PKGPROXY="$USE_PKGPROXY"
+    export SPREAD_PKGPROXY_URL="$PKGPROXY_URL"
 
     "$SPREAD" -v "external:$NESTED_SPREAD_SYSTEM:tests/smoke/..."

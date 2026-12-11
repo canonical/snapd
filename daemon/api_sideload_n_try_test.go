@@ -1988,6 +1988,97 @@ func withComponents(yaml string, comps []string) string {
 	return b.String()
 }
 
+func (s *sideloadSuite) TestSideloadDuplicateComponents(c *check.C) {
+	const uploadSnap = false
+	const sameFile = false
+	s.testSideloadDuplicateComponents(c, uploadSnap, sameFile)
+}
+
+func (s *sideloadSuite) TestSideloadDuplicateComponentFile(c *check.C) {
+	const uploadSnap = false
+	const sameFile = true
+	s.testSideloadDuplicateComponents(c, uploadSnap, sameFile)
+}
+
+func (s *sideloadSuite) TestSideloadSnapWithDuplicateComponents(c *check.C) {
+	const uploadSnap = true
+	const sameFile = false
+	s.testSideloadDuplicateComponents(c, uploadSnap, sameFile)
+}
+
+func (s *sideloadSuite) TestSideloadSnapWithDuplicateComponentFile(c *check.C) {
+	const uploadSnap = true
+	const sameFile = true
+	s.testSideloadDuplicateComponents(c, uploadSnap, sameFile)
+}
+
+func (s *sideloadSuite) testSideloadDuplicateComponents(c *check.C, uploadSnap, sameFile bool) {
+	d := s.daemon(c)
+	s.markSeeded(d)
+	snapYaml := withComponents("name: one\nversion: 1.0\n", []string{"comp-one"})
+	var paths []string
+	if uploadSnap {
+		paths = append(paths, snaptest.MakeTestSnapWithFiles(c, snapYaml, nil))
+	} else {
+		s.mockSnap(c, snapYaml)
+	}
+	componentYaml := "component: one+comp-one\nversion: 1.0\ntype: standard\n"
+	firstPath := snaptest.MakeTestComponent(c, componentYaml)
+	secondPath := firstPath
+	if !sameFile {
+		secondPath = snaptest.MakeTestComponent(c, strings.Replace(componentYaml, "1.0", "2.0", 1))
+	}
+	paths = append(paths, firstPath, secondPath)
+	body := makeFormData(c, paths, map[string]string{"dangerous": "true"})
+	req, err := http.NewRequest("POST", "/v2/snaps", strings.NewReader(body))
+	c.Assert(err, check.IsNil)
+	req.Header.Set("Content-Type", "multipart/thing; boundary=--hello--")
+	s.asUserAuth(c, req)
+
+	rsp := s.errorReq(c, req, s.authUser, actionIsExpected)
+	c.Check(rsp.JSON().Status, check.Equals, 400)
+	c.Check(rsp.Message, check.Equals, `cannot install component "one+comp-one" more than once`)
+	st := d.Overlord().State()
+	st.Lock()
+	defer st.Unlock()
+	c.Check(st.TaskCount(), check.Equals, 0)
+}
+
+func (s *sideloadSuite) TestSideloadSameComponentNameForDifferentSnaps(c *check.C) {
+	d := s.daemon(c)
+	s.markSeeded(d)
+	_, restoreEnsure := daemon.MockEnsureStateSoon(func(*state.State) {})
+	defer restoreEnsure()
+
+	var paths []string
+	for _, name := range []string{"one", "two"} {
+		s.mkInstalledInState(c, d, name, "", "1.0", snap.R(-1), true, "components:\n  comp:\n    type: standard\n")
+		componentYaml := fmt.Sprintf("component: %s+comp\nversion: 1.0\ntype: standard\n", name)
+		paths = append(paths, snaptest.MakeTestComponent(c, componentYaml))
+	}
+	body := makeFormData(c, paths, map[string]string{"dangerous": "true"})
+	req, err := http.NewRequest("POST", "/v2/snaps", strings.NewReader(body))
+	c.Assert(err, check.IsNil)
+	req.Header.Set("Content-Type", "multipart/thing; boundary=--hello--")
+	s.asUserAuth(c, req)
+
+	rsp := s.asyncReq(c, req, s.authUser, actionIsExpected)
+
+	st := d.Overlord().State()
+	st.Lock()
+	defer st.Unlock()
+	chg := st.Change(rsp.Change)
+	c.Assert(chg, check.NotNil)
+	var data map[string]any
+	c.Assert(chg.Get("api-data", &data), check.IsNil)
+	c.Check(data, check.DeepEquals, map[string]any{
+		"components": map[string]any{
+			"one": []any{"comp"},
+			"two": []any{"comp"},
+		},
+	})
+}
+
 func (s *sideloadSuite) TestSideloadManyOnlyComponents(c *check.C) {
 	d := s.daemonWithFakeSnapManager(c)
 	s.markSeeded(d)

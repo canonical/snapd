@@ -285,7 +285,7 @@ func MockSnapstateSwitch(mock func(*state.State, naming.InstanceName, *snapstate
 	}
 }
 
-func MockSnapstateRevert(mock func(*state.State, string, snapstate.Flags, string) (*state.TaskSet, error)) (restore func()) {
+func MockSnapstateRevert(mock func(*state.State, naming.InstanceName, snapstate.Flags, string) (*state.TaskSet, error)) (restore func()) {
 	oldSnapstateRevert := snapstateRevert
 	snapstateRevert = mock
 	return func() {
@@ -293,7 +293,7 @@ func MockSnapstateRevert(mock func(*state.State, string, snapstate.Flags, string
 	}
 }
 
-func MockSnapstateRevertToRevision(mock func(*state.State, string, snap.Revision, snapstate.Flags, string) (*state.TaskSet, error)) (restore func()) {
+func MockSnapstateRevertToRevision(mock func(*state.State, naming.InstanceName, snap.Revision, snapstate.Flags, string) (*state.TaskSet, error)) (restore func()) {
 	oldSnapstateRevertToRevision := snapstateRevertToRevision
 	snapstateRevertToRevision = mock
 	return func() {
@@ -301,7 +301,7 @@ func MockSnapstateRevertToRevision(mock func(*state.State, string, snap.Revision
 	}
 }
 
-func MockSnapstateRemove(mock func(st *state.State, name string, revision snap.Revision, flags *snapstate.RemoveFlags) (*state.TaskSet, error)) (restore func()) {
+func MockSnapstateRemove(mock func(st *state.State, name naming.InstanceName, revision snap.Revision, flags *snapstate.RemoveFlags) (*state.TaskSet, error)) (restore func()) {
 	oldSnapstateRemove := snapstateRemove
 	snapstateRemove = mock
 	return func() {
@@ -309,7 +309,7 @@ func MockSnapstateRemove(mock func(st *state.State, name string, revision snap.R
 	}
 }
 
-func MockSnapstateRemoveMany(mock func(*state.State, []string, *snapstate.RemoveFlags) ([]string, []*state.TaskSet, error)) (restore func()) {
+func MockSnapstateRemoveMany(mock func(*state.State, []naming.InstanceName, *snapstate.RemoveFlags) ([]naming.InstanceName, []*state.TaskSet, error)) (restore func()) {
 	oldSnapstateRemoveMany := snapstateRemoveMany
 	snapstateRemoveMany = mock
 	return func() {
@@ -349,7 +349,7 @@ func MockSnapstateMigrate(mock func(*state.State, []naming.InstanceName) ([]*sta
 	}
 }
 
-func MockSnapstateProceedWithRefresh(f func(st *state.State, gatingSnap string, snaps []string) error) (restore func()) {
+func MockSnapstateProceedWithRefresh(f func(st *state.State, gatingSnap string, snaps []naming.InstanceName) error) (restore func()) {
 	old := snapstateProceedWithRefresh
 	snapstateProceedWithRefresh = f
 	return func() {
@@ -357,7 +357,7 @@ func MockSnapstateProceedWithRefresh(f func(st *state.State, gatingSnap string, 
 	}
 }
 
-func MockSnapstateHoldRefreshesBySystem(f func(st *state.State, level snapstate.HoldLevel, time string, snaps []string) error) (restore func()) {
+func MockSnapstateHoldRefreshesBySystem(f func(st *state.State, level snapstate.HoldLevel, time string, snaps []naming.InstanceName) error) (restore func()) {
 	old := snapstateHoldRefreshesBySystem
 	snapstateHoldRefreshesBySystem = f
 	return func() {

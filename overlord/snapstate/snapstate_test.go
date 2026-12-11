@@ -6298,6 +6298,10 @@ func (s *snapmgrTestSuite) TestTransitionCoreRunThrough(c *C) {
 			name: "ubuntu-core",
 		},
 		{
+			op:   "remove-freezer-cgroup",
+			name: "ubuntu-core",
+		},
+		{
 			op:   "remove-inhibit-lock",
 			name: "ubuntu-core",
 		},
@@ -6410,6 +6414,10 @@ func (s *snapmgrTestSuite) TestTransitionCoreRunThroughWithCore(c *C) {
 		},
 		{
 			op:   "discard-namespace",
+			name: "ubuntu-core",
+		},
+		{
+			op:   "remove-freezer-cgroup",
 			name: "ubuntu-core",
 		},
 		{
@@ -6993,7 +7001,7 @@ func (s *snapmgrTestSuite) TestConflictMany(c *C) {
 			Active:  false,
 		})
 
-		ts, err := snapstate.Enable(s.state, instanceName.String())
+		ts, err := snapstate.Enable(s.state, instanceName)
 		c.Assert(err, IsNil)
 		// need a change to make the tasks visible
 		s.state.NewChange("enable", "...").AddAll(ts)
@@ -7036,7 +7044,7 @@ func (s *snapmgrTestSuite) TestConflictChangeId(c *C) {
 			Current: snap.R(11),
 		})
 
-		ts, err := snapstate.Enable(s.state, name.String())
+		ts, err := snapstate.Enable(s.state, name)
 		c.Assert(err, IsNil)
 
 		changes[i] = s.state.NewChange("enable", "...")
