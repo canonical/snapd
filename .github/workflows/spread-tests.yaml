@@ -130,7 +130,7 @@ jobs:
           killall -9 spread || true
 
     - name: Checkout code
-      uses: actions/checkout@v6
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         # spread uses tags as delta reference
         fetch-depth: 0
@@ -217,7 +217,7 @@ jobs:
 
     - name: Get changed files
       id: changed-files
-      uses: tj-actions/changed-files@22103cc46bda19c2b464ffe86db46df6922fd323 # v47.0.5
+      uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 # v47.0.6
       with:
         json: true
         escape_json: false
@@ -327,7 +327,7 @@ jobs:
 
     - name: Checkout snapd-testing-skip
       if: ${{ env.SKIP_SPREAD_LABEL != 'true' && env.RUN_TESTS == 'true' }}
-      uses: actions/checkout@v6
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
           repository: canonical/snapd-testing-skip
           path: snapd-testing-skip
@@ -796,7 +796,7 @@ jobs:
       SCENARIO: ${{ inputs.scenario }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download filtered log for Grafana
         if: ${{ inputs.log-to-grafana }}
