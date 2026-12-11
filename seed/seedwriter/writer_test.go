@@ -889,9 +889,21 @@ func (s *writerSuite) TestDownloadedMissingDefaultProvider(c *C) {
 	s.makeSnap(c, "pc-kernel=18", "")
 	s.makeSnap(c, "pc=18", "")
 	s.makeSnap(c, "cont-consumer", "developerid")
+	s.makeSnap(c, "cont-producer", "developerid")
 
-	_, _, err := s.upToDownloaded(c, model, s.fillDownloadedSnap, s.fetchAsserts(c))
-	c.Check(err, ErrorMatches, `prerequisites need to be added explicitly: cannot use snap "cont-consumer": default provider "cont-producer" or any alternative provider for content "cont" is missing`)
+	complete, w, err := s.upToDownloaded(c, model, s.fillDownloadedSnap, s.fetchAsserts(c))
+	c.Assert(err, IsNil)
+	c.Check(complete, Equals, false)
+
+	// the missing default provider is added
+	snaps, err := w.SnapsToDownload()
+	c.Assert(err, IsNil)
+	c.Assert(snaps, HasLen, 1)
+	c.Check(snaps[0].SnapName().String(), Equals, "cont-producer")
+	s.fillDownloadedSnap(c, w, snaps[0])
+	complete, err = w.Downloaded(s.fetchAsserts(c))
+	c.Assert(err, IsNil)
+	c.Check(complete, Equals, true)
 }
 
 func (s *writerSuite) TestDownloadedCheckType(c *C) {
@@ -6205,6 +6217,7 @@ func (s *writerSuite) TestSeedSnapsWriteMetaCore20RequiredOldLatestOverrideMissi
 	s.makeSnap(c, "pc-kernel=20", "")
 	s.makeSnap(c, "pc=20", "")
 	s.makeSnap(c, "oldlatest", "developerid")
+	s.makeSnap(c, "core", "")
 
 	s.opts.Label = "20240621"
 	w, err := seedwriter.New(model, s.opts)
@@ -6224,8 +6237,19 @@ func (s *writerSuite) TestSeedSnapsWriteMetaCore20RequiredOldLatestOverrideMissi
 		s.fillDownloadedSnap(c, w, sn)
 	}
 
-	_, err = w.Downloaded(s.fetchAsserts(c))
-	c.Check(err, ErrorMatches, `prerequisites need to be added explicitly: cannot use snap "oldlatest": required snap "core" missing`)
+	complete, err := w.Downloaded(s.fetchAsserts(c))
+	c.Assert(err, IsNil)
+	c.Check(complete, Equals, false)
+
+	// the missing core is added
+	snaps, err = w.SnapsToDownload()
+	c.Assert(err, IsNil)
+	c.Assert(snaps, HasLen, 1)
+	c.Check(snaps[0].SnapName().String(), Equals, "core")
+	s.fillMetaDownloadedSnap(c, w, snaps[0])
+	complete, err = w.Downloaded(s.fetchAsserts(c))
+	c.Assert(err, IsNil)
+	c.Check(complete, Equals, true)
 }
 
 func (s *writerSuite) TestSeedSnapsWriteMetaCore20RequiredOldLatestOverrideLocalCore(c *C) {

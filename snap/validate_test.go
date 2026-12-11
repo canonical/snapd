@@ -2578,6 +2578,7 @@ version: 1.0`
 	_, errors := prqt.Check()
 	c.Assert(errors, HasLen, 1)
 	c.Check(errors[0], ErrorMatches, `cannot use snap "some-snap": base "some-base" is missing`)
+	c.Check(prqt.MissingPrereqs(), DeepEquals, []string{"some-base"})
 }
 
 func (s *validateSuite) TestSelfContainedSetPrereqTrackerMissingMCore(c *C) {
@@ -2594,6 +2595,7 @@ version: 1.0`
 	_, errors := prqt.Check()
 	c.Assert(errors, HasLen, 1)
 	c.Check(errors[0], ErrorMatches, `cannot use snap "some-snap": required snap "core" missing`)
+	c.Check(prqt.MissingPrereqs(), DeepEquals, []string{"core"})
 }
 
 func (s *validateSuite) TestSelfContainedSetPrereqTrackerMissingDefaultProvider(c *C) {
@@ -2616,6 +2618,7 @@ type: os`
 	c.Assert(errors, HasLen, 2)
 	c.Check(errors[0], ErrorMatches, `cannot use snap "need-df": default provider "gtk-common-themes" or any alternative provider for content "gtk-3-themes" is missing`)
 	c.Check(errors[1], ErrorMatches, `cannot use snap "need-df": default provider "gtk-common-themes" or any alternative provider for content "icon-themes" is missing`)
+	c.Check(prqt.MissingPrereqs(), DeepEquals, []string{"gtk-common-themes"})
 }
 
 func (s *validateSuite) TestSelfContainedSetPrereqTrackerDefaultProviderHappy(c *C) {
@@ -2653,6 +2656,7 @@ slots:
 	warns, errors := prqt.Check()
 	c.Assert(errors, HasLen, 0)
 	c.Assert(warns, HasLen, 0)
+	c.Check(prqt.MissingPrereqs(), HasLen, 0)
 }
 
 func (s *validateSuite) TestSelfContainedSetPrereqTrackerAlternativeProviders(c *C) {
@@ -2697,6 +2701,8 @@ slots:
 	c.Assert(warns, HasLen, 2)
 	c.Check(warns[0], ErrorMatches, `snap "need-df" requires a provider for content "gtk-3-themes", a candidate slot is available \(themes-provider:serve-gtk-3-themes\) but not the default-provider, ensure a single auto-connection \(or possibly a connection\) is in-place`)
 	c.Check(warns[1], ErrorMatches, `snap "need-df" requires a provider for content "icon-themes", a candidate slot is available \(icons-provider:serve-icon-themes\) but not the default-provider, ensure a single auto-connection \(or possibly a connection\) is in-place`)
+	// alternative providers are enough
+	c.Check(prqt.MissingPrereqs(), HasLen, 0)
 }
 
 func (s *validateSuite) TestSelfContainedSetPrereqTrackerDefaultProviderAlternativeProviderThroughValidateBasesAndProviders(c *C) {

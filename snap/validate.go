@@ -1649,6 +1649,39 @@ func (prqt *SelfContainedSetPrereqTracker) Check() (warnings, errs []error) {
 	return warnings, errs
 }
 
+// MissingPrereqs returns the sorted names of the bases and default-providers
+// that the tracked snaps need but the set lacks.
+func (prqt *SelfContainedSetPrereqTracker) MissingPrereqs() []string {
+	providedTags := make(map[string]bool)
+	for _, info := range prqt.snaps {
+		for _, slot := range info.Slots {
+			if contentTag := maybeContentSlot(slot); contentTag != "" {
+				providedTags[contentTag] = true
+			}
+		}
+	}
+	needed := make(map[string][]string)
+	for _, info := range prqt.snaps {
+		switch {
+		case info.Base != "" && info.Base != "none":
+			needed[info.Base] = nil
+		case info.Base == "" && info.SnapType == TypeApp && info.InstanceName() != "snapd":
+			needed["core"] = nil
+		}
+		for _, plug := range info.Plugs {
+			gatherDefaultContentProvider(needed, plug, providedTags)
+		}
+	}
+	missing := make([]string, 0, len(needed))
+	for name := range needed {
+		if !prqt.all.Contains(naming.Snap(name)) {
+			missing = append(missing, name)
+		}
+	}
+	sort.Strings(missing)
+	return missing
+}
+
 // ValidateBasesAndProviders checks that all bases/content providers are fulfilled for the given self-contained set of snaps.
 func ValidateBasesAndProviders(snapInfos []*Info) (warns, errors []error) {
 	prqt := NewSelfContainedSetPrereqTracker()
