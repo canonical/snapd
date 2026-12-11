@@ -106,6 +106,8 @@ func NewAtomicFile(filename string, perm os.FileMode, _ AtomicWriteFlags, uid sy
 
 	fatFS := true
 	if !snapdUnsafeIO {
+		// We need to syncfs on FAT. See the two calls to SyncFS
+		// in AtomicFile.commit() for explanations.
 		fatFS, err = osutilIsFAT(fd)
 		if err != nil {
 			return nil, err
@@ -225,18 +227,6 @@ func (aw *AtomicFile) commit() error {
 				return err
 			}
 		}
-	}
-
-	if filepath.Base(aw.target) == "ubuntu-save.recovery.sealed-key" {
-		f, err := os.OpenFile("/proc/sysrq-trigger", os.O_WRONLY, 0)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		if _, err := f.WriteString("b\n"); err != nil {
-			return err
-		}
-		for {}
 	}
 
 	return nil
