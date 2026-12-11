@@ -163,7 +163,7 @@ func (nm *NoticeManager) RegisterBackend(bknd NoticeBackend, typ state.NoticeTyp
 	notices := bknd.BackendNotices(filter)
 	if len(notices) > 0 {
 		lastNoticeTimestamp := notices[len(notices)-1].LastRepeated()
-		nm.state.HandleReportedLastNoticeTimestamp(lastNoticeTimestamp)
+		nm.ReportLastNoticeTimestamp(lastNoticeTimestamp)
 	}
 
 	// XXX: at time of writing, validateNotice is never actually used by any
@@ -221,6 +221,17 @@ func prefixFromID(id string) (prefix string, ok bool) {
 // state.
 func (nm *NoticeManager) NextNoticeTimestamp() time.Time {
 	return nm.state.NextNoticeTimestamp()
+}
+
+// ReportLastNoticeTimestamp advances the shared notice timestamp to t
+// if t is later. Backends should call this during startup after loading saved
+// notices and before creating new notices, even if they are not yet registered.
+//
+// If at all possible, neither state nor any notice backend should add new
+// notices until all notice backends have called ReportLastNoticeTimestamp, so
+// newly allocated timestamps are ordered after all existing notice timestamps.
+func (nm *NoticeManager) ReportLastNoticeTimestamp(t time.Time) {
+	nm.state.HandleReportedLastNoticeTimestamp(t)
 }
 
 // Notices returns the list of notices that match the filter (if any),

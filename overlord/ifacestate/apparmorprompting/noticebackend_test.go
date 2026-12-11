@@ -21,6 +21,7 @@ package apparmorprompting_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sync"
@@ -525,6 +526,85 @@ func (s *noticebackendSuite) TestLoad(c *C) {
 	c.Check(ruleNotices[0].LastData(), DeepEquals, data1)
 	c.Check(ruleNotices[1].Key(), Equals, "0000000000000BA4")
 	c.Check(ruleNotices[1].LastData(), IsNil)
+}
+
+func (s *noticebackendSuite) TestLoadReportsLastNoticeTimestamp(c *C) {
+	// Persist timestamps ahead of the clock so a fresh manager cannot produce
+	// correctly ordered notices without reconciling the loaded timestamps.
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name         string
+		promptOffset time.Duration
+		ruleOffset   time.Duration
+		stateOffset  time.Duration
+		empty        bool
+	}{
+		{name: "prompt backend newest", promptOffset: 2 * time.Hour, ruleOffset: time.Hour},
+		{name: "rule backend newest", promptOffset: time.Hour, ruleOffset: 2 * time.Hour},
+		{name: "state already newer", promptOffset: time.Hour, ruleOffset: 2 * time.Hour, stateOffset: 3 * time.Hour},
+		{name: "empty backends", empty: true},
+		{name: "expired notices", promptOffset: -48 * time.Hour, ruleOffset: -48 * time.Hour},
+	} {
+		comment := Commentf("%s", tc.name)
+		st := state.New(nil)
+		nm := notices.NewNoticeManager(st)
+		var expected time.Time
+		if tc.stateOffset != 0 {
+			expected = now.Add(tc.stateOffset)
+			st.HandleReportedLastNoticeTimestamp(expected)
+		}
+		for _, backend := range []struct {
+			dir       string
+			namespace string
+			typ       state.NoticeType
+			offset    time.Duration
+		}{
+			{dirs.SnapInterfacesRequestsRunDir, "prompt", state.InterfacesRequestsPromptNotice, tc.promptOffset},
+			{dirs.SnapInterfacesRequestsStateDir, "rule", state.InterfacesRequestsRuleUpdateNotice, tc.ruleOffset},
+		} {
+			userNotices := make(map[uint32][]*state.Notice)
+			if !tc.empty {
+				// The latest timestamp belongs to a different user from the
+				// other notices, so loading must reconcile across all users.
+				for i, uid := range []uint32{1000, 1000, 1001} {
+					timestamp := now.Add(backend.offset).Add(time.Duration(i-1) * time.Minute)
+					key := prompting.IDType(i + 1).String()
+					n := state.NewNotice(backend.namespace+"-"+key, &uid, backend.typ, key, timestamp, nil, 0, 24*time.Hour)
+					userNotices[uid] = append(userNotices[uid], n)
+					if !n.Expired(now) && timestamp.After(expected) {
+						expected = timestamp
+					}
+				}
+			}
+			data, err := json.Marshal(map[string]any{"user-notices": userNotices})
+			c.Assert(err, IsNil, comment)
+			c.Assert(os.MkdirAll(backend.dir, 0o755), IsNil, comment)
+			c.Assert(os.WriteFile(filepath.Join(backend.dir, backend.namespace+"-notices.json"), data, 0o600), IsNil, comment)
+		}
+
+		backends, err := apparmorprompting.NewNoticeBackends(nm)
+		c.Assert(err, IsNil, comment)
+		st.Lock()
+		data, err := json.Marshal(st)
+		st.Unlock()
+		c.Assert(err, IsNil, comment)
+		var saved struct {
+			LastNoticeTimestamp time.Time `json:"last-notice-timestamp"`
+		}
+		c.Assert(json.Unmarshal(data, &saved), IsNil, comment)
+		c.Check(saved.LastNoticeTimestamp.Equal(expected), Equals, true, comment)
+		// Loading reconciles timestamps without registering the backends or
+		// making their notices available through the notice manager.
+		c.Check(nm.Notices(nil), HasLen, 0, comment)
+		c.Assert(backends.PromptBackend().AddNotice(1000, 4, nil), IsNil, comment)
+		promptNotice := backends.PromptBackend().BackendNotice("prompt-0000000000000004")
+		c.Assert(promptNotice, NotNil, comment)
+		c.Check(promptNotice.LastRepeated().After(expected), Equals, true, comment)
+		c.Assert(backends.RuleBackend().AddNotice(1000, 4, nil), IsNil, comment)
+		ruleNotice := backends.RuleBackend().BackendNotice("rule-0000000000000004")
+		c.Assert(ruleNotice, NotNil, comment)
+		c.Check(ruleNotice.LastRepeated().After(promptNotice.LastRepeated()), Equals, true, comment)
+	}
 }
 
 func (s *noticebackendSuite) TestLoadSomeExpired(c *C) {
