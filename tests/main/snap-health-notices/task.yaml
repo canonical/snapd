@@ -1,0 +1,43 @@
+summary: Verify that snapd-control allows a confined client to read snap-health-update notices
+
+details: |
+    A snap with a connected snapd-control plug can read snap-health-update notices
+    through snapd.socket, both by type and by ID. Disconnecting the plug
+    prevents access to that socket under full confinement.
+
+environment:
+    PYTHONIOENCODING: utf-8
+
+execute: |
+    "$TESTSTOOLS"/snaps-state install-local api-client
+    echo "The snapd-control plug is initially disconnected"
+    snap connections api-client | MATCH "snapd-control +api-client:snapd-control +- +-"
+    snap connect api-client:snapd-control
+
+    echo "Create a health notice for another snap"
+    "$TESTSTOOLS"/snaps-state install-local test-snapd-health
+    test-snapd-health error "Something went wrong"
+
+    echo "Read the health notice through snapd.socket"
+    api-client "/v2/notices?types=snap-health-update&keys=test-snapd-health" > notices.json
+    gojq '."status-code"' < notices.json | MATCH '^200$'
+    gojq '.result | length' < notices.json | MATCH '^1$'
+    gojq -r '.result[0]["last-data"].status' < notices.json | MATCH '^error$'
+    notice_id=$(gojq -r '.result[0].id' < notices.json)
+    api-client "/v2/notices/$notice_id" | gojq -r '.result.key' | MATCH '^test-snapd-health$'
+    api-client "/v2/notices" | gojq '."status-code"' | MATCH '^200$'
+
+    echo "snapd-control also permits other notice types through snapd.socket"
+    api-client "/v2/notices?types=snap-health-update,warning" | gojq '."status-code"' | MATCH '^200$'
+
+    snap disconnect api-client:snapd-control
+    if [ "$(snap debug confinement)" = partial ]; then
+        exit 0
+    fi
+
+    echo "The disconnected client cannot access snapd.socket"
+    if api-client "/v2/notices?types=snap-health-update" > disconnected.out 2>&1; then
+        echo "Expected socket access to be denied"
+        exit 1
+    fi
+    MATCH 'Permission denied' < disconnected.out
