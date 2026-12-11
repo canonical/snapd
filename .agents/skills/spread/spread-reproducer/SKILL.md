@@ -22,10 +22,11 @@ For an end-to-end run, reproduce, fix, and verify flow, use
 
 ## Inputs
 
-Accept one or more GitHub Actions job URLs and, when needed, the test path to
-investigate. If no job URLs are supplied, ask for them; do not query GitHub for
-recent runs. If the supplied jobs contain failures for multiple tests and no
-test path was specified, ask the user which test to investigate.
+Accept one or more GitHub Actions job URLs or a pasted log that identifies
+the target and failure signature. Ask for missing evidence only if needed
+to select the test or attempt a baseline. Do not query GitHub for recent runs.
+If the evidence contains failures for multiple tests and no test path was
+specified, ask which to investigate.
 
 Record these fields before running anything:
 
@@ -57,8 +58,12 @@ python3 tests/utils/spread-log/fetch_spread_ci_logs.py \
 
 Read the job logs and downloaded run artifacts from the printed output
 directory. Match result rows to the supplied backend, system, test, phase, and
-variant. A job log establishes only that job's evidence; do not search related
-workflow runs unless the user asks for that broader investigation.
+variant. If the fetcher fails and the pasted log identifies the target and
+failure signature, record the missing evidence and continue with the closest
+supported local baseline. Record any differences in source, artifacts, and
+image; do not present that run as an exact CI replay. A job log establishes
+only that job's evidence; do not search related workflow runs unless the user
+asks for that broader investigation.
 
 ## 2. Collect original failure evidence
 
