@@ -101,7 +101,12 @@ jobs:
     - name: Build Go
       if: ${{ inputs.code == 'go' }}
       run: |
-          go build ./...
+          # Same tags as the test step. Empty tags keep the default secboot build.
+          if [ -n "${GO_BUILD_TAGS}" ]; then
+              go build -tags "${GO_BUILD_TAGS}" ./...
+          else
+              go build ./...
+          fi
 
     - name: Test C (distcheck)
       if: ${{ inputs.code == 'c' }}
