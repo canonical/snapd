@@ -183,3 +183,40 @@ func (s *specSuite) TestControlsDeviceCgroup(c *C) {
 	s.spec.SetControlsDeviceCgroup()
 	c.Assert(s.spec.ControlsDeviceCgroup(), Equals, true)
 }
+
+func (s *specSuite) TestAllowMknod(c *C) {
+	for _, permission := range []struct {
+		set   func(*udev.Specification)
+		get   func(*udev.Specification) map[string]bool
+		other func(*udev.Specification) map[string]bool
+	}{
+		{(*udev.Specification).SetAllowMknodChar, (*udev.Specification).AllowMknodChar, (*udev.Specification).AllowMknodBlock},
+		{(*udev.Specification).SetAllowMknodBlock, (*udev.Specification).AllowMknodBlock, (*udev.Specification).AllowMknodChar},
+	} {
+		spec := udev.NewSpecification(s.plug.AppSet())
+		c.Assert(permission.get(spec), HasLen, 0)
+		// Calls outside an interface scope do not authorize any application.
+		permission.set(spec)
+		c.Assert(permission.get(spec), HasLen, 0)
+		iface := &ifacetest.TestInterface{
+			InterfaceName: "test",
+			UDevConnectedPlugCallback: func(spec *udev.Specification, plug *interfaces.ConnectedPlug, slot *interfaces.ConnectedSlot) error {
+				permission.set(spec)
+				return nil
+			},
+		}
+		// Include snap and component hooks, and merge repeated grants.
+		c.Assert(spec.AddConnectedPlug(iface, s.plug, s.slot), IsNil)
+		c.Assert(spec.AddConnectedPlug(iface, s.plug, s.slot), IsNil)
+		expected := map[string]bool{
+			"snap.snap1.foo":               true,
+			"snap.snap1.hook.configure":    true,
+			"snap.snap1+comp.hook.install": true,
+		}
+		c.Check(permission.get(spec), DeepEquals, expected)
+		c.Check(permission.other(spec), HasLen, 0)
+		// Callers cannot mutate the specification through the returned map.
+		delete(permission.get(spec), "snap.snap1.foo")
+		c.Check(permission.get(spec), DeepEquals, expected)
+	}
+}

@@ -1,0 +1,80 @@
+summary: Allow NVIDIA device-node creation under cgroup v2
+
+details: |
+    A core24-based snap always receives a device cgroup. Before the
+    nvidia-drivers-support creation permission was added, mknod was denied for
+    device numbers not already in its allowlist, even with the plug connected.
+
+    Reproduce that denial by removing the creation option from the generated
+    policy while keeping the interface connected, then restore the policy and
+    verify that creation succeeds. Use a synthetic NVIDIA node outside the
+    range discovered by snap-confine, so no NVIDIA driver or hardware is needed.
+    Opening the device must remain denied, as must creation by an unrelated app
+    in the same snap or after disconnecting the interface.
+
+environment:
+    DEVICE_NODE: /dev/nvidia999
+
+skip:
+    - reason: Cgroup v2 device filtering is required
+      if: |
+        #shellcheck source=tests/lib/systems.sh
+        . "$TESTSLIB/systems.sh"
+        ! is_cgroupv2
+
+prepare: |
+    if [ -e "$DEVICE_NODE" ] || [ -L "$DEVICE_NODE" ]; then
+        echo "Cannot reserve device node: $DEVICE_NODE already exists"
+        exit 1
+    fi
+    touch device-node-owned
+
+    "$TESTSTOOLS"/snaps-state install-local test-snapd-nvidia-mknod
+
+restore: |
+    policy=/var/lib/snapd/cgroup/snap.test-snapd-nvidia-mknod.device
+    if [ -f device-policy.saved ]; then
+        if [ -f "$policy" ]; then
+            cp device-policy.saved "$policy"
+        fi
+        rm device-policy.saved
+    fi
+    if [ -f device-node-owned ]; then
+        rm -f "$DEVICE_NODE"
+        rm device-node-owned
+    fi
+
+execute: |
+    snap connect test-snapd-nvidia-mknod:nvidia-drivers-support
+    policy=/var/lib/snapd/cgroup/snap.test-snapd-nvidia-mknod.device
+
+    echo "With the interface connected but without the creation flag, cgroup v2 denies mknod"
+    cp "$policy" device-policy.saved
+    sed '/:allow-mknod-char=/d' device-policy.saved > "$policy"
+    not test-snapd-nvidia-mknod.check mknod -m 600 "$DEVICE_NODE" c 195 999 2>mknod.error
+    MATCH 'Operation not permitted' < mknod.error
+    test ! -e "$DEVICE_NODE"
+    test -e /sys/fs/bpf/snap/snap_test-snapd-nvidia-mknod_check
+
+    echo "With the generated creation permission, the initially absent node can be created"
+    cp device-policy.saved "$policy"
+    rm device-policy.saved
+    test-snapd-nvidia-mknod.check mknod -m 600 "$DEVICE_NODE" c 195 999
+    test -c "$DEVICE_NODE"
+    # Use core24's stat, as older hosts may lack the decimal device-number formats.
+    test "$(test-snapd-nvidia-mknod.check stat -c '%Hr:%Lr' "$DEVICE_NODE")" = 195:999
+
+    echo "The creation exception does not grant device read access"
+    not test-snapd-nvidia-mknod.check head -c 1 "$DEVICE_NODE" 2>read.error
+    MATCH 'Operation not permitted' < read.error
+    rm "$DEVICE_NODE"
+
+    echo "An app without the plug cannot create the node"
+    not test-snapd-nvidia-mknod.unrelated mknod -m 600 "$DEVICE_NODE" c 195 999
+    test ! -e "$DEVICE_NODE"
+
+    echo "Disconnecting the plug removes creation permission"
+    snap disconnect test-snapd-nvidia-mknod:nvidia-drivers-support
+    NOMATCH ':allow-mknod-char=true' < "$policy"
+    not test-snapd-nvidia-mknod.check mknod -m 600 "$DEVICE_NODE" c 195 999
+    test ! -e "$DEVICE_NODE"

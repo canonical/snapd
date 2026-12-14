@@ -41,8 +41,8 @@
 #include "../libsnap-confine-private/cgroup-support.h"
 #include "../libsnap-confine-private/classic.h"
 #include "../libsnap-confine-private/cleanup-funcs.h"
+#include "../libsnap-confine-private/device-cgroup-support.h"
 #include "../libsnap-confine-private/feature.h"
-#include "../libsnap-confine-private/infofile.h"
 #include "../libsnap-confine-private/locking.h"
 #include "../libsnap-confine-private/privs.h"
 #include "../libsnap-confine-private/secure-getenv.h"
@@ -745,11 +745,6 @@ static void enter_classic_execution_environment(const sc_invocation *inv, gid_t 
 /* max wait time for /var/lib/snapd/cgroup/<snap>.devices to appear */
 static const size_t DEVICES_FILE_MAX_WAIT = 120;
 
-struct sc_device_cgroup_options {
-    bool self_managed;
-    bool non_strict;
-};
-
 static void sc_get_device_cgroup_setup(const sc_invocation *inv, struct sc_device_cgroup_options *devsetup) {
     if (devsetup == NULL) {
         die("internal error: devsetup is NULL");
@@ -771,20 +766,7 @@ static void sc_get_device_cgroup_setup(const sc_invocation *inv, struct sc_devic
         die("cannot open %s", info_path);
     }
 
-    sc_error *err SC_CLEANUP(sc_cleanup_error) = NULL;
-    char *self_managed_value SC_CLEANUP(sc_cleanup_string) = NULL;
-    if (sc_infofile_get_key(stream, "self-managed", &self_managed_value, &err) < 0) {
-        sc_die_on_error(err);
-    }
-    rewind(stream);
-
-    char *non_strict_value SC_CLEANUP(sc_cleanup_string) = NULL;
-    if (sc_infofile_get_key(stream, "non-strict", &non_strict_value, &err) < 0) {
-        sc_die_on_error(err);
-    }
-
-    devsetup->self_managed = sc_streq(self_managed_value, "true");
-    devsetup->non_strict = sc_streq(non_strict_value, "true");
+    sc_read_device_cgroup_options(stream, inv->security_tag, devsetup);
 }
 
 static sc_device_cgroup_mode device_cgroup_mode_for_snap(sc_invocation *inv) {
@@ -851,7 +833,7 @@ static void enter_non_classic_execution_environment(sc_invocation *inv, struct s
     } else {
         // Set up a device cgroup, unless the snap has been allowed to manage the
         // device cgroup by itself.
-        struct sc_device_cgroup_options cgdevopts = {false, false};
+        struct sc_device_cgroup_options cgdevopts = {0};
         sc_get_device_cgroup_setup(inv, &cgdevopts);
 
         if (cgdevopts.self_managed) {
@@ -859,8 +841,11 @@ static void enter_non_classic_execution_environment(sc_invocation *inv, struct s
         } else if (cgdevopts.non_strict) {
             debug("device cgroup skipped, snap in non-strict confinement");
         } else {
+            int flags = 0;
+            if (cgdevopts.allow_mknod_char) flags |= SC_DEVICE_CGROUP_ALLOW_MKNOD_CHAR;
+            if (cgdevopts.allow_mknod_block) flags |= SC_DEVICE_CGROUP_ALLOW_MKNOD_BLOCK;
             sc_device_cgroup_mode mode = device_cgroup_mode_for_snap(inv);
-            sc_setup_device_cgroup(inv->security_tag, mode);
+            sc_setup_device_cgroup(inv->security_tag, mode, flags);
         }
     }
 

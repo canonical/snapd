@@ -160,7 +160,7 @@ typedef struct sc_cgroup_v2_device_key sc_cgroup_v2_device_key;
 typedef uint8_t sc_cgroup_v2_device_value;
 
 #ifdef ENABLE_BPF
-static int load_devcgroup_prog(int map_fd, const char *name) {
+static int load_devcgroup_prog(int map_fd, const char *name, int flags) {
     /* Basic rules about registers:
      * r0    - return value of built in functions and exit code of the program
      * r1-r5 - respective arguments to built in functions, clobbered by calls
@@ -173,6 +173,9 @@ static int load_devcgroup_prog(int map_fd, const char *name) {
      *   int program(struct bpf_cgroup_dev_ctx * ctx)
      * where *ctx is passed in r1, while the result goes to r0
      */
+
+    const bool allow_mknod_char = (flags & SC_DEVICE_CGROUP_ALLOW_MKNOD_CHAR) != 0;
+    const bool allow_mknod_block = (flags & SC_DEVICE_CGROUP_ALLOW_MKNOD_BLOCK) != 0;
 
     /* just a placeholder for map value where the value is 1 byte, but
      * effectively ignored at this time. Ideally it should be possible to use
@@ -192,6 +195,27 @@ static int load_devcgroup_prog(int map_fd, const char *name) {
     size_t key_start = 17;
     struct bpf_insn prog[] = {
         /* r1 holds pointer to bpf_cgroup_dev_ctx */
+        /* Only explicitly authorized, creation-only device operations
+         * bypass the device-number allowlist. AppArmor and seccomp
+         * still mediate creation; read/write requests use the normal checks. */
+        BPF_MOV64_IMM(BPF_REG_0, allow_mknod_char), /* r0 = allow_mknod_char */
+        /* If character-device creation is not authorized, skip to the block-device check. */
+        BPF_JMP_IMM(BPF_JEQ, BPF_REG_0, 0, 3), /* if (r0 == 0) goto pc + 3 */
+        BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_1,
+                    offsetof(struct bpf_cgroup_dev_ctx, access_type)), /* r2 = *(u32*)(r1->access_type) */
+        /* Require exactly MKNOD | CHAR; other operations, including combined
+         * read/write requests, skip the allow return and try the next check. */
+        BPF_JMP_IMM(BPF_JNE, BPF_REG_2, (BPF_DEVCG_ACC_MKNOD << 16) | BPF_DEVCG_DEV_CHAR, 1),
+        BPF_EXIT_INSN(), /* return r0 (1): allow character-device creation */
+        BPF_MOV64_IMM(BPF_REG_0, allow_mknod_block), /* r0 = allow_mknod_block */
+        /* If block-device creation is not authorized, skip to the device allowlist. */
+        BPF_JMP_IMM(BPF_JEQ, BPF_REG_0, 0, 3), /* if (r0 == 0) goto pc + 3 */
+        BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_1,
+                    offsetof(struct bpf_cgroup_dev_ctx, access_type)), /* r2 = *(u32*)(r1->access_type) */
+        /* Require exactly MKNOD | BLOCK; otherwise skip the allow return and
+         * fall through to the ordinary device-number allowlist checks. */
+        BPF_JMP_IMM(BPF_JNE, BPF_REG_2, (BPF_DEVCG_ACC_MKNOD << 16) | BPF_DEVCG_DEV_BLOCK, 1),
+        BPF_EXIT_INSN(), /* return r0 (1): allow block-device creation */
         /* initialize r0 */
         BPF_MOV64_IMM(BPF_REG_0, 0), /* r0 = 0 */
         /* make some place on the stack for the key */
@@ -499,7 +523,7 @@ static int _sc_cgroup_v2_init_bpf(sc_device_cgroup *self, int flags) {
 
     if (!from_existing) {
         /* load and attach the BPF program */
-        int prog_fd = load_devcgroup_prog(devmap_fd, self->v2.pretty_name);
+        int prog_fd = load_devcgroup_prog(devmap_fd, self->v2.pretty_name, flags);
         /* keep track of the program */
         self->v2.prog_fd = prog_fd;
     }

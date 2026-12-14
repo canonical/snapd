@@ -18,6 +18,19 @@
 #ifndef SNAP_CONFINE_UDEV_SUPPORT_H
 #define SNAP_CONFINE_UDEV_SUPPORT_H
 
+#include <stdbool.h>
+#include <stdio.h>
+
+struct sc_device_cgroup_options {
+    bool self_managed;
+    bool non_strict;
+    bool allow_mknod_char;
+    bool allow_mknod_block;
+};
+
+/* Read snap-wide options and creation permission for this invocation's tag. */
+void sc_read_device_cgroup_options(FILE *stream, const char *security_tag, struct sc_device_cgroup_options *opts);
+
 typedef enum {
     /* Require device cgroup, even if no devices are assigned to the snap */
     SC_DEVICE_CGROUP_MODE_REQUIRED = 0x0,
@@ -26,6 +39,8 @@ typedef enum {
     SC_DEVICE_CGROUP_MODE_OPTIONAL = 0x1,
 } sc_device_cgroup_mode;
 
-void sc_setup_device_cgroup(const char *security_tag, sc_device_cgroup_mode mode);
+/* Set up device mediation. Only SC_DEVICE_CGROUP_ALLOW_MKNOD_CHAR and
+ * SC_DEVICE_CGROUP_ALLOW_MKNOD_BLOCK may be passed in flags, not FROM_EXISTING. */
+void sc_setup_device_cgroup(const char *security_tag, sc_device_cgroup_mode mode, int flags);
 
 #endif

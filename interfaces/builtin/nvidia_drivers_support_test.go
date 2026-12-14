@@ -26,6 +26,7 @@ import (
 	"github.com/snapcore/snapd/interfaces/apparmor"
 	"github.com/snapcore/snapd/interfaces/builtin"
 	"github.com/snapcore/snapd/interfaces/seccomp"
+	"github.com/snapcore/snapd/interfaces/udev"
 	"github.com/snapcore/snapd/snap"
 	"github.com/snapcore/snapd/testutil"
 )
@@ -45,6 +46,8 @@ var _ = Suite(&NvidiaDriversSupportSuite{
 const nvidiaDriversSupportMockPlugSnapInfo = `name: other
 version: 1.0
 apps:
+ app1:
+  command: unrelated
  app2:
   command: foo
   plugs: [nvidia-drivers-support]
@@ -90,6 +93,14 @@ func (s *NvidiaDriversSupportSuite) TestUsedSecuritySystems(c *C) {
 	c.Assert(err, IsNil)
 	c.Assert(seccompSpec.SecurityTags(), DeepEquals, []string{"snap.other.app2"})
 	c.Check(seccompSpec.SnippetForTag("snap.other.app2"), testutil.Contains, "mknodat - - |S_IFCHR -")
+
+	udevSpec := udev.NewSpecification(s.plug.AppSet())
+	c.Assert(udevSpec.AllowMknodChar(), HasLen, 0)
+	c.Assert(udevSpec.AddConnectedPlug(s.iface, s.plug, s.slot), IsNil)
+	c.Check(udevSpec.AllowMknodChar(), DeepEquals, map[string]bool{"snap.other.app2": true})
+	c.Check(udevSpec.AllowMknodBlock(), HasLen, 0)
+	c.Check(udevSpec.ControlsDeviceCgroup(), Equals, false)
+	c.Check(udevSpec.Snippets(), HasLen, 0)
 }
 
 func (s *NvidiaDriversSupportSuite) TestAutoConnect(c *C) {

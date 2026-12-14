@@ -24,6 +24,8 @@
 /* Mock implementations of the BPF functions from bpf-support.c. */
 
 static struct mocks {
+    struct bpf_insn program[128];
+    size_t program_len;
     size_t update_map_calls;
     /* Track keys deleted by bpf_map_delete_elem */
     sc_cgroup_v2_device_key deleted_keys[100];
@@ -65,8 +67,9 @@ int bpf_create_map(enum bpf_map_type type, size_t key_size, size_t value_size, s
 int bpf_load_prog(enum bpf_prog_type type, const struct bpf_insn *insns, size_t insns_cnt, char *log_buf,
                   size_t log_buf_size, const char *prog_name) {
     (void)type;
-    (void)insns;
-    (void)insns_cnt;
+    g_assert_cmpuint(insns_cnt, <=, SC_ARRAY_SIZE(mocks.program));
+    memcpy(mocks.program, insns, insns_cnt * sizeof(*insns));
+    mocks.program_len = insns_cnt;
     (void)log_buf;
     (void)log_buf_size;
     (void)prog_name;
@@ -104,6 +107,69 @@ bool bpf_path_is_bpffs(const char *path) {
 void bpf_mount_bpffs(const char *path) { (void)path; }
 
 /* End of BPF mocks. */
+
+/* Execute the ten-instruction creation check from the captured program. A
+ * result of -1 means execution continues into the unchanged device allowlist. */
+static int run_mknod_check(uint32_t access_type) {
+    uint64_t regs[11] = {0};
+    struct bpf_cgroup_dev_ctx ctx = {.access_type = access_type, .major = 511, .minor = 123};
+    regs[BPF_REG_1] = (uintptr_t)&ctx;
+    size_t pc;
+    for (pc = 0; pc < 10; pc++) {
+        const struct bpf_insn *insn = &mocks.program[pc];
+        switch (insn->code) {
+            case BPF_ALU64 | BPF_MOV | BPF_K:
+                regs[insn->dst_reg] = insn->imm;
+                break;
+            case BPF_LDX | BPF_MEM | BPF_W: {
+                uint32_t value;
+                memcpy(&value, (void *)(uintptr_t)(regs[insn->src_reg] + insn->off), sizeof value);
+                regs[insn->dst_reg] = value;
+                break;
+            }
+            case BPF_JMP | BPF_JEQ | BPF_K:
+                if (regs[insn->dst_reg] == (uint32_t)insn->imm) pc += insn->off;
+                break;
+            case BPF_JMP | BPF_JNE | BPF_K:
+                if (regs[insn->dst_reg] != (uint32_t)insn->imm) pc += insn->off;
+                break;
+            case BPF_JMP | BPF_EXIT:
+                return regs[BPF_REG_0];
+            default:
+                g_error("unexpected instruction in device creation check");
+        }
+    }
+    g_assert_cmpuint(pc, ==, 10);
+    return -1;
+}
+
+static void test_allow_mknod(void) {
+    mocks_reset();
+    load_devcgroup_prog(42, "test", 0);
+    struct bpf_insn default_program[SC_ARRAY_SIZE(mocks.program)];
+    memcpy(default_program, mocks.program, sizeof default_program);
+    size_t program_len = mocks.program_len;
+    const int flags[] = {0, SC_DEVICE_CGROUP_ALLOW_MKNOD_CHAR, SC_DEVICE_CGROUP_ALLOW_MKNOD_BLOCK,
+                         SC_DEVICE_CGROUP_ALLOW_MKNOD_CHAR | SC_DEVICE_CGROUP_ALLOW_MKNOD_BLOCK};
+    for (size_t f = 0; f < SC_ARRAY_SIZE(flags); f++) {
+        load_devcgroup_prog(42, "test", flags[f]);
+        g_assert_cmpuint(mocks.program_len, ==, program_len);
+        /* The ordinary allowlist path is unchanged by the creation flag. */
+        g_assert_cmpmem(&mocks.program[10], (program_len - 10) * sizeof(struct bpf_insn), &default_program[10],
+                        (program_len - 10) * sizeof(struct bpf_insn));
+        const uint32_t types[] = {BPF_DEVCG_DEV_CHAR, BPF_DEVCG_DEV_BLOCK, 0, BPF_DEVCG_DEV_CHAR | BPF_DEVCG_DEV_BLOCK};
+        for (size_t t = 0; t < SC_ARRAY_SIZE(types); t++) {
+            /* Include read/write and combined requests, not just MKNOD. */
+            for (uint32_t access = 0; access < 8; access++) {
+                bool allowed_type =
+                    (types[t] == BPF_DEVCG_DEV_CHAR && (flags[f] & SC_DEVICE_CGROUP_ALLOW_MKNOD_CHAR)) ||
+                    (types[t] == BPF_DEVCG_DEV_BLOCK && (flags[f] & SC_DEVICE_CGROUP_ALLOW_MKNOD_BLOCK));
+                int expected = allowed_type && access == BPF_DEVCG_ACC_MKNOD ? 1 : -1;
+                g_assert_cmpint(run_mknod_check((access << 16) | types[t]), ==, expected);
+            }
+        }
+    }
+}
 
 /* Helper to create a key. */
 static sc_cgroup_v2_device_key make_key(uint8_t type, uint32_t major, uint32_t minor) {
@@ -392,6 +458,7 @@ static void test_prune_with_duplicates(void) {
 }
 
 static void __attribute__((constructor)) init(void) {
+    g_test_add_func("/device-cgroup/allow_mknod", test_allow_mknod);
     g_test_add_func("/device-cgroup/stale_keys/remove_all_duplicates", test_stale_keys_remove_all_duplicates);
     g_test_add_func("/device-cgroup/stale_keys/allow_not_in_stale", test_stale_keys_allow_not_in_stale);
     g_test_add_func("/device-cgroup/stale_keys/remove_single", test_stale_keys_remove_single);

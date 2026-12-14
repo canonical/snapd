@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -496,6 +497,12 @@ var randomUUID = randutil.RandomKernelUUID
 type SnapDeviceCgroupOptions struct {
 	NonStrict   bool // NonStrict being true implies the application is installed with --devmode
 	SelfManaged bool // SelfManaged ensures that no device management eBPF program is loaded for this snap.
+	// AllowMknodChar grants character-device creation under cgroup v2 to the
+	// specified app/hook security tags, without granting device read/write access.
+	AllowMknodChar map[string]bool
+	// AllowMknodBlock grants block-device creation under cgroup v2 to the
+	// specified app/hook security tags, without granting device read/write access.
+	AllowMknodBlock map[string]bool
 }
 
 // SnapDeviceFile returns the path of the per-snap configuration file that governs device access.
@@ -532,6 +539,25 @@ func (opts *SnapDeviceCgroupOptions) MarshalText() ([]byte, error) {
 		buf.WriteString("non-strict=true\n")
 	}
 
+	var entries []string
+	for _, permission := range []struct {
+		option string
+		tags   map[string]bool
+	}{
+		{"allow-mknod-char", opts.AllowMknodChar},
+		{"allow-mknod-block", opts.AllowMknodBlock},
+	} {
+		for tag, allowed := range permission.tags {
+			if allowed {
+				entries = append(entries, fmt.Sprintf("%s:%s=true\n", tag, permission.option))
+			}
+		}
+	}
+	sort.Strings(entries)
+	for _, entry := range entries {
+		buf.WriteString(entry)
+	}
+
 	return buf.Bytes(), nil
 }
 
@@ -551,12 +577,29 @@ func (opts *SnapDeviceCgroupOptions) UnmarshalText(b []byte) error {
 		}
 
 		var bp *bool
-		switch {
-		case bytes.Equal(left, []byte("self-managed")):
+		switch string(left) {
+		case "self-managed":
 			bp = &opts.SelfManaged
-		case bytes.Equal(left, []byte("non-strict")):
+		case "non-strict":
 			bp = &opts.NonStrict
 		default:
+			tag, option, ok := bytes.Cut(left, []byte(":"))
+			if !ok || len(tag) == 0 {
+				continue
+			}
+			var permissions *map[string]bool
+			switch string(option) {
+			case "allow-mknod-char":
+				permissions = &opts.AllowMknodChar
+			case "allow-mknod-block":
+				permissions = &opts.AllowMknodBlock
+			default:
+				continue
+			}
+			if *permissions == nil {
+				*permissions = make(map[string]bool)
+			}
+			(*permissions)[string(tag)] = bytes.Equal(right, []byte("true"))
 			continue
 		}
 

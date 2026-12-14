@@ -33,11 +33,30 @@
 #include "../libsnap-confine-private/cgroup-support.h"
 #include "../libsnap-confine-private/cleanup-funcs.h"
 #include "../libsnap-confine-private/device-cgroup-support.h"
+#include "../libsnap-confine-private/infofile.h"
 #include "../libsnap-confine-private/locking.h"
 #include "../libsnap-confine-private/snap.h"
 #include "../libsnap-confine-private/string-utils.h"
 #include "../libsnap-confine-private/utils.h"
 #include "udev-support.h"
+
+void sc_read_device_cgroup_options(FILE *stream, const char *security_tag, struct sc_device_cgroup_options *opts) {
+    char mknod_char_key[PATH_MAX] = {0};
+    char mknod_block_key[PATH_MAX] = {0};
+    sc_must_snprintf(mknod_char_key, sizeof mknod_char_key, "%s:allow-mknod-char", security_tag);
+    sc_must_snprintf(mknod_block_key, sizeof mknod_block_key, "%s:allow-mknod-block", security_tag);
+    const char *keys[] = {"self-managed", "non-strict", mknod_char_key, mknod_block_key};
+    bool *values[] = {&opts->self_managed, &opts->non_strict, &opts->allow_mknod_char, &opts->allow_mknod_block};
+    for (size_t i = 0; i < SC_ARRAY_SIZE(keys); i++) {
+        sc_error *err SC_CLEANUP(sc_cleanup_error) = NULL;
+        char *value SC_CLEANUP(sc_cleanup_string) = NULL;
+        rewind(stream);
+        if (sc_infofile_get_key(stream, keys[i], &value, &err) < 0) {
+            sc_die_on_error(err);
+        }
+        *values[i] = sc_streq(value, "true");
+    }
+}
 
 /* Allow access to common devices. */
 static void sc_udev_allow_common(sc_device_cgroup *cgroup) {
@@ -273,7 +292,10 @@ static void setup_current_tags_support(void) {
     /* coverity[leaked_storage] */
 }
 
-void sc_setup_device_cgroup(const char *security_tag, sc_device_cgroup_mode mode) {
+void sc_setup_device_cgroup(const char *security_tag, sc_device_cgroup_mode mode, int flags) {
+    if (flags & ~(SC_DEVICE_CGROUP_ALLOW_MKNOD_CHAR | SC_DEVICE_CGROUP_ALLOW_MKNOD_BLOCK)) {
+        die("internal error: invalid device cgroup setup flags");
+    }
     debug("setting up device cgroup, mode \"%s\"", mode == SC_DEVICE_CGROUP_MODE_REQUIRED ? "required" : "optional");
 
     setup_current_tags_support();
@@ -337,7 +359,7 @@ void sc_setup_device_cgroup(const char *security_tag, sc_device_cgroup_mode mode
         /* Normally the cgroup setup is done lazily, but since device cgroup is
          * required, prepare for mediation of device access regardless of
          * devices being properly tagged. */
-        cgroup = sc_device_cgroup_new(security_tag, 0);
+        cgroup = sc_device_cgroup_new(security_tag, flags);
         /* Setup the device group access control list */
         sc_udev_setup_acls_common(cgroup);
     }
@@ -376,7 +398,7 @@ void sc_setup_device_cgroup(const char *security_tag, sc_device_cgroup_mode mode
         if (cgroup == NULL) {
             /* Lazy initialization of cgroup wrapper only when we are sure that
              * there are devices assigned to this snap */
-            cgroup = sc_device_cgroup_new(security_tag, 0);
+            cgroup = sc_device_cgroup_new(security_tag, flags);
             /* Setup the device group access control list */
             sc_udev_setup_acls_common(cgroup);
         }
