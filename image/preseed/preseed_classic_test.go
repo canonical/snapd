@@ -306,8 +306,10 @@ func (s *preseedSuite) testRunPreseedFuseNoLoopControl(c *C, label string) {
 	// snaps are mounted with FUSE, e.g. in an unprivileged container
 	restore := squashfs.MockNeedsFuse(true)
 	defer restore()
-	mockSnapfuse := testutil.MockCommand(c, "snapfuse", "")
-	defer mockSnapfuse.Restore()
+	// mock the helper preferred by squashfs.FsType() so the selected fstype
+	// does not depend on the packages installed on the host
+	mockSquashfuse := testutil.MockCommand(c, "squashfuse", "")
+	defer mockSquashfuse.Restore()
 
 	// Faking that /proc is mounted
 	c.Assert(os.MkdirAll(filepath.Join(tmpDir, "/proc/self"), 0755), IsNil)
@@ -355,8 +357,10 @@ func (s *preseedSuite) testRunPreseedFuseNoLoopControl(c *C, label string) {
 	}
 
 	// no devtmpfs mount, only the FUSE mount of the snapd snap
+	fstype, _ := squashfs.FsType()
+	c.Assert(fstype, Equals, "fuse.squashfuse")
 	c.Assert(mockMountCmd.Calls(), HasLen, 1)
-	c.Check(mockMountCmd.Calls()[0], DeepEquals, []string{"mount", "-t", "fuse.snapfuse", "-o", "ro,x-gdu.hide,x-gvfs-hide,allow_other", "/a/core.snap", filepath.Join(tmpDir, targetSnapdRoot)})
+	c.Check(mockMountCmd.Calls()[0], DeepEquals, []string{"mount", "-t", fstype, "-o", "ro,x-gdu.hide,x-gvfs-hide,allow_other", "/a/core.snap", filepath.Join(tmpDir, targetSnapdRoot)})
 
 	c.Assert(mockTargetSnapd.Calls(), HasLen, 1)
 	c.Check(mockTargetSnapd.Calls()[0], DeepEquals, []string{"snapd"})
