@@ -1,0 +1,699 @@
+#!/usr/bin/env python3
+"""Write the latest-secboot run report to the GitHub step summary."""
+
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+
+GROUPS = ("Packages", "Snaps", "Unit tests", "Nested")
+NOTIFY_ENV = "LATEST_SECBOOT_NOTIFY"
+WEBHOOK_ENV = "MATTERMOST_LATEST_SECBOOT_WEBHOOK_URL"
+TRIGGER_ENV = "LATEST_SECBOOT_TRIGGER"
+ACTOR_ENV = "LATEST_SECBOOT_ACTOR"
+PREVIEW_BLOCKER = "[](mailto:advisory-tracker)"
+SCHEDULE_TITLE = "Latest secboot CI (schedule)"
+DEFERRED_NOTE = "Mattermost post deferred: re-run pending"
+# Auto-rerun stops once the attempt reaches this value.
+FINAL_ATTEMPT = 5
+STREAK = 4
+NESTED_SNAP = "default test-keys snap"
+
+
+def cell(value):
+    return str(value or "").replace("|", "\\|").replace("\n", " ")
+
+
+def classify(name):
+    lowered = name.lower()
+    if "vendor" in lowered:
+        return None
+    if any(skip in lowered for skip in (
+        "go-channels", "snap-toolchain", "cache-build", "report",
+        "sync test results",
+    )):
+        return None
+    if "package" in lowered:
+        return "Packages"
+    if "unit-test" in lowered:
+        return "Unit tests"
+    if "spread" in lowered or "nested" in lowered:
+        return "Nested"
+    if "snap" in lowered:
+        return "Snaps"
+    return None
+
+
+def go_channel(name):
+    match = re.search(
+        r"\d+\.\d+(?:-fips)?/(?:stable|candidate|beta|edge)|latest/stable",
+        name,
+    )
+    return match.group(0) if match else ""
+
+
+def secboot_mode(name):
+    lowered = name.lower()
+    if "nosecboot" in lowered:
+        return "nosecboot"
+    if re.search(r"\bsecboot\b", lowered):
+        return "secboot"
+    return ""
+
+
+def snap_toolchain(name):
+    # The snap toolchain is the word FIPS. The Go channel 1.23-fips is separate.
+    if re.search(r"\bFIPS\b", name):
+        return "FIPS"
+    if re.search(r"\bdefault\b", name, re.IGNORECASE):
+        return "normal"
+    return ""
+
+
+def snap_build(name):
+    lowered = name.lower()
+    if "pristine" in lowered:
+        return "pristine"
+    if "unit-test" not in lowered and re.search(r"\btest\b", lowered):
+        return "test keys"
+    return ""
+
+
+def arch_of(name):
+    lowered = name.lower()
+    if "arm" in lowered:
+        return "arm64"
+    if re.search(
+        r"amd64|ubuntu-\d|debian-|fedora-|centos-|opensuse-|amazon-linux-|arch-linux-",
+        lowered,
+    ):
+        return "amd64"
+    return ""
+
+
+def package_secboot(name):
+    """Ubuntu and Debian packages compile secboot. The other distros pass nosecboot."""
+    lowered = name.lower()
+    if re.search(r"ubuntu|debian", lowered):
+        return "secboot"
+    if re.search(r"fedora|centos|opensuse|amazon-linux|arch-linux", lowered):
+        return "nosecboot"
+    return ""
+
+
+def nested_variation(variant):
+    if variant:
+        return f"{NESTED_SNAP}, {variant}"
+    return NESTED_SNAP
+
+
+def package_of(name):
+    match = re.search(
+        r"((?:ubuntu|debian|fedora|centos|opensuse|amazon-linux|arch-linux)[\w.-]*)",
+        name,
+        re.IGNORECASE,
+    )
+    return match.group(1) if match else name
+
+
+def link(job):
+    name = job.get("name") or ""
+    url = job.get("html_url") or ""
+    label = cell(name)
+    return f"[{label}]({url})" if url else label
+
+
+def conclusion_of(job):
+    return job.get("conclusion") or job.get("status") or "unknown"
+
+
+def spread_rows(paths):
+    """One row per executed spread task, preferring a failure over a pass."""
+    rank = {"failed": 3, "cancelled": 2, "passed": 1, "skipped": 0}
+    chosen = {}
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"cannot read {path}: {exc}", file=sys.stderr)
+            continue
+        for item in data.get("items") or []:
+            if item.get("level") != "task" or item.get("verb") == "checking":
+                continue
+            if item.get("skipped"):
+                result = "skipped"
+            elif item.get("success"):
+                result = "passed"
+            else:
+                result = "failed"
+            name = item.get("name") or ""
+            system = item.get("system") or ""
+            variant = item.get("variant") or ""
+            key = (name, system, variant)
+            previous = chosen.get(key)
+            if previous is None or rank[result] > rank[previous[0]]:
+                chosen[key] = (result, name, system, variant)
+    return [chosen[key] for key in sorted(chosen)]
+
+
+def fetch_jobs():
+    repo = os.environ["GITHUB_REPOSITORY"]
+    run_id = os.environ["GITHUB_RUN_ID"]
+    attempt = os.environ["GITHUB_RUN_ATTEMPT"]
+    raw = subprocess.check_output(
+        [
+            "gh", "api", "--paginate",
+            f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100",
+        ],
+        text=True,
+    )
+    decoder = json.JSONDecoder()
+    jobs = []
+    index = 0
+    while index < len(raw):
+        while index < len(raw) and raw[index].isspace():
+            index += 1
+        if index >= len(raw):
+            break
+        page, index = decoder.raw_decode(raw, index)
+        jobs.extend(page.get("jobs") or [])
+    return jobs
+
+
+def secboot_version():
+    try:
+        with open("go.mod", encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError:
+        return "unknown"
+    match = re.search(r"github\.com/snapcore/secboot\s+(\S+)", text)
+    return match.group(1) if match else "unknown"
+
+
+def table(headers, rows):
+    lines = [
+        "| " + " | ".join(headers) + " |",
+        "| " + " | ".join("---" for _ in headers) + " |",
+    ]
+    for row in rows:
+        lines.append("| " + " | ".join(cell(column) for column in row) + " |")
+    return lines
+
+
+def job_failed(job):
+    """A failed setup job counts, and so does a skipped test job.
+
+    Sync test results is skipped on self-hosted runners on purpose. A vendor
+    job is not a package row; its failure still counts through the conclusion.
+    """
+    conclusion = conclusion_of(job)
+    if conclusion in (
+        "failure", "cancelled", "timed_out", "startup_failure", "action_required",
+    ):
+        return True
+    return conclusion == "skipped" and classify(job.get("name") or "") is not None
+
+
+def markdown(jobs, tasks):
+    grouped = {name: [] for name in GROUPS}
+    failed = False
+    for job in jobs:
+        if job_failed(job):
+            failed = True
+        section = classify(job.get("name") or "")
+        if section is None:
+            continue
+        grouped[section].append(job)
+    if any(result == "failed" for result, _, _, _ in tasks):
+        failed = True
+
+    return _render(grouped, tasks, failed)
+
+
+def _package_row(job):
+    name = job.get("name") or ""
+    package = package_of(name)
+    url = job.get("html_url") or ""
+    shown = f"[{cell(package)}]({url})" if url else cell(package)
+    return conclusion_of(job), shown, arch_of(name), package_secboot(name)
+
+
+def _snap_row(job):
+    name = job.get("name") or ""
+    url = job.get("html_url") or ""
+    arch = arch_of(name) or "amd64"
+    shown = f"[{cell(arch)}]({url})" if url else cell(arch)
+    return conclusion_of(job), shown, snap_toolchain(name), snap_build(name)
+
+
+def _go_row(job):
+    name = job.get("name") or ""
+    url = job.get("html_url") or ""
+    channel = go_channel(name)
+    shown = f"[{cell(channel or name)}]({url})" if url else cell(channel or name)
+    return conclusion_of(job), shown, secboot_mode(name)
+
+
+def _render(grouped, tasks, failed):
+    lines = ["# Snapd with latest secboot", ""]
+    lines.append(f"**Result:** {'failed' if failed else 'passed'}")
+    lines.append("")
+    lines.extend(table(
+        ("", ""),
+        (
+            ("Secboot", f"`{secboot_version()}`"),
+            ("Snapd", f"`{os.environ.get('GITHUB_SHA', '')}`"),
+            ("Branch", f"`{os.environ.get('GITHUB_REF_NAME', '')}`"),
+        ),
+    ))
+    lines.append("")
+
+    if grouped["Packages"]:
+        lines.append("## Packages")
+        lines.append("")
+        lines.extend(table(
+            ("Result", "Package", "Arch", "Secboot"),
+            (_package_row(job) for job in grouped["Packages"]),
+        ))
+        lines.append("")
+
+    if grouped["Snaps"]:
+        lines.append("## Snaps")
+        lines.append("")
+        lines.extend(table(
+            ("Result", "Arch", "Toolchain", "Build"),
+            (_snap_row(job) for job in grouped["Snaps"]),
+        ))
+        lines.append("")
+
+    if grouped["Unit tests"]:
+        lines.append("## Unit tests")
+        lines.append("")
+        lines.extend(table(
+            ("Result", "Go toolchain", "Secboot"),
+            (_go_row(job) for job in grouped["Unit tests"]),
+        ))
+        lines.append("")
+
+    if grouped["Nested"] or tasks:
+        lines.append("## Nested")
+        lines.append("")
+        lines.append(
+            "Nested guests build snapd from this commit and use the default test-keys snap."
+        )
+        lines.append("")
+        if tasks:
+            lines.extend(table(
+                ("Result", "System", "Test", "Variation"),
+                (
+                    (result, system, name, nested_variation(variant))
+                    for result, name, system, variant in tasks
+                ),
+            ))
+        else:
+            lines.extend(table(
+                ("Result", "Group"),
+                (
+                    (conclusion_of(job), link(job))
+                    for job in grouped["Nested"]
+                ) or (("no spread results", ""),),
+            ))
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n", failed
+
+
+def is_true(value):
+    return (value or "").strip().lower() == "true"
+
+
+def same_streak(current, previous):
+    """Length of the leading run of current. previous is newest first."""
+    if current not in ("success", "failure"):
+        return 0
+    streak = 1
+    for conclusion in previous:
+        if conclusion != current:
+            break
+        streak += 1
+    return streak
+
+
+def notice_kind(current, previous):
+    """Return the outcome when this run makes a streak of exactly four.
+
+    previous is newest first. A different conclusion, including cancelled,
+    resets the streak. A longer streak has already been reported.
+    """
+    if same_streak(current, previous) == STREAK:
+        return current
+    return None
+
+
+def notice_due(current, previous, previous_report):
+    """Post on the fourth schedule result, and again only after a lost post.
+
+    A missing previous report does not post again.
+    """
+    kind = notice_kind(current, previous)
+    if kind is not None:
+        return kind
+    if same_streak(current, previous) <= STREAK:
+        return None
+    text = previous_report or ""
+    if (
+        "Mattermost post failed" in text
+        or "Mattermost post skipped" in text
+        or DEFERRED_NOTE in text
+    ):
+        return current
+    return None
+
+
+def _actor(run):
+    return ((run.get("actor") or {}).get("login")) or ""
+
+
+def expected_actor(env):
+    """The GitHub App bot login that pushes the scheduled branch.
+
+    An empty setting counts nothing, so Mattermost stays quiet until the
+    variable is set.
+    """
+    return (env.get(ACTOR_ENV) or "").strip()
+
+
+def is_schedule_run(run, env=None):
+    """A daily run is the push made by the prepare workflow's GitHub App.
+
+    The title alone is a commit subject, so a person can push it. The app
+    actor is what the scheduled prepare workflow actually uses.
+    """
+    actor = expected_actor(os.environ if env is None else env)
+    return (
+        actor != ""
+        and (run.get("display_title") or "") == SCHEDULE_TITLE
+        and _actor(run) == actor
+    )
+
+
+def is_schedule_env(env):
+    """Whether this attempt counts as the scheduled push.
+
+    GITHUB_ACTOR is who started the run. A re-run keeps that actor;
+    triggering_actor is who requested the re-run and is not consulted.
+    """
+    actor = expected_actor(env)
+    return (
+        actor != ""
+        and env.get(TRIGGER_ENV) == "schedule"
+        and env.get("GITHUB_ACTOR") == actor
+    )
+
+
+def schedule_conclusions(runs, this_run_id, env=None):
+    """Completed schedule runs, newest first, plus the previous run id.
+
+    A schedule run has the schedule title and the GitHub App actor. Manual
+    pushes are omitted. An open schedule run stops the walk, so a new day
+    is not counted as consecutive with runs that sit behind it.
+    """
+    conclusions = []
+    previous_id = ""
+    for run in runs:
+        if not is_schedule_run(run, env):
+            continue
+        if str(run.get("id") or "") == str(this_run_id):
+            continue
+        if run.get("status") != "completed":
+            break
+        if not previous_id:
+            previous_id = str(run.get("id") or "")
+        conclusions.append(run.get("conclusion") or "")
+    return conclusions, previous_id
+
+
+def notify_allowed(env, current, jobs=None):
+    """Post only for a real scheduled run, and only once a failure is final."""
+    if not is_schedule_env(env):
+        return False
+    if current == "failure":
+        try:
+            attempt = int(env.get("GITHUB_RUN_ATTEMPT") or "1")
+        except ValueError:
+            attempt = 1
+        if attempt < FINAL_ATTEMPT and (jobs is None or rerun_wanted(jobs)):
+            return False
+    return True
+
+
+def rerun_wanted(jobs):
+    """Another attempt can still change a nested, unit, or required build result.
+
+    A failed Arch or FIPS package does not, once the Ubuntu debs and the
+    default test snaps exist. Re-running then would repeat the nested jobs.
+    """
+    required_packages = (
+        "ubuntu-26.04-64",
+        "ubuntu-24.04-64",
+        "ubuntu-24.04-arm-64",
+    )
+    for job in jobs:
+        conclusion = conclusion_of(job)
+        if conclusion not in (
+            "failure", "cancelled", "timed_out", "startup_failure", "action_required",
+        ):
+            continue
+        name = job.get("name") or ""
+        lowered = name.lower()
+        if "sync test results" in lowered or lowered.startswith("report") or "/ report" in lowered:
+            continue
+        if any(token in lowered for token in (
+            "go-channels", "snap-toolchain", "cache-build",
+            "unit-test", "spread", "required-build",
+        )):
+            return True
+        if "package" in lowered and any(system in lowered for system in required_packages):
+            return True
+        if (
+            "snap" in lowered
+            and "default" in lowered
+            and re.search(r"\btest\b", lowered)
+            and "fips" not in lowered
+        ):
+            return True
+    return False
+
+
+def _workflow_runs(raw):
+    decoder = json.JSONDecoder()
+    runs = []
+    index = 0
+    while index < len(raw):
+        while index < len(raw) and raw[index].isspace():
+            index += 1
+        if index >= len(raw):
+            break
+        page, index = decoder.raw_decode(raw, index)
+        runs.extend(page.get("workflow_runs") or [])
+    return runs
+
+
+def previous_schedule(env):
+    repo = env.get("GITHUB_REPOSITORY") or ""
+    run_id = str(env.get("GITHUB_RUN_ID") or "")
+    raw = subprocess.check_output(
+        [
+            "gh", "api", "--paginate",
+            f"repos/{repo}/actions/workflows/latest-secboot-ci.yaml/runs?per_page=20",
+        ],
+        text=True,
+    )
+    return schedule_conclusions(_workflow_runs(raw), run_id, env)
+
+
+def fetch_previous_report(run_id):
+    """Return the previous schedule report, or None when it cannot be read."""
+    if not run_id:
+        return None
+    with tempfile.TemporaryDirectory() as dest:
+        try:
+            subprocess.run(
+                [
+                    "gh", "run", "download", str(run_id),
+                    "-n", "snapd-latest-secboot-report", "-D", dest,
+                ],
+                check=True, capture_output=True, text=True,
+            )
+        except (subprocess.CalledProcessError, OSError):
+            return None
+        chunks = []
+        for path in glob.glob(os.path.join(dest, "**", "*"), recursive=True):
+            if not os.path.isfile(path):
+                continue
+            with open(path, encoding="utf-8") as handle:
+                chunks.append(handle.read())
+        text = "\n".join(chunks)
+        return text or None
+
+
+def run_summary_url(env):
+    run_id = env.get("GITHUB_RUN_ID") or ""
+    server = (env.get("GITHUB_SERVER_URL") or "https://github.com").rstrip("/")
+    repo = env.get("GITHUB_REPOSITORY") or ""
+    return f"{server}/{repo}/actions/runs/{run_id}"
+
+
+def mattermost_message(kind, version, url):
+    if kind == "success":
+        heading = "## :white_check_mark: latest-secboot: four successive successful runs"
+    else:
+        heading = "## :x: latest-secboot: four successive failed runs"
+    return "\n".join([
+        PREVIEW_BLOCKER,
+        heading,
+        "",
+        f"Secboot: `{version}`",
+        f"[Run summary]({url})",
+    ])
+
+
+class NotifyError(Exception):
+    pass
+
+
+def post_mattermost(url, message):
+    request = urllib.request.Request(
+        url,
+        data=json.dumps({"text": message}).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "snapd-latest-secboot",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            status = response.status
+    except urllib.error.HTTPError as exc:
+        raise NotifyError(f"HTTP {exc.code}") from exc
+    except urllib.error.URLError as exc:
+        raise NotifyError(str(exc.reason)) from exc
+    if status >= 300:
+        raise NotifyError(f"HTTP {status}")
+
+
+def deferred_notice(env, current, jobs, previous):
+    """Marker when this run is the fourth failure and a re-run may not start.
+
+    A longer streak is a recovery of an earlier notice, not another deferral.
+    """
+    if not is_true(env.get(NOTIFY_ENV)):
+        return None
+    if not is_schedule_env(env):
+        return None
+    if current != "failure" or jobs is None or not rerun_wanted(jobs):
+        return None
+    try:
+        attempt = int(env.get("GITHUB_RUN_ATTEMPT") or "1")
+    except ValueError:
+        attempt = 1
+    if attempt >= FINAL_ATTEMPT:
+        return None
+    if same_streak(current, previous) != STREAK:
+        return None
+    return DEFERRED_NOTE
+
+
+def notify_note(env, current, previous, version, post, previous_report=None):
+    """Return a summary note when a post is skipped or fails. None if quiet."""
+    if not is_true(env.get(NOTIFY_ENV)):
+        return None
+    kind = notice_due(current, previous, previous_report)
+    if kind is None:
+        return None
+    url = (env.get(WEBHOOK_ENV) or "").strip()
+    if url == "":
+        return f"Mattermost post skipped: set {WEBHOOK_ENV}"
+    message = mattermost_message(kind, version, run_summary_url(env))
+    try:
+        post(url, message)
+    except NotifyError as exc:
+        return f"Mattermost post failed: {exc}"
+    return None
+
+
+def main():
+    jobs = fetch_jobs()
+    tasks = spread_rows(glob.glob("spread-results/**/results.json", recursive=True))
+    body, failed = markdown(jobs, tasks)
+    with open("snapd-latest-secboot-report.md", "w", encoding="utf-8") as handle:
+        handle.write(body)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as handle:
+            handle.write(body)
+    print(body)
+    current = "failure" if failed else "success"
+    note = None
+    # A hand-started run still writes the report and does not move the streak.
+    # A failure before the last attempt can still be re-run, so it does not post.
+    # When that withheld post was due, record it so a later day can send it if
+    # the re-run command never starts.
+    if is_schedule_env(os.environ):
+        try:
+            conclusions, previous_id = previous_schedule(os.environ)
+            previous_report = None
+            if same_streak(current, conclusions) > STREAK:
+                previous_report = fetch_previous_report(previous_id)
+            recover = (
+                not notify_allowed(os.environ, current, jobs)
+                and same_streak(current, conclusions) > STREAK
+                and notice_due(current, conclusions, previous_report) is not None
+            )
+            if notify_allowed(os.environ, current, jobs) or recover:
+                note = notify_note(
+                    os.environ, current, conclusions, secboot_version(),
+                    post_mattermost, previous_report,
+                )
+            else:
+                note = deferred_notice(
+                    os.environ, current, jobs, conclusions,
+                )
+        except subprocess.CalledProcessError as exc:
+            note = f"Mattermost post skipped: cannot list earlier runs: {exc}"
+    if note:
+        print(note, file=sys.stderr)
+        extra = "\n" + note + "\n"
+        with open("snapd-latest-secboot-report.md", "a", encoding="utf-8") as handle:
+            handle.write(extra)
+        if summary:
+            with open(summary, "a", encoding="utf-8") as handle:
+                handle.write(extra)
+    if failed:
+        sys.exit(1)
+
+
+def _rerun_check():
+    """Exit 0 to re-run, 2 when the result is final, 1 when the check failed."""
+    try:
+        jobs = fetch_jobs()
+    except (OSError, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
+        print(f"cannot decide: {exc}", file=sys.stderr)
+        sys.exit(1)
+    if rerun_wanted(jobs):
+        print("re-run failed jobs")
+        sys.exit(0)
+    print("result is final")
+    sys.exit(2)
+
+
+if __name__ == "__main__":
+    if os.environ.get("LATEST_SECBOOT_RERUN_CHECK") == "1":
+        _rerun_check()
+    main()
