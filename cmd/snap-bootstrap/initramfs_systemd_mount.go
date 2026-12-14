@@ -29,6 +29,7 @@ import (
 
 	"github.com/snapcore/snapd/dirs"
 	"github.com/snapcore/snapd/osutil"
+	"github.com/snapcore/snapd/snap"
 	"github.com/snapcore/snapd/systemd"
 )
 
@@ -117,6 +118,8 @@ func (o *overlayFsOptions) AppendOptions(options []string) ([]string, error) {
 }
 
 // dmVerityOptions groups the options to systemd-mount related to dm-verity.
+//
+// TODO: refactor to be consistent with integrity package
 type dmVerityOptions struct {
 	// dm-verity hash device
 	HashDevice string
@@ -572,6 +575,24 @@ func writeSysrootMountUnit(what, mntType string, opts fsOpts) (err error) {
 		return err
 	}
 	return nil
+}
+
+// writeIntegrityRevisionMountDropIn makes the revision mount reuse the boot
+// mount's mapper after switch-root. With nil options no drop-in is generated.
+func writeIntegrityRevisionMountDropIn(pi snap.PlaceInfo, integrityOpts *dmVerityOptions) error {
+	if integrityOpts == nil {
+		return nil
+	}
+	unit := systemd.MountUnitName(dirs.StripRootDir(pi.MountDir()))
+	dir := filepath.Join(dirs.SnapRuntimeServicesDirUnder(dirs.GlobalRootDir), unit+".d")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	// TODO: consider activating the mapper with a dedicated veritysetup
+	// service instead of depending on libmount's <root-hash>-verity name.
+	_, options := systemd.HostFsTypeAndMountOptions("squashfs")
+	content := fmt.Sprintf("[Mount]\nWhat=/dev/mapper/%s-verity\nType=squashfs\nOptions=%s\n", integrityOpts.RootHash, strings.Join(options, ","))
+	return osutil.AtomicWriteFile(filepath.Join(dir, "50-snap-bootstrap.conf"), []byte(content), 0644, 0)
 }
 
 // writeSnapMountUnit writes a mount unit for a snap but does not activate it.

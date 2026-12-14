@@ -35,15 +35,18 @@ import (
 	"github.com/snapcore/snapd/timings"
 )
 
+var bootSnapIntegrityTypes = []snap.Type{snap.TypeBase, snap.TypeGadget}
+
+// runBootSnapIntegrity returns the verified integrity parameters for the snaps selected for run mode.
 func (mst *initramfsMountsState) runBootSnapIntegrity(model *asserts.Model, label, root string, mounts map[snap.Type]snap.PlaceInfo) (map[snap.Type]*integrity.IntegrityDataParams, error) {
 	// Classic/hybrid boot from the host rootfs and have a different seeding
 	// contract. Azure CVM uses partition verity and does not enter this path.
-	if model.Classic() {
+	if !dmverityEnabledForTesting() || model.Classic() {
 		return nil, nil
 	}
 	params := make(map[snap.Type]*integrity.IntegrityDataParams)
 	var types []snap.Type
-	for _, typ := range []snap.Type{snap.TypeBase, snap.TypeGadget} {
+	for _, typ := range bootSnapIntegrityTypes {
 		if pi := mounts[typ]; pi != nil {
 			types = append(types, typ)
 		}

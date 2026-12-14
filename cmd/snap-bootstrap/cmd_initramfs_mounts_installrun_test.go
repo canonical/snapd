@@ -71,7 +71,11 @@ func (m *MockObserver) EncryptionSetup() *boot.EncryptionSetup {
 	return nil
 }
 
-func (s *initramfsMountsSuite) TestInitramfsMountsInstallAndRunFdeSetupPresent(c *C) {
+func (s *initramfsMountsSuite) testInitramfsMountsInstallAndRunFdeSetupPresent(c *C, withIntegrity bool) {
+	var integrityData *asserts.IntegrityData
+	if withIntegrity {
+		integrityData = s.mockBootSnapIntegrity(c)
+	}
 	var efiArch string
 	switch runtime.GOARCH {
 	case "amd64":
@@ -222,11 +226,17 @@ echo '{"features":[]}'
 		return mockObserver, mockObserver, nil
 	})()
 
+	base := s.makeSeedSnapSystemdMount(snap.TypeBase)
+	gadget := s.makeSeedSnapSystemdMount(snap.TypeGadget)
+	if withIntegrity {
+		base = base.addIntegrityData(integrityData)
+		gadget = gadget.addIntegrityData(integrityData)
+	}
 	restore := s.mockSystemdMountSequence(c, []systemdMount{
 		s.nodeMount("ubuntu-seed", "install"),
 		s.makeSeedSnapSystemdMount(snap.TypeKernel),
-		s.makeSeedSnapSystemdMount(snap.TypeBase),
-		s.makeSeedSnapSystemdMount(snap.TypeGadget),
+		base,
+		gadget,
 		{
 			filepath.Join(s.tmpDir, "/run/mnt/ubuntu-data"),
 			boot.InitramfsDataDir,
@@ -266,6 +276,21 @@ echo '{"features":[]}'
 	c.Check(saveContainer.KeyCommitted, Equals, true)
 
 	checkSnapdMountUnit(c)
+	if withIntegrity {
+		checkBootSnapMountOverrides(c, integrityData.Digest)
+	} else {
+		checkNoBootSnapMountOverrides(c)
+	}
+}
+
+func (s *initramfsMountsSuite) TestInitramfsMountsInstallAndRunFdeSetupPresent(c *C) {
+	const withIntegrity = false
+	s.testInitramfsMountsInstallAndRunFdeSetupPresent(c, withIntegrity)
+}
+
+func (s *initramfsMountsSuite) TestInitramfsMountsInstallAndRunFdeSetupPresentWithIntegrity(c *C) {
+	const withIntegrity = true
+	s.testInitramfsMountsInstallAndRunFdeSetupPresent(c, withIntegrity)
 }
 
 func (s *initramfsMountsSuite) testInitramfsMountsInstallAndRunNoEncryption(c *C, hasTrustedAssets bool) {

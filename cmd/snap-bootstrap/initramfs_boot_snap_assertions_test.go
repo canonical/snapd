@@ -54,7 +54,17 @@ func (s *initramfsMountsSuite) installBootAssertions(c *C, root string) *asserts
 	return db
 }
 
+func (s *initramfsMountsSuite) TestRunBootSnapIntegrityDisabled(c *C) {
+	defer main.MockDmverityEnabledForTesting(false)()
+	for _, label := range []string{"", "missing-seed"} {
+		params, err := main.RunBootSnapIntegrity(s.model, label, c.MkDir(), map[snap.Type]snap.PlaceInfo{snap.TypeBase: s.core20})
+		c.Assert(err, IsNil)
+		c.Check(params, IsNil)
+	}
+}
+
 func (s *initramfsMountsSuite) TestRunBootSnapIntegritySources(c *C) {
+	defer main.MockDmverityEnabledForTesting(true)()
 	c.Assert(os.RemoveAll(s.seedDir), IsNil)
 	id := asserts.IntegrityData{Type: "dm-verity", Version: 1, HashAlg: "sha256", DataBlockSize: 4096, HashBlockSize: 4096, Digest: strings.Repeat("d", 64), Salt: strings.Repeat("f", 64)}
 	s.setupSeedWithIntegrityData(c, []asserts.IntegrityData{id})
@@ -77,6 +87,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegritySources(c *C) {
 }
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityFirstRunMismatch(c *C) {
+	defer main.MockDmverityEnabledForTesting(true)()
 	root := c.MkDir()
 	mounts := map[snap.Type]snap.PlaceInfo{snap.TypeBase: s.core20r2}
 	_, err := main.RunBootSnapIntegrity(s.model, s.sysLabel, root, mounts)
@@ -89,6 +100,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityFirstRunMismatch(c *C) {
 }
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityNoSupportedMounts(c *C) {
+	defer main.MockDmverityEnabledForTesting(true)()
 	root := c.MkDir()
 	for _, mounts := range []map[snap.Type]snap.PlaceInfo{
 		nil,
@@ -103,6 +115,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityNoSupportedMounts(c *C) {
 }
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityRemodel(c *C) {
+	defer main.MockDmverityEnabledForTesting(true)()
 	root := c.MkDir()
 	db := s.installBootAssertions(c, root)
 	// The target model is not installed until set-model. Use the same
@@ -139,6 +152,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityRemodel(c *C) {
 }
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityVerifiedIdentityMismatch(c *C) {
+	defer main.MockDmverityEnabledForTesting(true)()
 	root := c.MkDir()
 	db := s.installBootAssertions(c, root)
 	mounts := map[snap.Type]snap.PlaceInfo{snap.TypeBase: s.core20}
@@ -165,6 +179,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityVerifiedIdentityMismatch(
 }
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityAfterKeyExpiry(c *C) {
+	defer main.MockDmverityEnabledForTesting(true)()
 	root := c.MkDir()
 	db := s.installBootAssertions(c, root)
 	// Model admission in the past so the real boot-time clock is after expiry.
@@ -195,6 +210,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityAfterKeyExpiry(c *C) {
 }
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityRejectsInvalidSignatures(c *C) {
+	defer main.MockDmverityEnabledForTesting(true)()
 	root := c.MkDir()
 	s.installBootAssertions(c, root)
 	// Simulate an installed record changed after admission, retaining its signature.
@@ -221,6 +237,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityRejectsInvalidSignatures(
 }
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityRejectsInvalidRevisionSigningKey(c *C) {
+	defer main.MockDmverityEnabledForTesting(true)()
 	root := c.MkDir()
 	db := s.installBootAssertions(c, root)
 	// Give just the selected revision its own key, so verifying the snap
@@ -254,6 +271,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityRejectsInvalidRevisionSig
 }
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityDelegatedProvenance(c *C) {
+	defer main.MockDmverityEnabledForTesting(true)()
 	root := c.MkDir()
 	db := s.installBootAssertions(c, root)
 	decl, rev := s.MakeAssertedDelegatedSnap(c, "name: core20\nversion: 2\ntype: base\nprovenance: delegated", nil, snap.R(2), "canonical", "my-brand", "delegated", "", map[string]any{
@@ -284,6 +302,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityDelegatedProvenance(c *C)
 }
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityInstalledSelection(c *C) {
+	defer main.MockDmverityEnabledForTesting(true)()
 	root := c.MkDir()
 	db := s.installBootAssertions(c, root)
 	mounts := map[snap.Type]snap.PlaceInfo{snap.TypeBase: s.core20}
@@ -314,6 +333,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityInstalledSelection(c *C) 
 }
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityDangerousModel(c *C) {
+	defer main.MockDmverityEnabledForTesting(true)()
 	root := c.MkDir()
 	s.installBootAssertions(c, root)
 	h := s.model.Headers()
@@ -337,6 +357,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityDangerousModel(c *C) {
 }
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityMissingInstalledAssertions(c *C) {
+	defer main.MockDmverityEnabledForTesting(true)()
 	root := c.MkDir()
 	mounts := map[snap.Type]snap.PlaceInfo{snap.TypeBase: s.core20, snap.TypeGadget: s.gadget}
 	_, err := main.RunBootSnapIntegrity(s.model, "", root, mounts)
@@ -357,6 +378,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityMissingInstalledAssertion
 }
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityAmbiguousDeclaration(c *C) {
+	defer main.MockDmverityEnabledForTesting(true)()
 	root := c.MkDir()
 	db := s.installBootAssertions(c, root)
 	decl, err := db.Find(asserts.SnapDeclarationType, map[string]string{"series": s.model.Series(), "snap-id": s.AssertedSnapID("pc")})
@@ -371,6 +393,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityAmbiguousDeclaration(c *C
 }
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegrityAmbiguousRevision(c *C) {
+	defer main.MockDmverityEnabledForTesting(true)()
 	root := c.MkDir()
 	db := s.installBootAssertions(c, root)
 	h := s.AssertedSnapRevision("pc").Headers()
@@ -383,6 +406,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityAmbiguousRevision(c *C) {
 }
 
 func (s *initramfsMountsSuite) TestRunBootSnapIntegritySkipsClassic(c *C) {
+	defer main.MockDmverityEnabledForTesting(true)()
 	model := s.StoreSigning.GenericClassicModel
 	for _, label := range []string{"", "missing-seed"} {
 		got, err := main.RunBootSnapIntegrity(model, label, c.MkDir(), map[snap.Type]snap.PlaceInfo{snap.TypeGadget: s.gadget})

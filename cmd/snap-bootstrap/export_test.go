@@ -56,6 +56,10 @@ type OverlayFsOptions = overlayFsOptions
 type DmVerityOptions = dmVerityOptions
 type SystemdMountOptions = systemdMountOptions
 
+func MockDmverityEnabledForTesting(enabled bool) (restore func()) {
+	return testutil.Mock(&dmverityEnabledForTesting, func() bool { return enabled })
+}
+
 func RunBootSnapIntegrity(model *asserts.Model, label, root string, mounts map[snap.Type]snap.PlaceInfo) (map[snap.Type]*integrity.IntegrityDataParams, error) {
 	mst := initramfsMountsState{mode: "run"}
 	return mst.runBootSnapIntegrity(model, label, root, mounts)

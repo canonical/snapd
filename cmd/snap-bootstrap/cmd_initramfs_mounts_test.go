@@ -50,6 +50,7 @@ import (
 	"github.com/snapcore/snapd/seed"
 	"github.com/snapcore/snapd/seed/seedtest"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/integrity"
 	"github.com/snapcore/snapd/systemd"
 	"github.com/snapcore/snapd/testutil"
 )
@@ -704,6 +705,35 @@ func (mnt *systemdMount) addIntegrityData(integrityData *asserts.IntegrityData) 
 type testSnapOpts struct {
 	base  string
 	snaps map[snap.Type]systemdMount
+}
+
+func checkBootSnapMountOverrides(c *C, digest string) {
+	dir := dirs.SnapRuntimeServicesDirUnder(dirs.GlobalRootDir)
+	files, err := filepath.Glob(filepath.Join(dir, "*.mount.d", "50-snap-bootstrap.conf"))
+	c.Assert(err, IsNil)
+	c.Assert(files, HasLen, 2)
+	for _, name := range []string{"core20", "pc"} {
+		path := filepath.Join(dir, "snap-"+name+"-1.mount.d", "50-snap-bootstrap.conf")
+		c.Check(path, testutil.FileEquals, fmt.Sprintf("[Mount]\nWhat=/dev/mapper/%s-verity\nType=squashfs\nOptions=nodev,ro,x-gdu.hide,x-gvfs-hide\n", digest))
+	}
+}
+
+func checkNoBootSnapMountOverrides(c *C) {
+	files, err := filepath.Glob(filepath.Join(dirs.SnapRuntimeServicesDirUnder(dirs.GlobalRootDir), "*.mount.d", "50-snap-bootstrap.conf"))
+	c.Assert(err, IsNil)
+	c.Check(files, HasLen, 0)
+}
+
+func (s *initramfsMountsSuite) mockBootSnapIntegrity(c *C) *asserts.IntegrityData {
+	c.Assert(os.RemoveAll(s.seedDir), IsNil)
+	integrityData := asserts.IntegrityData{Type: "dm-verity", Version: 1, HashAlg: "sha256", DataBlockSize: 4096, HashBlockSize: 4096, Digest: strings.Repeat("d", 64), Salt: strings.Repeat("f", 64)}
+	s.setupSeedWithIntegrityData(c, []asserts.IntegrityData{integrityData})
+	s.AddCleanup(main.MockDmverityEnabledForTesting(true))
+	s.AddCleanup(main.MockIntegrityLookupDataAndCrossCheck(func(path string, params *integrity.IntegrityDataParams) (string, error) {
+		c.Assert(params.Digest, Equals, integrityData.Digest)
+		return path + ".verity", nil
+	}))
+	return &integrityData
 }
 
 // this is a function so we evaluate InitramfsUbuntuBootDir, etc at the time of

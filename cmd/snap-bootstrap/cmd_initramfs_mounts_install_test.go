@@ -116,7 +116,8 @@ func (s *initramfsMountsSuite) testInitramfsMountsInstallModeError(c *C, expErr 
 	})
 
 	restore := s.mockSystemdMountSequence(c, []systemdMount{
-		s.nodeMount("ubuntu-seed", "recover"),
+		s.nodeMount("ubuntu-seed", "install"),
+		s.makeSeedSnapSystemdMount(snap.TypeKernel),
 	}, nil)
 	defer restore()
 
@@ -1012,8 +1013,8 @@ func (s *initramfsMountsSuite) TestInitramfsMountsInstallModeUnsetMeasure(c *C) 
 }
 
 func (s *initramfsMountsSuite) TestInitramfsMountsInstallModeHappyWithIntegrityAssertionAndDataFound(c *C) {
-	c.Skip("skip until dm-verity for bases is re-enabled")
-	asid := []asserts.IntegrityData{
+	defer main.MockDmverityEnabledForTesting(true)()
+	integrityData := []asserts.IntegrityData{
 		{
 			Type:          "dm-verity",
 			Version:       1,
@@ -1027,13 +1028,16 @@ func (s *initramfsMountsSuite) TestInitramfsMountsInstallModeHappyWithIntegrityA
 
 	c.Assert(os.RemoveAll(s.seedDir), IsNil)
 
-	s.setupSeedWithIntegrityData(c, asid)
+	s.setupSeedWithIntegrityData(c, integrityData)
 
 	snaps := make(map[snap.Type]systemdMount)
 
 	for _, typ := range []snap.Type{snap.TypeSnapd, snap.TypeKernel, snap.TypeBase, snap.TypeGadget} {
 		sn := s.makeSeedSnapSystemdMount(typ)
-		snaps[typ] = sn.addIntegrityData(&asid[0])
+		if typ == snap.TypeBase || typ == snap.TypeGadget {
+			sn = sn.addIntegrityData(&integrityData[0])
+		}
+		snaps[typ] = sn
 	}
 
 	// mock calls to veritysetup just to verify that it wasn't called if data were found on disk
@@ -1048,11 +1052,28 @@ func (s *initramfsMountsSuite) TestInitramfsMountsInstallModeHappyWithIntegrityA
 	s.testInitramfsMountsInstallModeHappy(c, &testSnapOpts{
 		snaps: snaps,
 	})
+	checkBootSnapMountOverrides(c, integrityData[0].Digest)
 
 	c.Assert(len(cmd.Calls()), Equals, 0)
 }
 
+func (s *initramfsMountsSuite) TestInitramfsMountsInstallModeIntegrityDisabled(c *C) {
+	s.mockBootSnapIntegrity(c)
+	defer main.MockDmverityEnabledForTesting(false)()
+	defer main.MockIntegrityLookupDataAndCrossCheck(func(string, *integrity.IntegrityDataParams) (string, error) {
+		c.Fatal("sidecars must not be accessed with the gate disabled")
+		return "", nil
+	})()
+	snaps := make(map[snap.Type]systemdMount)
+	for _, typ := range []snap.Type{snap.TypeKernel, snap.TypeBase, snap.TypeGadget} {
+		snaps[typ] = s.makeSeedSnapSystemdMount(typ)
+	}
+	s.testInitramfsMountsInstallModeHappy(c, &testSnapOpts{snaps: snaps})
+	checkNoBootSnapMountOverrides(c)
+}
+
 func (s *initramfsMountsSuite) TestInitramfsMountsInstallModeErrorWithIntegrityAssertionAndUnassertedDataFound(c *C) {
+	defer main.MockDmverityEnabledForTesting(true)()
 	assertedRootHash := "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 	asid := []asserts.IntegrityData{
 		{
@@ -1070,14 +1091,7 @@ func (s *initramfsMountsSuite) TestInitramfsMountsInstallModeErrorWithIntegrityA
 
 	s.setupSeedWithIntegrityData(c, asid)
 
-	snaps := make(map[snap.Type]systemdMount)
-
-	// no need to create other snaps as snapd is mounted first during install so failure
-	// when accessing its integrity data will cause the execution to stop.
-	for _, typ := range []snap.Type{snap.TypeSnapd} {
-		sn := s.makeSeedSnapSystemdMount(typ)
-		snaps[typ] = sn.addIntegrityData(&asid[0])
-	}
+	base := s.makeSeedSnapSystemdMount(snap.TypeBase)
 	// mock calls to veritysetup just to verify that it wasn't called if data were found on disk
 	cmd := testutil.MockCommand(c, "veritysetup", ``)
 	defer cmd.Restore()
@@ -1088,7 +1102,7 @@ func (s *initramfsMountsSuite) TestInitramfsMountsInstallModeErrorWithIntegrityA
 	defer restore()
 
 	s.testInitramfsMountsInstallModeError(c,
-		fmt.Errorf("cannot generate mount for snap %s: unexpected dm-verity data", snaps[snap.TypeSnapd].what),
+		fmt.Errorf("cannot generate mount for snap %s: unexpected dm-verity data", base.what),
 	)
 
 	c.Assert(len(cmd.Calls()), Equals, 0)
