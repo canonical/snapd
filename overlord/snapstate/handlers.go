@@ -793,14 +793,20 @@ var dmverityEnabledForTesting = dmverity.EnabledForTesting
 // TODO: decide based on a policy derived from the model in deviceCtx, until
 // then dm-verity is only enabled for testing.
 func integrityMountsAllowed(deviceCtx DeviceContext) bool {
-	return dmverityEnabledForTesting()
+	return deviceCtx != nil && !deviceCtx.Classic() && dmverityEnabledForTesting()
 }
 
-func integrityDataForSnap(st *state.State, deviceCtx DeviceContext, sideInfo *snap.SideInfo, snapPath string) (*integrity.IntegrityDataParams, error) {
+func integrityDataForSnap(st *state.State, deviceCtx DeviceContext, typ snap.Type, sideInfo *snap.SideInfo, snapPath string) (*integrity.IntegrityDataParams, error) {
 	// TODO: when policy for choosing the preferred integrity method is
 	//       implemented, not having integrity data should return an error
 	//       if enforced through some policy
 	if !integrityMountsAllowed(deviceCtx) {
+		return nil, nil
+	}
+	switch typ {
+	case snap.TypeBase, snap.TypeGadget, snap.TypeApp:
+	default:
+		// TODO: relax this restriction when issues for other types are fixed
 		return nil, nil
 	}
 	if sideInfo == nil || !sideInfo.Revision.Store() {
@@ -894,7 +900,7 @@ func (m *SnapManager) doMountSnap(t *state.Task, _ *tomb.Tomb) error {
 	func() {
 		st.Lock()
 		defer st.Unlock()
-		idp, err = integrityDataForSnap(st, deviceCtx, snapsup.SideInfo, snapsup.SnapPath)
+		idp, err = integrityDataForSnap(st, deviceCtx, snapsup.Type, snapsup.SideInfo, snapsup.SnapPath)
 	}()
 	if err != nil {
 		return err

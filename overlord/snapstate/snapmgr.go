@@ -1482,7 +1482,7 @@ func getSystemD() systemd.Systemd {
 // options in-place if the snap has validated integrity data.
 func maybeAppendIntegrityMountOptions(st *state.State, deviceCtx DeviceContext, mountOptions *systemd.MountUnitOptions, info *snap.Info) error {
 	snapPath := info.MountFile()
-	idp, err := integrityDataForSnap(st, deviceCtx, &info.SideInfo, snapPath)
+	idp, err := integrityDataForSnap(st, deviceCtx, info.Type(), &info.SideInfo, snapPath)
 	if err != nil {
 		return err
 	}
