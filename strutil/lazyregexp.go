@@ -28,6 +28,7 @@ import (
 // returns the cached *regexp.Regexp afterwards. It is meant for package-level
 // regexps, to avoid compiling them at program startup.
 func LazyRegexp(pattern string) func() *regexp.Regexp {
+	// TODO:GOVERSION: use sync.OnceValue
 	var once sync.Once
 	var re *regexp.Regexp
 	return func() *regexp.Regexp {
