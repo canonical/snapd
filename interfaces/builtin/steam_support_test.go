@@ -98,6 +98,31 @@ func (s *SteamSupportInterfaceSuite) TestAppArmorSpecWithoutAllowAll(c *C) {
 	c.Assert(spec.SecurityTags(), DeepEquals, []string{"snap.consumer.app"})
 	snippet := spec.SnippetForTag("snap.consumer.app")
 	c.Check(snippet, testutil.Contains, "Mimic allow all")
+	c.Check(snippet, Not(testutil.Contains), "\nallow mqueue,\n")
+	c.Check(snippet, Not(testutil.Contains), "\nallow userns,\n")
+	c.Check(snippet, Not(testutil.Contains), "\nallow io_uring,\n")
+}
+
+func (s *SteamSupportInterfaceSuite) TestAppArmorSpecWithoutAllowAllOptionalFeatures(c *C) {
+	// the feature names must match those reported by the parser feature probe
+	for _, tc := range []struct {
+		feature string
+		rule    string
+	}{
+		{"mqueue", "\nallow mqueue,\n"},
+		{"userns", "\nallow userns,\n"},
+		{"io-uring", "\nallow io_uring,\n"},
+	} {
+		restore := apparmor_sandbox.MockFeatures(nil, nil, []string{tc.feature}, nil)
+		appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
+		c.Assert(err, IsNil)
+		spec := apparmor.NewSpecification(appSet)
+		c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.slot), IsNil)
+		restore()
+		snippet := spec.SnippetForTag("snap.consumer.app")
+		c.Check(snippet, testutil.Contains, "Mimic allow all", Commentf("feature %q", tc.feature))
+		c.Check(snippet, testutil.Contains, tc.rule, Commentf("feature %q", tc.feature))
+	}
 }
 
 func (s *SteamSupportInterfaceSuite) TestPrioritizedSnippetMountInfo(c *C) {
