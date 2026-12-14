@@ -25,7 +25,9 @@ import (
 	"github.com/snapcore/snapd/interfaces"
 	"github.com/snapcore/snapd/interfaces/apparmor"
 	"github.com/snapcore/snapd/interfaces/seccomp"
+	apparmor_sandbox "github.com/snapcore/snapd/sandbox/apparmor"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/strutil"
 )
 
 const microcephSupportSummary = `allows operating as the MicroCeph service`
@@ -67,6 +69,20 @@ const microcephSupportConnectedPlugAppArmor = `
 deny /usr/bin/sudo x,
 `
 
+const microcephSupportConnectedPlugAppArmorIoUring = `
+# Description: allow io_uring on kernels where AppArmor mediates it, so Ceph
+# daemons can perform asynchronous I/O through io_uring.
+allow io_uring,
+`
+
+const microcephSupportConnectedPlugSecCompIoUring = `
+# Description: allow Ceph daemons to perform asynchronous I/O through
+# io_uring. The default template does not allow these syscalls.
+io_uring_setup
+io_uring_enter
+io_uring_register
+`
+
 const microcephSupportConnectedPlugAppArmorUserIdentitySwitching = `
 # Description: allow a confined SMB server to assume the identity of
 # authenticated users when serving files.
@@ -89,6 +105,18 @@ type microcephSupportInterface struct {
 func (iface *microcephSupportInterface) AppArmorConnectedPlug(spec *apparmor.Specification, plug *interfaces.ConnectedPlug, slot *interfaces.ConnectedSlot) error {
 	spec.AddSnippet(microcephSupportConnectedPlugAppArmor)
 
+	// only add the io_uring rule if the parser supports it; a parser that
+	// does not cannot compile policy that mediates io_uring either
+	if apparmor_sandbox.ProbedLevel() != apparmor_sandbox.Unsupported {
+		features, err := apparmor_sandbox.ParserFeatures()
+		if err != nil {
+			return err
+		}
+		if strutil.ListContains(features, "io-uring") {
+			spec.AddSnippet(microcephSupportConnectedPlugAppArmorIoUring)
+		}
+	}
+
 	var userIdentitySwitching bool
 	_ = plug.Attr("user-identity-switching", &userIdentitySwitching)
 	if userIdentitySwitching {
@@ -98,6 +126,8 @@ func (iface *microcephSupportInterface) AppArmorConnectedPlug(spec *apparmor.Spe
 }
 
 func (iface *microcephSupportInterface) SecCompConnectedPlug(spec *seccomp.Specification, plug *interfaces.ConnectedPlug, slot *interfaces.ConnectedSlot) error {
+	spec.AddSnippet(microcephSupportConnectedPlugSecCompIoUring)
+
 	var userIdentitySwitching bool
 	_ = plug.Attr("user-identity-switching", &userIdentitySwitching)
 	if userIdentitySwitching {

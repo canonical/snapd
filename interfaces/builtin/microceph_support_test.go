@@ -20,18 +20,23 @@
 package builtin_test
 
 import (
+	"errors"
+
 	. "gopkg.in/check.v1"
 
 	"github.com/snapcore/snapd/interfaces"
 	"github.com/snapcore/snapd/interfaces/apparmor"
 	"github.com/snapcore/snapd/interfaces/builtin"
 	"github.com/snapcore/snapd/interfaces/seccomp"
+	apparmor_sandbox "github.com/snapcore/snapd/sandbox/apparmor"
 	"github.com/snapcore/snapd/snap"
 	"github.com/snapcore/snapd/snap/snaptest"
 	"github.com/snapcore/snapd/testutil"
 )
 
 type MicrocephSupportInterfaceSuite struct {
+	testutil.BaseTest
+
 	iface               interfaces.Interface
 	slotInfo            *snap.SlotInfo
 	slot                *interfaces.ConnectedSlot
@@ -79,10 +84,18 @@ slots:
 `
 
 func (s *MicrocephSupportInterfaceSuite) SetUpTest(c *C) {
+	s.BaseTest.SetUpTest(c)
+	// do not depend on the AppArmor features of the host
+	s.AddCleanup(apparmor_sandbox.MockFeatures(nil, nil, nil, nil))
+
 	s.plug, s.plugInfo = MockConnectedPlug(c, microcephSupportConsumerYaml, nil, "microceph-support")
 	s.identityPlug, s.identityPlugInfo = MockConnectedPlug(c, microcephSupportConsumerYaml, nil, "smb-identity")
 	s.identityOffPlug, s.identityOffPlugInfo = MockConnectedPlug(c, microcephSupportUserIdentitySwitchingFalseConsumerYaml, nil, "smb-identity")
 	s.slot, s.slotInfo = MockConnectedSlot(c, microcephSupportCoreYaml, nil, "microceph-support")
+}
+
+func (s *MicrocephSupportInterfaceSuite) TearDownTest(c *C) {
+	s.BaseTest.TearDownTest(c)
 }
 
 func (s *MicrocephSupportInterfaceSuite) TestName(c *C) {
@@ -107,11 +120,59 @@ func (s *MicrocephSupportInterfaceSuite) TestAppArmorSpec(c *C) {
 	c.Assert(spec.SecurityTags(), DeepEquals, []string{"snap.consumer.app"})
 	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "/sys/bus/rbd/add_single_major rwk,                         # add single major dev\n")
 	c.Assert(spec.SnippetForTag("snap.consumer.app"), Not(testutil.Contains), "capability setuid,")
+	// the parser does not support io_uring rules
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), Not(testutil.Contains), "allow io_uring,")
+}
 
-	// a plain plug adds no seccomp policy
-	seccompSpec := seccomp.NewSpecification(appSet)
-	c.Assert(seccompSpec.AddConnectedPlug(s.iface, s.plug, s.slot), IsNil)
-	c.Assert(seccompSpec.Snippets(), HasLen, 0)
+func (s *MicrocephSupportInterfaceSuite) TestAppArmorSpecIoUring(c *C) {
+	restore := apparmor_sandbox.MockFeatures(nil, nil, []string{"io-uring"}, nil)
+	defer restore()
+
+	for _, plug := range []*interfaces.ConnectedPlug{s.plug, s.identityPlug} {
+		appSet, err := interfaces.NewSnapAppSet(plug.Snap(), nil)
+		c.Assert(err, IsNil)
+		spec := apparmor.NewSpecification(appSet)
+		c.Assert(spec.AddConnectedPlug(s.iface, plug, s.slot), IsNil)
+		c.Assert(spec.SecurityTags(), HasLen, 1)
+		tag := spec.SecurityTags()[0]
+		c.Check(spec.SnippetForTag(tag), testutil.Contains, "\nallow io_uring,\n")
+	}
+}
+
+func (s *MicrocephSupportInterfaceSuite) TestAppArmorSpecNoAppArmor(c *C) {
+	restore := apparmor_sandbox.MockLevel(apparmor_sandbox.Unsupported)
+	defer restore()
+
+	appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
+	c.Assert(err, IsNil)
+	spec := apparmor.NewSpecification(appSet)
+	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.slot), IsNil)
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, "/sys/bus/rbd/add_single_major rwk,")
+	c.Assert(spec.SnippetForTag("snap.consumer.app"), Not(testutil.Contains), "allow io_uring,")
+}
+
+func (s *MicrocephSupportInterfaceSuite) TestAppArmorSpecParserFeaturesError(c *C) {
+	restore := apparmor_sandbox.MockFeatures(nil, nil, nil, errors.New("mocked parser error"))
+	defer restore()
+
+	appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
+	c.Assert(err, IsNil)
+	spec := apparmor.NewSpecification(appSet)
+	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.slot), ErrorMatches, "mocked parser error")
+}
+
+func (s *MicrocephSupportInterfaceSuite) TestSecCompSpec(c *C) {
+	appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
+	c.Assert(err, IsNil)
+	spec := seccomp.NewSpecification(appSet)
+	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.slot), IsNil)
+	c.Assert(spec.SecurityTags(), DeepEquals, []string{"snap.consumer.app"})
+	snippet := spec.SnippetForTag("snap.consumer.app")
+	c.Check(snippet, testutil.Contains, "\nio_uring_setup\n")
+	c.Check(snippet, testutil.Contains, "\nio_uring_enter\n")
+	c.Check(snippet, testutil.Contains, "\nio_uring_register\n")
+	// a plain plug does not get the user identity switching policy
+	c.Check(snippet, Not(testutil.Contains), "setgroups")
 }
 
 func (s *MicrocephSupportInterfaceSuite) TestAppArmorSpecUserIdentitySwitching(c *C) {
@@ -138,7 +199,8 @@ func (s *MicrocephSupportInterfaceSuite) TestAppArmorSpecUserIdentitySwitchingFa
 	// user-identity-switching: false behaves like an absent attribute for seccomp too
 	seccompSpec := seccomp.NewSpecification(appSet)
 	c.Assert(seccompSpec.AddConnectedPlug(s.iface, s.identityOffPlug, s.slot), IsNil)
-	c.Assert(seccompSpec.Snippets(), HasLen, 0)
+	c.Assert(seccompSpec.SnippetForTag("snap.consumer.smbd"), testutil.Contains, "io_uring_setup\n")
+	c.Assert(seccompSpec.SnippetForTag("snap.consumer.smbd"), Not(testutil.Contains), "setgroups")
 }
 
 func (s *MicrocephSupportInterfaceSuite) TestSecCompSpecUserIdentitySwitching(c *C) {
@@ -149,6 +211,7 @@ func (s *MicrocephSupportInterfaceSuite) TestSecCompSpecUserIdentitySwitching(c 
 	c.Assert(spec.SecurityTags(), DeepEquals, []string{"snap.consumer.smbd"})
 	c.Assert(spec.SnippetForTag("snap.consumer.smbd"), testutil.Contains, "setgroups\n")
 	c.Assert(spec.SnippetForTag("snap.consumer.smbd"), testutil.Contains, "setgroups32\n")
+	c.Assert(spec.SnippetForTag("snap.consumer.smbd"), testutil.Contains, "io_uring_setup\n")
 }
 
 func (s *MicrocephSupportInterfaceSuite) TestSanitizePlugUserIdentitySwitchingBad(c *C) {
