@@ -21,10 +21,12 @@
 package configcore_test
 
 import (
+	"regexp"
 	"time"
 
 	. "gopkg.in/check.v1"
 
+	"github.com/snapcore/snapd/overlord/configstate/config"
 	"github.com/snapcore/snapd/overlord/configstate/configcore"
 )
 
@@ -33,6 +35,99 @@ type refreshSuite struct {
 }
 
 var _ = Suite(&refreshSuite{})
+
+func (s *refreshSuite) TestConfigureRefreshDeltaFormats(c *C) {
+	const supportedSuffix = ", delta format must be one of: \"snap-1-1-xdelta3\", \"xdelta3\""
+
+	for _, tc := range []struct {
+		value any
+		want  string
+		err   string
+	}{
+		// happy cases
+		{"xdelta3", "xdelta3", ""},
+		{"snap-1-1-xdelta3,xdelta3", "snap-1-1-xdelta3,xdelta3", ""},
+
+		// unset (must run after a set case)
+		{nil, "", ""},
+
+		{"unknown", "", `unsupported format "unknown" in refresh.delta-formats` + supportedSuffix},
+		{"xdelta3,xdelta3", "", `duplicate delta format "xdelta3" in refresh.delta-formats`},
+		{",xdelta3", "", `unsupported format "" in refresh.delta-formats` + supportedSuffix},
+		{"xdelta3,", "", `unsupported format "" in refresh.delta-formats` + supportedSuffix},
+		{"xdelta3,,snap-1-1-xdelta3", "", `unsupported format "" in refresh.delta-formats` + supportedSuffix},
+		{"xdelta3, snap-1-1-xdelta3", "", `unsupported format " snap-1-1-xdelta3" in refresh.delta-formats` + supportedSuffix},
+		{`"xdelta3"`, "", `unsupported format "\"xdelta3\"" in refresh.delta-formats` + supportedSuffix},
+		{[]string{"xdelta3"}, "", `unsupported format "[xdelta3]" in refresh.delta-formats` + supportedSuffix},
+		{[]string{}, "", `unsupported format "[]" in refresh.delta-formats` + supportedSuffix},
+		{false, "", `unsupported format "false" in refresh.delta-formats` + supportedSuffix},
+	} {
+		s.state.Lock()
+		tr := config.NewTransaction(s.state)
+		c.Assert(tr.Set("core", "refresh.delta-formats", tc.value), IsNil)
+		s.state.Unlock()
+		err := configcore.Run(classicDev, configcore.NewRunTransaction(tr, nil))
+		if tc.err != "" {
+			c.Check(err, ErrorMatches, regexp.QuoteMeta(tc.err))
+		} else {
+			c.Assert(err, IsNil)
+			s.state.Lock()
+			tr.Commit()
+			var formats string
+			err := config.NewTransaction(s.state).Get("core", "refresh.delta-formats", &formats)
+			s.state.Unlock()
+			if tc.value == nil {
+				c.Check(config.IsNoOption(err), Equals, true)
+			} else {
+				c.Assert(err, IsNil)
+			}
+			c.Check(formats, DeepEquals, tc.want)
+		}
+	}
+}
+
+func (s *refreshSuite) TestExperimentalSnapDeltaFormatDoesNotMigrate(c *C) {
+	s.state.Lock()
+	defer s.state.Unlock()
+	for _, tc := range []struct {
+		flag     bool
+		explicit any
+	}{
+		{true, nil},
+		{false, nil},
+		{true, "xdelta3"},
+		{false, "snap-1-1-xdelta3,xdelta3"},
+	} {
+		tr := configcore.NewRunTransaction(config.NewTransaction(s.state), nil)
+		c.Assert(tr.Set("core", "experimental.snap-delta-format", tc.flag), IsNil)
+		c.Assert(tr.Set("core", "refresh.delta-formats", tc.explicit), IsNil)
+		s.state.Unlock()
+		err := configcore.Run(classicDev, tr)
+		s.state.Lock()
+		c.Assert(err, IsNil)
+		var formats, flag any
+		c.Assert(tr.GetMaybe("core", "refresh.delta-formats", &formats), IsNil)
+		c.Check(formats, Equals, tc.explicit)
+		c.Assert(tr.Get("core", "experimental.snap-delta-format", &flag), IsNil)
+		c.Check(flag, Equals, tc.flag)
+	}
+}
+
+func (s *refreshSuite) TestConfigureRefreshDeltaFormatsIgnoresStoredInvalidValue(c *C) {
+	s.state.Lock()
+	defer s.state.Unlock()
+	for _, value := range []any{"future-format", []string{"xdelta3"}} {
+		tr := config.NewTransaction(s.state)
+		c.Assert(tr.Set("core", "refresh.delta-formats", value), IsNil)
+		tr.Commit()
+		runTr := configcore.NewRunTransaction(config.NewTransaction(s.state), nil)
+		c.Assert(runTr.Set("core", "refresh.rate-limit", "1MB"), IsNil)
+		s.state.Unlock()
+		err := configcore.Run(classicDev, runTr)
+		s.state.Lock()
+		c.Assert(err, IsNil)
+	}
+}
 
 func (s *refreshSuite) TestConfigureRefreshTimerHappy(c *C) {
 	err := configcore.Run(classicDev, &mockConf{
