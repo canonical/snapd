@@ -308,6 +308,9 @@ apps:
   vsock-guest:
     command: bin/run
     plugs: [ vsock-guest ]
+  whoopsie-preferences:
+    command: bin/run
+    plugs: [ whoopsie-preferences ]
   x11:
     command: bin/run
     plugs: [ x11 ]
