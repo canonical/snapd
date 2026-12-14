@@ -44,8 +44,22 @@ func (*lazyRegexpSuite) TestLazyRegexp(c *C) {
 }
 
 func (*lazyRegexpSuite) TestLazyRegexpInvalidPanicsOnUse(c *C) {
+	restore := strutil.MockIsTestBinary(func() bool { return false })
+	defer restore()
+
 	var re func() *regexp.Regexp
 	// should not panic when created with an invalid pattern, only when used
 	c.Assert(func() { re = strutil.LazyRegexp(`(`) }, Not(PanicMatches), ".*")
 	c.Check(func() { re() }, PanicMatches, `regexp: Compile\(.*`)
+}
+
+func (*lazyRegexpSuite) TestLazyRegexpEagerInTests(c *C) {
+	restore := strutil.MockIsTestBinary(func() bool { return true })
+	defer restore()
+
+	c.Check(func() { strutil.LazyRegexp(`(`) }, PanicMatches, `regexp: Compile\(.*`)
+}
+
+func (*lazyRegexpSuite) TestIsTestBinary(c *C) {
+	c.Check(strutil.IsTestBinary(), Equals, true)
 }
