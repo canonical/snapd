@@ -45,8 +45,7 @@ var isTestBinary = func() bool {
 // unit tests even if they are never used.
 func LazyRegexp(pattern string) func() *regexp.Regexp {
 	if isTestBinary() {
-		re := regexp.MustCompile(pattern)
-		return func() *regexp.Regexp { return re }
+		regexp.MustCompile(pattern)
 	}
 
 	// TODO:GOVERSION: use sync.OnceValue
