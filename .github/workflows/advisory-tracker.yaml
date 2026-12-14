@@ -2,16 +2,25 @@ name: advisory tracker
 
 # Poll GitHub repository security advisories and track them as children of
 # SNAPDENG-37541. repository_advisory is a webhook, not an Actions trigger, so
-# this job polls the advisories API.
+# this job polls the advisories API. A Jira automation rule can POST
+# {"event_type":"advisory-tracker"} to
+# /repos/canonical/snapd-security-release/dispatches when a child of
+# SNAPDENG-37541 changes status. That token needs Actions write on this
+# private repository. The run still syncs every advisory, because the lowest
+# status may belong to a sibling of the ticket that changed.
 #
 # This workflow runs only in canonical/snapd-security-release. It reads
 # advisories from public canonical/snapd. Every run writes the advisory
 # table to the GitHub Actions summary. ADVISORY_TRACKER_CREATE and
 # ADVISORY_TRACKER_NOTIFY are the only write switches. When
 # ADVISORY_TRACKER_CREATE is the string true, the run creates Jira tickets,
-# applies the petname on the advisory, adds the Snapd PSIRT team as a
-# collaborator on triage and draft advisories, and replaces the tracking table in
-# the parent issue description. Text above that table stays. When
+# applies the petname on the advisory, syncs state with the child tickets,
+# adds the Snapd PSIRT team as a collaborator on triage and draft advisories,
+# and replaces the tracking table in the parent issue description. Text above
+# that table stays. When a state_map direction allows it, the to-advisory
+# policy moves the advisory only upward, to the lowest child that is ahead
+# of it, and comments when the state changes. The to-jira policy moves a
+# ticket only upward, when the advisory is ahead of it. none does not write. When
 # ADVISORY_TRACKER_NOTIFY is the string true, the run posts
 # Mattermost notices. A not-created notice is still posted when CREATE is
 # off and a triage or draft advisory has no ticket. With both unset, the

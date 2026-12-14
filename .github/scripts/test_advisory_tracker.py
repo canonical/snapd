@@ -201,7 +201,7 @@ def jira_issue(
 
 
 def anchor():
-    return jira_issue("SNAPDENG-10", "Quiet Lantern", "Triage", QUIET)
+    return jira_issue("SNAPDENG-10", "Quiet Lantern", "Untriaged", QUIET)
 
 
 class FakeClient(tracker.HttpClient):
@@ -224,6 +224,14 @@ class FakeClient(tracker.HttpClient):
         self.updates = []
         self.team_updates = []
         self.team_patch_status = 200
+        self.state_updates = []
+        self.state_patch_status = 200
+        self.comments = []
+        self.comment_status = 200
+        self.jira_comments = []
+        self.jira_comment_status = None
+        self.transitions = []
+        self.transition_status = None
         self.edits = []
         self.edit_status = None
         self.jira_fields = [{"id": BUG_LINK_FIELD, "name": "Bug Link"}]
@@ -231,13 +239,29 @@ class FakeClient(tracker.HttpClient):
 
     def request(self, method, url, headers, body):
         self.calls.append((method, url, body))
+        if method == "POST" and url.endswith("/comments"):
+            if self.comment_status != 200:
+                return tracker.HttpResult(self.comment_status, {}, b"secret-body")
+            ghsa = url.rstrip("/").rsplit("/", 2)[-2]
+            payload = json.loads(body)
+            self.comments.append((ghsa, payload["body"]))
+            return tracker.HttpResult(201, {}, b"{}")
         if method == "PATCH" and url.startswith(
             "https://api.github.com/repos/canonical/snapd/security-advisories/"
         ):
+            payload = json.loads(body)
+            ghsa = url.rstrip("/").rsplit("/", 1)[1]
+            if "state" in payload:
+                if self.state_patch_status != 200:
+                    return tracker.HttpResult(
+                        self.state_patch_status, {}, b"secret-body"
+                    )
+                self.state_updates.append((ghsa, payload["state"]))
+                advisory = self.get_repository_advisory(ghsa).raw_data
+                advisory["state"] = payload["state"]
+                return tracker.HttpResult(200, {}, b"{}")
             if self.team_patch_status != 200:
                 return tracker.HttpResult(self.team_patch_status, {}, b"secret-body")
-            ghsa = url.rsplit("/", 1)[1]
-            payload = json.loads(body)
             self.team_updates.append((ghsa, payload))
             advisory = self.get_repository_advisory(ghsa).raw_data
             advisory["collaborating_teams"] = [
@@ -344,7 +368,7 @@ class FakeClient(tracker.HttpClient):
         issue = jira_issue(
             key,
             fields["summary"],
-            "Backlog",
+            "Untriaged",
             description=tracker.adf_to_text(fields["description"]),
             created=NOW_STAMP,
             issue_type=fields["issuetype"]["name"],
@@ -363,6 +387,42 @@ class FakeClient(tracker.HttpClient):
     def get_fields(self, **kwargs):
         del kwargs
         return self.jira_fields
+
+    def add_comment(self, issue_id_or_key, expand=None, data=None, **kwargs):
+        del expand, kwargs
+        if self.jira_comment_status is not None:
+            raise _jira_http_error(self.jira_comment_status)
+        text = []
+        body = (data or {}).get("body") or {}
+        for paragraph in body.get("content") or []:
+            for inline in paragraph.get("content") or []:
+                if isinstance(inline, dict) and isinstance(inline.get("text"), str):
+                    text.append(inline["text"])
+        self.jira_comments.append((issue_id_or_key, "".join(text)))
+        return {"id": "1"}
+
+    def get_transitions(self, key):
+        del key
+        if self.transition_status is not None:
+            raise _jira_http_error(self.transition_status)
+        return {
+            "transitions": [
+                {"id": "11", "to": {"name": "Done"}},
+                {"id": "21", "to": {"name": "In Progress"}},
+                {"id": "31", "to": {"name": "Untriaged"}},
+            ]
+        }
+
+    def do_transition(self, key, data=None):
+        if self.transition_status is not None:
+            raise _jira_http_error(self.transition_status)
+        transition_id = ((data or {}).get("transition") or {}).get("id")
+        self.transitions.append((key, transition_id))
+        name = {"11": "Done", "21": "In Progress", "31": "Untriaged"}.get(transition_id)
+        for issue in self.catalog:
+            if issue["key"] == key and name:
+                issue["fields"]["status"] = {"name": name}
+        return None
 
     def edit_issue(self, issue_id_or_key, data=None, **kwargs):
         del kwargs
@@ -385,11 +445,12 @@ def run(
     dry_run=False,
     name_source=None,
     env=None,
+    config=None,
 ):
     if advisories is not None:
         client.advisories = advisories
     return tracker.execute(
-        tracker.load_config(CONFIG_PATH),
+        tracker.load_config(CONFIG_PATH) if config is None else config,
         environment() if env is None else env,
         client,
         NOW,
@@ -399,6 +460,16 @@ def run(
         jira=client,
         github=client,
     )
+
+
+def state_config(relations):
+    with open(CONFIG_PATH, encoding="utf-8") as handle:
+        raw = tracker.parse_yaml(handle.read())
+    raw["state_map"] = [
+        {"advisory": advisory, "jira": jira, "direction": direction}
+        for advisory, jira, direction in relations
+    ]
+    return tracker.config_from_mapping(raw)
 
 
 def mattermost_texts(client):
@@ -524,7 +595,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
     def test_confirmation_error_suppresses_write_previews(self):
         advisory = sample_advisory(EMBER, "pins a map")
         task = jira_issue(
-            "SNAPDENG-20", "Keen Yak", "Triage", EMBER, issue_type="Task"
+            "SNAPDENG-20", "Keen Yak", "Untriaged", EMBER, issue_type="Task"
         )
         for command, dry_run, env in (
             ("sync", True, environment()),
@@ -574,7 +645,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
         client = FakeClient(
             [advisory],
-            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Triage", EMBER)],
+            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Untriaged", EMBER)],
         )
         client.parent_issue = jira_issue(
             PARENT, "advisories", "To Do", issue_type="Epic", parent=None
@@ -623,7 +694,18 @@ class AdvisoryTrackerTests(unittest.TestCase):
         self.assertEqual(config.min_description_chars, 80)
         self.assertEqual(config.notify["created"], ("mattermost",))
         self.assertEqual(config.notify["not_created"], ("mattermost",))
-        self.assertNotIn("state_map", config.__dict__)
+        self.assertEqual(
+            [(item.advisory, item.jira, item.direction) for item in config.state_map],
+            [
+                ("triage", "Untriaged", "none"),
+                ("draft", "In Progress", "to-advisory"),
+                ("draft", "BLOCKED", "to-advisory"),
+                ("draft", "In Review", "to-advisory"),
+                ("draft", "To Be Deployed", "to-advisory"),
+                ("published", "Done", "none"),
+                ("closed", "Rejected", "none"),
+            ],
+        )
 
     def test_missing_jira_client_names_the_package(self):
         with patch.dict(sys.modules, {"atlassian.jira": None}):
@@ -688,7 +770,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
     def test_compound_label_and_split_paragraph_match(self):
         label = f"see-{EMBER}-now"
         issue = tracker.issue_from_json(
-            jira_issue("SNAPDENG-77", "notes", "Triage", label=label)
+            jira_issue("SNAPDENG-77", "notes", "Untriaged", label=label)
         )
         self.assertTrue(tracker.issue_references(issue, EMBER))
         text = tracker.adf_to_text(
@@ -743,7 +825,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
         advisory = sample_advisory(EMBER, title, cve="CVE-2026-9")
         client = FakeClient(
             [advisory],
-            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Triage", EMBER)],
+            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Untriaged", EMBER)],
         )
         report = run(client, command="summary")
         text = tracker.render_json(report)
@@ -816,7 +898,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
                 jira_issue(
                     "SNAPDENG-20",
                     "Ember Falcon",
-                    "Triage",
+                    "Untriaged",
                     EMBER,
                     priority="Low",
                     bug_link=advisory["html_url"],
@@ -845,7 +927,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
                 jira_issue(
                     "SNAPDENG-20",
                     "Ember Falcon",
-                    "Triage",
+                    "Untriaged",
                     EMBER,
                     priority="High",
                     bug_link=advisory["html_url"],
@@ -864,7 +946,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
             [
                 anchor(),
                 jira_issue(
-                    "SNAPDENG-20", "Ember Falcon", "Triage", EMBER, priority="Low"
+                    "SNAPDENG-20", "Ember Falcon", "Untriaged", EMBER, priority="Low"
                 ),
             ],
         )
@@ -888,7 +970,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
         client = FakeClient(
             [advisory],
-            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Triage", EMBER)],
+            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Untriaged", EMBER)],
         )
         report = run(client)
         self.assertEqual(created_fields(client), [])
@@ -900,7 +982,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
         client = FakeClient(
             [advisory],
-            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Triage", EMBER)],
+            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Untriaged", EMBER)],
         )
         run(client)
         self.assertEqual(
@@ -923,7 +1005,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
         existing = jira_issue(
             "SNAPDENG-20",
             "Ember Falcon",
-            "Triage",
+            "Untriaged",
             EMBER,
             bug_link="https://example.test/kept",
         )
@@ -938,7 +1020,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
         client = FakeClient(
             [advisory],
-            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Triage", EMBER)],
+            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Untriaged", EMBER)],
         )
         report = run(client, dry_run=True)
         self.assertEqual(client.edits, [])
@@ -948,7 +1030,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
         client = FakeClient(
             [advisory],
-            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Triage", EMBER)],
+            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Untriaged", EMBER)],
         )
         report = run(
             client,
@@ -979,7 +1061,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
         client = FakeClient(
             [advisory],
-            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Triage", EMBER)],
+            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Untriaged", EMBER)],
         )
         client.edit_status = 403
         with self.assertRaises(tracker.TrackerError) as caught:
@@ -990,7 +1072,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
         advisory = sample_advisory(EMBER, "pins a map")
         client = FakeClient(
             [advisory],
-            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Triage", EMBER)],
+            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Untriaged", EMBER)],
         )
         report = run(client)
         self.assertEqual(report.advisories[0].codename, "Ember Falcon")
@@ -1001,7 +1083,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
         advisory = sample_advisory(EMBER, "pins a map")
         client = FakeClient(
             [advisory],
-            [anchor(), jira_issue("SNAPDENG-20", "fix the pin", "Triage", EMBER)],
+            [anchor(), jira_issue("SNAPDENG-20", "fix the pin", "Untriaged", EMBER)],
         )
         report = run(client)
         self.assertEqual(report.advisories[0].action, "tracked")
@@ -1018,7 +1100,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
             [advisory],
             [
                 anchor(),
-                jira_issue("SNAPDENG-22", "other", "Triage", EMBER),
+                jira_issue("SNAPDENG-22", "other", "Untriaged", EMBER),
                 jira_issue("SNAPDENG-21", "Ember Falcon", "In Progress", EMBER),
             ],
         )
@@ -1050,7 +1132,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
     def test_outside_ticket_blocks_creation(self):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
         outside = jira_issue(
-            "SNAPDENG-77", "Ember Falcon", "Triage", EMBER, parent="SNAPDENG-1"
+            "SNAPDENG-77", "Ember Falcon", "Untriaged", EMBER, parent="SNAPDENG-1"
         )
         client = FakeClient([advisory], [outside])
         report = run(client)
@@ -1067,9 +1149,9 @@ class AdvisoryTrackerTests(unittest.TestCase):
     def test_outside_ticket_does_not_block_an_epic_child(self):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
         outside = jira_issue(
-            "SNAPDENG-77", "notes", "Triage", EMBER, parent="SNAPDENG-1"
+            "SNAPDENG-77", "notes", "Untriaged", EMBER, parent="SNAPDENG-1"
         )
-        child = jira_issue("SNAPDENG-20", "Ember Falcon", "Triage", EMBER)
+        child = jira_issue("SNAPDENG-20", "Ember Falcon", "Untriaged", EMBER)
         client = FakeClient([advisory], [anchor(), outside, child])
         report = run(client)
         self.assertEqual(created_fields(client), [])
@@ -1312,7 +1394,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
     def test_confirmation_failure_refuses_creation(self):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
         task = jira_issue(
-            "SNAPDENG-10", "Quiet Lantern", "Triage", QUIET, issue_type="Task"
+            "SNAPDENG-10", "Quiet Lantern", "Untriaged", QUIET, issue_type="Task"
         )
         client = FakeClient([advisory], [task])
         report = run(client)
@@ -1345,7 +1427,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
     def test_sync_notify_without_create_skips_confirmation_failure(self):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
         task = jira_issue(
-            "SNAPDENG-10", "Quiet Lantern", "Triage", QUIET, issue_type="Task"
+            "SNAPDENG-10", "Quiet Lantern", "Untriaged", QUIET, issue_type="Task"
         )
         client = FakeClient([advisory], [task])
         env = environment(
@@ -1379,10 +1461,10 @@ class AdvisoryTrackerTests(unittest.TestCase):
     def test_a_matching_child_confirms_a_mixed_set(self):
         config = tracker.load_config(CONFIG_PATH)
         task = tracker.issue_from_json(
-            jira_issue("SNAPDENG-10", "Quiet Lantern", "Triage", issue_type="Task")
+            jira_issue("SNAPDENG-10", "Quiet Lantern", "Untriaged", issue_type="Task")
         )
         bug = tracker.issue_from_json(
-            jira_issue("SNAPDENG-11", "Quiet Lantern", "Triage", issue_type="Bug")
+            jira_issue("SNAPDENG-11", "Quiet Lantern", "Untriaged", issue_type="Bug")
         )
         self.assertIsNone(tracker.confirm_children([bug, task], config))
         self.assertIn("no child", tracker.confirm_children([], config))
@@ -1589,7 +1671,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
     def test_scheduled_summary_notify_without_create_skips_confirmation_failure(self):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
         task = jira_issue(
-            "SNAPDENG-10", "Quiet Lantern", "Triage", QUIET, issue_type="Task"
+            "SNAPDENG-10", "Quiet Lantern", "Untriaged", QUIET, issue_type="Task"
         )
         client = FakeClient([advisory], [task])
         env = environment(
@@ -1853,7 +1935,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
         advisory = sample_advisory(EMBER, "pins a map")
         client = FakeClient(
             [advisory],
-            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Triage", EMBER)],
+            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Untriaged", EMBER)],
         )
         report = run(client, env=environment(ADVISORY_TRACKER_CREATE="false"))
         self.assertEqual(report.advisories[0].action, "tracked")
@@ -1874,7 +1956,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
         client = FakeClient(
             [advisory],
-            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Triage", EMBER)],
+            [anchor(), jira_issue("SNAPDENG-20", "Ember Falcon", "Untriaged", EMBER)],
         )
         client.search_page_size = 1
         report = run(client)
@@ -1958,3 +2040,245 @@ class AdvisoryTrackerTests(unittest.TestCase):
         self.assertEqual(
             client.catalog[-1]["fields"]["summary"], f"Ember Falcon: {EMBER}"
         )
+
+    def test_lowest_child_sets_the_advisory_state(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient(
+            [advisory],
+            [
+                anchor(),
+                jira_issue("SNAPDENG-21", "Ember Falcon", "In Progress", EMBER),
+                jira_issue("SNAPDENG-20", "Ember Falcon", "Done", EMBER),
+            ],
+        )
+        client.parent_issue = jira_issue(
+            PARENT, "advisories", "To Do", issue_type="Epic", parent=None
+        )
+        report = run(
+            client,
+            config=state_config(
+                [
+                    ("draft", "In Progress", "to-advisory"),
+                    ("published", "Done", "to-advisory"),
+                ]
+            ),
+        )
+        self.assertEqual(report.errors, [])
+        self.assertEqual(advisory["state"], "draft")
+        self.assertEqual(client.state_updates, [(EMBER, "draft")])
+        self.assertIn("set state draft", report.advisories[0].notifications)
+        self.assertEqual(len(client.comments), 1)
+        self.assertIn("from triage to draft", client.comments[0][1])
+        self.assertIn("In Progress (SNAPDENG-21)", client.comments[0][1])
+        self.assertNotIn("Done", client.comments[0][1])
+
+    def test_to_advisory_does_not_lower_the_advisory(self):
+        advisory = sample_advisory(
+            EMBER, "pins a map (Ember Falcon)", state="published"
+        )
+        client = FakeClient(
+            [advisory],
+            [anchor(), jira_issue("SNAPDENG-21", "Ember Falcon", "In Progress", EMBER)],
+        )
+        client.parent_issue = jira_issue(
+            PARENT, "advisories", "To Do", issue_type="Epic", parent=None
+        )
+        report = run(
+            client,
+            config=state_config([("draft", "In Progress", "to-advisory")]),
+        )
+        self.assertEqual(report.errors, [])
+        self.assertEqual(advisory["state"], "published")
+        self.assertEqual(client.state_updates, [])
+        self.assertEqual(client.comments, [])
+
+    def test_to_jira_relation_moves_a_lagging_ticket(self):
+        advisory = sample_advisory(
+            EMBER, "pins a map (Ember Falcon)", state="published"
+        )
+        client = FakeClient(
+            [advisory],
+            [
+                anchor(),
+                jira_issue("SNAPDENG-21", "Ember Falcon", "In Progress", EMBER),
+                jira_issue("SNAPDENG-20", "Ember Falcon", "Done", EMBER),
+            ],
+        )
+        client.parent_issue = jira_issue(
+            PARENT, "advisories", "To Do", issue_type="Epic", parent=None
+        )
+        report = run(
+            client,
+            config=state_config(
+                [
+                    ("draft", "In Progress", "none"),
+                    ("published", "Done", "to-jira"),
+                ]
+            ),
+        )
+        self.assertEqual(report.errors, [])
+        self.assertEqual(advisory["state"], "published")
+        self.assertEqual(client.state_updates, [])
+        self.assertEqual(client.transitions, [("SNAPDENG-21", "11")])
+        self.assertIn("set SNAPDENG-21 to Done", report.advisories[0].notifications)
+        self.assertEqual(client.comments, [])
+        self.assertEqual(len(client.jira_comments), 1)
+        self.assertEqual(client.jira_comments[0][0], "SNAPDENG-21")
+        self.assertIn("from In Progress to Done", client.jira_comments[0][1])
+        self.assertIn("because the advisory state is published", client.jira_comments[0][1])
+
+    def test_both_does_not_drag_a_leading_ticket_down(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient(
+            [advisory],
+            [
+                anchor(),
+                jira_issue("SNAPDENG-21", "Ember Falcon", "In Progress", EMBER),
+                jira_issue("SNAPDENG-20", "Ember Falcon", "Done", EMBER),
+            ],
+        )
+        config = state_config(
+            [
+                ("draft", "In Progress", "both"),
+                ("published", "Done", "both"),
+            ]
+        )
+        run(client, config=config)
+        self.assertEqual(advisory["state"], "draft")
+        run(client, config=config)
+        self.assertEqual(client.transitions, [])
+        self.assertEqual(advisory["state"], "draft")
+
+    def test_state_sync_is_skipped_when_create_is_off(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient(
+            [advisory],
+            [anchor(), jira_issue("SNAPDENG-21", "Ember Falcon", "In Progress", EMBER)],
+        )
+        report = run(
+            client,
+            env=environment(ADVISORY_TRACKER_CREATE="false"),
+            config=state_config([("draft", "In Progress", "to-advisory")]),
+        )
+        self.assertEqual(client.state_updates, [])
+        self.assertEqual(client.comments, [])
+        self.assertIn("not synced", report.advisories[0].notifications)
+
+    def test_local_summary_does_not_say_not_synced(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient(
+            [advisory],
+            [anchor(), jira_issue("SNAPDENG-21", "Ember Falcon", "In Progress", EMBER)],
+        )
+        report = run(
+            client,
+            command="summary",
+            config=state_config([("draft", "In Progress", "to-advisory")]),
+        )
+        self.assertEqual(client.state_updates, [])
+        self.assertNotIn("not synced", report.advisories[0].notifications)
+        self.assertNotIn("would set state draft", report.advisories[0].notifications)
+
+    def test_dry_run_reports_the_state_change(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient(
+            [advisory],
+            [anchor(), jira_issue("SNAPDENG-21", "Ember Falcon", "In Progress", EMBER)],
+        )
+        report = run(
+            client,
+            dry_run=True,
+            config=state_config([("draft", "In Progress", "to-advisory")]),
+        )
+        self.assertEqual(client.state_updates, [])
+        self.assertIn("would set state draft", report.advisories[0].notifications)
+
+    def test_unmapped_jira_status_is_ignored(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient(
+            [advisory],
+            [
+                anchor(),
+                jira_issue("SNAPDENG-21", "Ember Falcon", "In Progress", EMBER),
+                jira_issue("SNAPDENG-20", "Ember Falcon", "Done", EMBER),
+            ],
+        )
+        client.parent_issue = jira_issue(
+            PARENT, "advisories", "To Do", issue_type="Epic", parent=None
+        )
+        report = run(
+            client,
+            config=state_config([("published", "Done", "to-advisory")]),
+        )
+        self.assertEqual(report.errors, [])
+        self.assertEqual(advisory["state"], "published")
+        self.assertEqual(client.state_updates, [(EMBER, "published")])
+
+    def test_comment_failure_keeps_the_new_state(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient(
+            [advisory],
+            [anchor(), jira_issue("SNAPDENG-21", "Ember Falcon", "In Progress", EMBER)],
+        )
+        client.comment_status = 500
+        report = run(
+            client, config=state_config([("draft", "In Progress", "to-advisory")])
+        )
+        self.assertEqual(advisory["state"], "draft")
+        self.assertIn("cannot comment on advisory: HTTP 500", report.errors[0])
+        self.assertNotIn("secret-body", report.errors[0])
+
+    def test_state_change_auth_failure_aborts(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
+        client = FakeClient(
+            [advisory],
+            [anchor(), jira_issue("SNAPDENG-21", "Ember Falcon", "In Progress", EMBER)],
+        )
+        client.state_patch_status = 401
+        with self.assertRaises(tracker.TrackerError) as caught:
+            run(client, config=state_config([("draft", "In Progress", "to-advisory")]))
+        self.assertEqual(caught.exception.status, 401)
+
+    def test_state_map_rejects_a_duplicate_or_two_jira_targets(self):
+        with open(CONFIG_PATH, encoding="utf-8") as handle:
+            raw = tracker.parse_yaml(handle.read())
+        raw["state_map"] = [
+            {"advisory": "published", "jira": "Done", "direction": "to-jira"},
+            {"advisory": "closed", "jira": "Done", "direction": "none"},
+        ]
+        with self.assertRaises(tracker.TrackerError) as caught:
+            tracker.config_from_mapping(raw)
+        self.assertIn("duplicate Jira status Done", str(caught.exception))
+
+    def test_to_jira_moves_up_to_the_first_listed_status(self):
+        advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)", state="draft")
+        client = FakeClient(
+            [advisory],
+            [
+                anchor(),
+                jira_issue("SNAPDENG-21", "Ember Falcon", "Untriaged", EMBER),
+                jira_issue("SNAPDENG-22", "Ember Falcon", "BLOCKED", EMBER),
+                jira_issue("SNAPDENG-23", "Ember Falcon", "Done", EMBER),
+            ],
+        )
+        client.parent_issue = jira_issue(
+            PARENT, "advisories", "To Do", issue_type="Epic", parent=None
+        )
+        report = run(
+            client,
+            config=state_config(
+                [
+                    ("triage", "Untriaged", "none"),
+                    ("draft", "In Progress", "to-jira"),
+                    ("draft", "BLOCKED", "to-jira"),
+                    ("published", "Done", "none"),
+                ]
+            ),
+        )
+        self.assertEqual(report.errors, [])
+        self.assertEqual(client.transitions, [("SNAPDENG-21", "21")])
+        self.assertIn("set SNAPDENG-21 to In Progress", report.advisories[0].notifications)
+        self.assertEqual(client.comments, [])
+        self.assertEqual(client.jira_comments[0][0], "SNAPDENG-21")
+        self.assertIn("to In Progress", client.jira_comments[0][1])
+        self.assertNotIn("BLOCKED", client.jira_comments[0][1])
