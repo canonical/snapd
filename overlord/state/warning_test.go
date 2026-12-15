@@ -263,7 +263,7 @@ func (stateSuite) TestShowAndOkayWithRepeats(c *check.C) {
 	st := state.New(nil)
 	st.Lock()
 	defer st.Unlock()
-	const myShowAfter = 2 * time.Second
+	const myShowAgainAfter = 2 * time.Second
 	st.Warnf("hello")
 	ws, t1 := st.PendingWarnings()
 	c.Assert(ws, check.HasLen, 1)
@@ -272,12 +272,12 @@ func (stateSuite) TestShowAndOkayWithRepeats(c *check.C) {
 	n := st.OkayWarnings(t1)
 	c.Check(n, check.Equals, 1)
 
-	st.AddWarning("hello", &state.AddWarningOptions{ShowAfter: myShowAfter})
+	st.AddWarning("hello", &state.AddWarningOptions{ShowAgainAfter: myShowAgainAfter})
 
 	ws, _ = st.PendingWarnings()
 	c.Check(ws, check.HasLen, 0) // not enough time has passed
 
-	time.Sleep(myShowAfter)
+	time.Sleep(myShowAgainAfter)
 
 	ws, _ = st.PendingWarnings()
 	c.Check(ws, check.HasLen, 1)
@@ -338,15 +338,15 @@ func (stateSuite) TestAddWarningBackingNotice(c *check.C) {
 	st.Lock()
 	defer st.Unlock()
 
-	const showAfter = 2 * time.Hour
-	st.AddWarning("hello", &state.AddWarningOptions{ShowAfter: showAfter})
+	const showAgainAfter = 2 * time.Hour
+	st.AddWarning("hello", &state.AddWarningOptions{ShowAgainAfter: showAgainAfter})
 
 	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
 	c.Assert(notices, check.HasLen, 1)
 	n := notices[0]
 	c.Check(n.Type(), check.Equals, state.WarningNotice)
 	c.Check(n.Key(), check.Equals, "hello")
-	c.Check(n.LastData()["show-after"], check.Equals, showAfter.String())
+	c.Check(n.LastData()["show-after"], check.Equals, showAgainAfter.String())
 	_, ok := n.LastData()["last-shown"]
 	c.Check(ok, check.Equals, false)
 	m := noticeToMap(c, n)
@@ -354,12 +354,12 @@ func (stateSuite) TestAddWarningBackingNotice(c *check.C) {
 	c.Check(m["occurrences"], check.Equals, 1.0)
 
 	id := n.ID()
-	st.AddWarning("hello", &state.AddWarningOptions{ShowAfter: showAfter})
+	st.AddWarning("hello", &state.AddWarningOptions{ShowAgainAfter: showAgainAfter})
 	notices = st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
 	c.Assert(notices, check.HasLen, 1)
 	n = notices[0]
 	c.Check(n.ID(), check.Equals, id)
-	c.Check(n.LastData()["show-after"], check.Equals, showAfter.String())
+	c.Check(n.LastData()["show-after"], check.Equals, showAgainAfter.String())
 	_, ok = n.LastData()["last-shown"]
 	c.Check(ok, check.Equals, false)
 	c.Check(noticeToMap(c, n)["occurrences"], check.Equals, 2.0)
@@ -417,8 +417,8 @@ func (stateSuite) TestOkayWarningsUpdatesBackingNoticeData(c *check.C) {
 	st.Lock()
 	defer st.Unlock()
 
-	const showAfter = 2 * time.Hour
-	st.AddWarning("hello", &state.AddWarningOptions{ShowAfter: showAfter})
+	const showAgainAfter = 2 * time.Hour
+	st.AddWarning("hello", &state.AddWarningOptions{ShowAgainAfter: showAgainAfter})
 	oldWs := st.AllWarnings()
 	c.Assert(oldWs, check.HasLen, 1)
 	oldW := oldWs[0]
@@ -438,7 +438,7 @@ func (stateSuite) TestOkayWarningsUpdatesBackingNoticeData(c *check.C) {
 	lastShown, err := ws[0].LastShown()
 	c.Check(err, check.IsNil)
 	c.Check(lastShown, check.Equals, t.UTC())
-	c.Check(ws[0].BackingNotice().LastData()["show-after"], check.Equals, showAfter.String())
+	c.Check(ws[0].BackingNotice().LastData()["show-after"], check.Equals, showAgainAfter.String())
 
 	// OkayWarnings replaces the backing notice rather than mutating the old one.
 	oldLastShown, err = oldW.LastShown()
@@ -455,8 +455,8 @@ func (stateSuite) TestUnshowAllWarningsPreservesOtherData(c *check.C) {
 	st.Lock()
 	defer st.Unlock()
 
-	const showAfter = 2 * time.Hour
-	st.AddWarning("hello", &state.AddWarningOptions{ShowAfter: showAfter})
+	const showAgainAfter = 2 * time.Hour
+	st.AddWarning("hello", &state.AddWarningOptions{ShowAgainAfter: showAgainAfter})
 	addNotice(c, st, nil, state.ChangeUpdateNotice, "change", &state.AddNoticeOptions{
 		Data: map[string]string{"k": "v"},
 	})
@@ -475,7 +475,7 @@ func (stateSuite) TestUnshowAllWarningsPreservesOtherData(c *check.C) {
 	lastShown, err := ws[0].LastShown()
 	c.Check(err, check.IsNil)
 	c.Check(lastShown.IsZero(), check.Equals, true)
-	c.Check(ws[0].BackingNotice().LastData()["show-after"], check.Equals, showAfter.String())
+	c.Check(ws[0].BackingNotice().LastData()["show-after"], check.Equals, showAgainAfter.String())
 	_, ok := ws[0].BackingNotice().LastData()["last-shown"]
 	c.Check(ok, check.Equals, false)
 
@@ -546,8 +546,8 @@ func (stateSuite) TestWarningNoticeCheckpointData(c *check.C) {
 	b := &fakeStateBackend{}
 	st := state.New(b)
 	st.Lock()
-	const showAfter = 2 * time.Hour
-	st.AddWarning("hello", &state.AddWarningOptions{ShowAfter: showAfter})
+	const showAgainAfter = 2 * time.Hour
+	st.AddWarning("hello", &state.AddWarningOptions{ShowAgainAfter: showAgainAfter})
 	_, t := st.PendingWarnings()
 	c.Assert(st.OkayWarnings(t), check.Equals, 1)
 	st.Unlock()
@@ -563,7 +563,7 @@ func (stateSuite) TestWarningNoticeCheckpointData(c *check.C) {
 	n := notices[0]
 	c.Check(n.Type(), check.Equals, state.WarningNotice)
 	c.Check(n.Key(), check.Equals, "hello")
-	c.Check(n.LastData()["show-after"], check.Equals, showAfter.String())
+	c.Check(n.LastData()["show-after"], check.Equals, showAgainAfter.String())
 	lastShown, err := time.Parse(time.RFC3339Nano, n.LastData()["last-shown"])
 	c.Assert(err, check.IsNil)
 	c.Check(lastShown.Equal(t.UTC()), check.Equals, true)
@@ -1225,7 +1225,7 @@ func (stateSuite) TestMigrateWarningsPendingAndOkay(c *check.C) {
 	recentShown := now.Add(-10 * time.Minute)
 	oldShown := now.Add(-2 * time.Hour)
 	defaultExpireAfter := state.DefaultWarningExpireAfter.String()
-	showAfter := time.Hour.String()
+	showAgainAfter := time.Hour.String()
 
 	warnings := []oldWarningJSON{
 		{
@@ -1233,7 +1233,7 @@ func (stateSuite) TestMigrateWarningsPendingAndOkay(c *check.C) {
 			FirstAdded:  now.Add(-2 * time.Hour),
 			LastAdded:   now.Add(-90 * time.Minute),
 			ExpireAfter: defaultExpireAfter,
-			RepeatAfter: showAfter,
+			RepeatAfter: showAgainAfter,
 		},
 		{
 			Message:     "shown recently",
@@ -1241,7 +1241,7 @@ func (stateSuite) TestMigrateWarningsPendingAndOkay(c *check.C) {
 			LastAdded:   now.Add(-50 * time.Minute),
 			LastShown:   &recentShown,
 			ExpireAfter: defaultExpireAfter,
-			RepeatAfter: showAfter,
+			RepeatAfter: showAgainAfter,
 		},
 		{
 			Message:     "shown long ago",
@@ -1249,7 +1249,7 @@ func (stateSuite) TestMigrateWarningsPendingAndOkay(c *check.C) {
 			LastAdded:   now.Add(-40 * time.Minute),
 			LastShown:   &oldShown,
 			ExpireAfter: defaultExpireAfter,
-			RepeatAfter: showAfter,
+			RepeatAfter: showAgainAfter,
 		},
 	}
 
@@ -1261,7 +1261,7 @@ func (stateSuite) TestMigrateWarningsPendingAndOkay(c *check.C) {
 	all := st.AllWarnings()
 	c.Assert(all, check.HasLen, 3)
 	for _, w := range all {
-		c.Check(w.BackingNotice().LastData()["show-after"], check.Equals, showAfter)
+		c.Check(w.BackingNotice().LastData()["show-after"], check.Equals, showAgainAfter)
 	}
 
 	// "shown recently" is still within its show-after interval.
@@ -1304,14 +1304,14 @@ func (stateSuite) TestMigrateWarningsPendingAfterShowAfter(c *check.C) {
 	defer restore()
 
 	lastShown := now.Add(-30 * time.Minute)
-	showAfter := time.Hour
+	showAgainAfter := time.Hour
 	warnings := []oldWarningJSON{{
 		Message:     "warning",
 		FirstAdded:  now.Add(-2 * time.Hour),
 		LastAdded:   now.Add(-time.Hour),
 		LastShown:   &lastShown,
 		ExpireAfter: state.DefaultWarningExpireAfter.String(),
-		RepeatAfter: showAfter.String(),
+		RepeatAfter: showAgainAfter.String(),
 	}}
 
 	st, err := state.ReadState(nil, bytes.NewReader(migrateWarningsState(c, warnings, []any{}, 0, time.Time{})))
@@ -1326,13 +1326,13 @@ func (stateSuite) TestMigrateWarningsPendingAfterShowAfter(c *check.C) {
 	c.Check(n, check.Equals, 0)
 
 	// Advance the clock past last-shown + show-after.
-	restoreLater := state.MockTime(lastShown.Add(showAfter + time.Second))
+	restoreLater := state.MockTime(lastShown.Add(showAgainAfter + time.Second))
 	defer restoreLater()
 
 	pending, ts := st.PendingWarnings()
 	c.Assert(pending, check.HasLen, 1)
 	c.Check(pending[0].String(), check.Equals, "warning")
-	c.Check(ts.After(lastShown.Add(showAfter)), check.Equals, true)
+	c.Check(ts.After(lastShown.Add(showAgainAfter)), check.Equals, true)
 
 	c.Check(st.OkayWarnings(ts), check.Equals, 1)
 	pending, _ = st.PendingWarnings()
@@ -1344,7 +1344,7 @@ func (stateSuite) TestMigrateWarningsPendingAfterShowAfter(c *check.C) {
 	shown, err := ws[0].LastShown()
 	c.Assert(err, check.IsNil)
 	c.Check(shown.Equal(ts), check.Equals, true)
-	c.Check(ws[0].BackingNotice().LastData()["show-after"], check.Equals, showAfter.String())
+	c.Check(ws[0].BackingNotice().LastData()["show-after"], check.Equals, showAgainAfter.String())
 }
 
 func (stateSuite) TestMigrateWarningsOkayCheckpoint(c *check.C) {

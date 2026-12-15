@@ -227,15 +227,15 @@ func (s *State) Warnf(template string, args ...any) {
 		message = template
 	}
 	s.AddWarning(message, &AddWarningOptions{
-		ShowAfter: defaultWarningShowAfter,
+		ShowAgainAfter: defaultWarningShowAfter,
 	})
 }
 
 // AddWarningOptions holds optional parameters for an AddWarning call.
 type AddWarningOptions struct {
-	// ShowAfter defines how long after this warning was last shown we
+	// ShowAgainAfter defines how long after this warning was last shown we
 	// should allow it to be re-shown. Zero means always re-show.
-	ShowAfter time.Duration
+	ShowAgainAfter time.Duration
 }
 
 // AddWarning records a warning backed by a WarningNotice for the specified
@@ -261,7 +261,7 @@ func (s *State) AddWarning(message string, options *AddWarningOptions) {
 		Data: map[string]string{},
 		// If the warning is not expired, preserve the last-shown value.
 		PreserveDataKeys: []string{"last-shown"},
-		// Always repeat warning notices. The ShowAfter field in the warning
+		// Always repeat warning notices. The ShowAgainAfter field in the warning
 		// options is really about when a warning should be re-shown to a user,
 		// and is unrelated to notice RepeatAfter. We always want to repeat the
 		// notice so that the warning data is up to date.
@@ -269,8 +269,8 @@ func (s *State) AddWarning(message string, options *AddWarningOptions) {
 		ExpireAfter: defaultWarningExpireAfter,
 	}
 
-	if options.ShowAfter != 0 {
-		addNoticeOptions.Data["show-after"] = options.ShowAfter.String()
+	if options.ShowAgainAfter != 0 {
+		addNoticeOptions.Data["show-after"] = options.ShowAgainAfter.String()
 	}
 
 	if len(addNoticeOptions.Data) == 0 {
