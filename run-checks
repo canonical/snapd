@@ -21,9 +21,6 @@ tool_version() {
     shellcheck)
         $tool --version | grep version
         ;;
-    rg)
-        $tool --version | grep ripgrep
-        ;;
     golangci-lint) ;& # fallthrough
     python3) ;&       # fallthrough
     pytest-3) ;&      # fallthrough
@@ -45,7 +42,6 @@ tool_install() {
         ;;
     go) ;&         # fallthrough
     shellcheck) ;& # fallthrough
-    rg) ;&         # fallthrough
     python3) ;&    # fallthrough
     pytest-3) ;&   # fallthrough
     dbus-launch) ;&   # fallthrough
@@ -75,7 +71,6 @@ tool_configure() {
         fi
         ;;
     shellcheck) ;&    # fallthrough
-    rg) ;&            # fallthrough
     golangci-lint) ;& # fallthrough
     python3) ;&       # fallthrough
     pytest-3) ;&      # fallthrough
@@ -499,7 +494,7 @@ if [ "$STATIC" = 1 ]; then
         fi
 
         regexp='GOPATH(?!%%:\*)(?!:)[^= ]*/'
-        if command -v rg >/dev/null; then
+        if command -v rg >/dev/null; then # ignore-tool
             if rg -qP -g '!HACKING.md' -g '!Makefile.*' -g '!*.qcow2' -g '!.git' -g '!vendor' "$regexp"; then
                 echo "Using GOPATH as if it were a single entry and not a list:" >&2
                 rg -PHn --no-heading --sort=path -C1 -g '!HACKING.md' -g '!Makefile.*' -g '!*.qcow2' -g '!.git' -g '!vendor' "$regexp"
@@ -673,7 +668,7 @@ if [ "$STATIC" = 1 ]; then
 
     echo ">> [Go] Checking that all ensure helper methods have been registered"
     missing=0
-    if command -v rg >/dev/null; then
+    if command -v rg >/dev/null; then # ignore-tool
         while IFS=' ' read -r manager func; do
             if ! rg -q "swfeats.RegisterEnsure\(\"$manager\",.*\"$func\"\)" .; then
                 echo "Missing ensure function registration. Add the following to the relevant file: swfeats.RegEnsure(\"$manager\", \"$func\")"
