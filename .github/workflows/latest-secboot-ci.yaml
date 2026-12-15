@@ -291,7 +291,8 @@ jobs:
         uses: actions/download-artifact@v8
         continue-on-error: true
         with:
-          pattern: spread-results-${{ github.run_id }}-${{ github.run_attempt }}-*
+          # Every attempt. A later pass must replace an earlier failure.
+          pattern: spread-results-${{ github.run_id }}-*
           path: spread-results
 
       - name: Write the run report

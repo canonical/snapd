@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 
 import importlib.util
+import json
 import os
+import tempfile
 import unittest
 
 _PATH = os.path.join(os.path.dirname(__file__), "latest-secboot-report.py")
@@ -492,6 +494,50 @@ class ReportTableTests(unittest.TestCase):
             "default test-keys snap |",
             text,
         )
+
+    def test_later_attempt_replaces_a_job(self):
+        jobs = report.merge_jobs(
+            [
+                [
+                    {"name": "unit-tests", "conclusion": "success"},
+                    {"name": "spread nested", "conclusion": "failure"},
+                ],
+                [{"name": "spread nested", "conclusion": "success"}],
+            ]
+        )
+        by_name = {job["name"]: job["conclusion"] for job in jobs}
+        self.assertEqual(by_name["unit-tests"], "success")
+        self.assertEqual(by_name["spread nested"], "success")
+
+    def test_later_spread_pass_replaces_a_failure(self):
+        with tempfile.TemporaryDirectory() as dest:
+            old = os.path.join(
+                dest, "spread-results-9-1-group", "results.json"
+            )
+            new = os.path.join(
+                dest, "spread-results-9-2-group", "results.json"
+            )
+            os.makedirs(os.path.dirname(old))
+            os.makedirs(os.path.dirname(new))
+            with open(old, "w", encoding="utf-8") as handle:
+                json.dump(self._results(False), handle)
+            with open(new, "w", encoding="utf-8") as handle:
+                json.dump(self._results(True), handle)
+            rows = report.spread_rows([old, new])
+        self.assertEqual(rows[0][0], "passed")
+
+    def _results(self, success):
+        return {
+            "items": [
+                {
+                    "level": "task",
+                    "name": "tests/nested/core/core-fde-state",
+                    "system": "ubuntu-26.04-64",
+                    "success": success,
+                    "skipped": False,
+                }
+            ]
+        }
 
 
 if __name__ == "__main__":

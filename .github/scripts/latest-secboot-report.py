@@ -149,10 +149,17 @@ def conclusion_of(job):
 
 
 def spread_rows(paths):
-    """One row per executed spread task, preferring a failure over a pass."""
+    """One row per task. A later attempt replaces an earlier result.
+
+    The attempt number is the third field of a spread-results artifact
+    name. Paths without one are attempt 0, and a failure still wins
+    inside that single attempt.
+    """
     rank = {"failed": 3, "cancelled": 2, "passed": 1, "skipped": 0}
     chosen = {}
+    chosen_attempt = {}
     for path in paths:
+        attempt = _spread_attempt(path)
         try:
             with open(path, encoding="utf-8") as handle:
                 data = json.load(handle)
@@ -172,16 +179,28 @@ def spread_rows(paths):
             system = item.get("system") or ""
             variant = item.get("variant") or ""
             key = (name, system, variant)
+            previous_attempt = chosen_attempt.get(key, -1)
             previous = chosen.get(key)
-            if previous is None or rank[result] > rank[previous[0]]:
-                chosen[key] = (result, name, system, variant)
+            if previous_attempt > attempt:
+                continue
+            if previous_attempt == attempt and previous is not None:
+                if rank[result] <= rank[previous[0]]:
+                    continue
+            chosen_attempt[key] = attempt
+            chosen[key] = (result, name, system, variant)
     return [chosen[key] for key in sorted(chosen)]
 
 
-def fetch_jobs():
+def _spread_attempt(path):
+    match = re.search(r"spread-results-\d+-(\d+)-", path.replace("\\", "/"))
+    if match is None:
+        return 0
+    return int(match.group(1))
+
+
+def fetch_attempt_jobs(attempt):
     repo = os.environ["GITHUB_REPOSITORY"]
     run_id = os.environ["GITHUB_RUN_ID"]
-    attempt = os.environ["GITHUB_RUN_ATTEMPT"]
     raw = subprocess.check_output(
         [
             "gh",
@@ -194,6 +213,39 @@ def fetch_jobs():
         ],
         text=True,
     )
+    return _jobs_from_pages(raw)
+
+
+def fetch_jobs():
+    """Jobs from the attempt that just finished.
+
+    The re-run check uses this. The report uses merge_jobs so a job
+    that passed on an earlier attempt is not dropped.
+    """
+    return fetch_attempt_jobs(os.environ["GITHUB_RUN_ATTEMPT"])
+
+
+def merge_jobs(attempts):
+    """Keep the latest job of each name. attempts is oldest first."""
+    merged = {}
+    order = []
+    for jobs in attempts:
+        for job in jobs:
+            name = job.get("name") or ""
+            if name not in merged:
+                order.append(name)
+            merged[name] = job
+    return [merged[name] for name in order]
+
+
+def fetch_jobs_for_report():
+    attempt = int(os.environ.get("GITHUB_RUN_ATTEMPT") or "1")
+    return merge_jobs(
+        [fetch_attempt_jobs(number) for number in range(1, attempt + 1)]
+    )
+
+
+def _jobs_from_pages(raw):
     decoder = json.JSONDecoder()
     jobs = []
     index = 0
@@ -704,7 +756,7 @@ def notify_note(env, current, previous, version, post, previous_report=None):
 
 
 def main():
-    jobs = fetch_jobs()
+    jobs = fetch_jobs_for_report()
     tasks = spread_rows(
         glob.glob("spread-results/**/results.json", recursive=True)
     )
