@@ -11774,7 +11774,7 @@ func (s *snapmgrTestSuite) TestGeneralRefreshSkipsGatedSnaps(c *C) {
 		})
 	}
 
-	err := snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldGeneral, "forever", []string{"some-snap"})
+	err := snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldGeneral, "forever", []naming.InstanceName{"some-snap"})
 	c.Assert(err, IsNil)
 
 	// advance time by a year (the last refreshed is determined by the snap file's
@@ -11821,7 +11821,7 @@ func (s *snapmgrTestSuite) TestSpecificRefreshRefreshesHeldSnaps(c *C) {
 		})
 	}
 
-	err := snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldGeneral, "forever", []string{"some-snap"})
+	err := snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldGeneral, "forever", []naming.InstanceName{"some-snap"})
 	c.Assert(err, IsNil)
 
 	chg := s.state.NewChange("update", "update all snaps")
@@ -15991,7 +15991,7 @@ func (s *snapmgrTestSuite) testRevertWithComponents(c *C, undo bool) {
 		InstanceKey:     instanceKey,
 	})
 
-	ts, err := snapstate.Revert(s.state, instanceName.String(), snapstate.Flags{}, "")
+	ts, err := snapstate.Revert(s.state, instanceName, snapstate.Flags{}, "")
 	c.Assert(err, IsNil)
 
 	chg := s.state.NewChange("revert", "revert a snap")
@@ -21820,7 +21820,7 @@ func (s *snapmgrTestSuite) testRevertSeedRefreshRunThrough(c *C, spec seedRefres
 
 	oldSideInfo, _ := setupSeedRefreshRevertSnapOfType(c, s.state, spec)
 
-	ts, err := snapstate.RevertToRevision(s.state, spec.name.String(), oldSideInfo.Revision, snapstate.Flags{}, "")
+	ts, err := snapstate.RevertToRevision(s.state, spec.name, oldSideInfo.Revision, snapstate.Flags{}, "")
 	c.Assert(err, IsNil)
 
 	chg := s.state.NewChange("revert", "revert a snap backwards")

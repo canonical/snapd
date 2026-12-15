@@ -676,7 +676,7 @@ func snapRemove(_ context.Context, inst *snapInstruction, st *state.State) (*sna
 
 func removeSnap(inst *snapInstruction, st *state.State) (*snapInstructionResult, error) {
 	flags := &snapstate.RemoveFlags{Purge: inst.Purge, Terminate: inst.Terminate}
-	ts, err := snapstateRemove(st, inst.Snaps[0].String(), inst.Revision, flags)
+	ts, err := snapstateRemove(st, inst.Snaps[0], inst.Revision, flags)
 	if err != nil {
 		return nil, err
 	}
@@ -715,9 +715,9 @@ func snapRevert(_ context.Context, inst *snapInstruction, st *state.State) (*sna
 	}
 
 	if inst.Revision.Unset() {
-		ts, err = snapstateRevert(st, inst.Snaps[0].String(), flags, "")
+		ts, err = snapstateRevert(st, inst.Snaps[0], flags, "")
 	} else {
-		ts, err = snapstateRevertToRevision(st, inst.Snaps[0].String(), inst.Revision, flags, "")
+		ts, err = snapstateRevertToRevision(st, inst.Snaps[0], inst.Revision, flags, "")
 	}
 	if err != nil {
 		return nil, err
@@ -735,7 +735,7 @@ func snapEnable(_ context.Context, inst *snapInstruction, st *state.State) (*sna
 	if !inst.Revision.Unset() {
 		return nil, errors.New("enable takes no revision")
 	}
-	ts, err := snapstate.Enable(st, inst.Snaps[0].String())
+	ts, err := snapstate.Enable(st, inst.Snaps[0])
 	if err != nil {
 		return nil, err
 	}
@@ -752,7 +752,7 @@ func snapDisable(_ context.Context, inst *snapInstruction, st *state.State) (*sn
 	if !inst.Revision.Unset() {
 		return nil, errors.New("disable takes no revision")
 	}
-	ts, err := snapstate.Disable(st, inst.Snaps[0].String())
+	ts, err := snapstate.Disable(st, inst.Snaps[0])
 	if err != nil {
 		return nil, err
 	}
@@ -1236,7 +1236,7 @@ func snapRemoveMany(_ context.Context, inst *snapInstruction, st *state.State) (
 	}
 
 	var compsTaskSets, snapsTaskSets []*state.TaskSet
-	var removedSnaps []string
+	var removedSnaps []naming.InstanceName
 	var removedComponents map[naming.InstanceName][]string
 	var snapsMsg, compsMsg string
 	var err error
@@ -1254,7 +1254,7 @@ func snapRemoveMany(_ context.Context, inst *snapInstruction, st *state.State) (
 	}
 	if len(inst.Snaps) > 0 {
 		flags := &snapstate.RemoveFlags{Purge: inst.Purge, Terminate: inst.Terminate}
-		removedSnaps, snapsTaskSets, err = snapstateRemoveMany(st, instanceNamesToStringsTODORemove(inst.Snaps), flags)
+		removedSnaps, snapsTaskSets, err = snapstateRemoveMany(st, inst.Snaps, flags)
 		if err != nil {
 			return nil, err
 		}
@@ -1281,7 +1281,7 @@ func snapRemoveMany(_ context.Context, inst *snapInstruction, st *state.State) (
 	}
 	return &snapInstructionResult{
 		Summary:            msg,
-		Affected:           stringsToInstanceNamesTODORemove(removedSnaps),
+		Affected:           removedSnaps,
 		AffectedComponents: removedComponents,
 		Tasksets:           tasksets,
 	}, nil
@@ -1383,7 +1383,7 @@ func snapHoldMany(_ context.Context, inst *snapInstruction, st *state.State) (re
 		msg = i18n.G("Hold auto-refreshes for all snaps")
 	} else {
 		holdLevel := inst.holdLevel()
-		if err := snapstateHoldRefreshesBySystem(st, holdLevel, inst.Time, instanceNamesToStringsTODORemove(inst.Snaps)); err != nil {
+		if err := snapstateHoldRefreshesBySystem(st, holdLevel, inst.Time, inst.Snaps); err != nil {
 			return nil, err
 		}
 		msgFmt := i18n.G("Hold general refreshes for %s")
@@ -1414,7 +1414,7 @@ func snapUnholdMany(_ context.Context, inst *snapInstruction, st *state.State) (
 		tss = []*state.TaskSet{ts}
 		msg = i18n.G("Remove auto-refresh hold on all snaps")
 	} else {
-		if err := snapstateProceedWithRefresh(st, "system", instanceNamesToStringsTODORemove(inst.Snaps)); err != nil {
+		if err := snapstateProceedWithRefresh(st, "system", inst.Snaps); err != nil {
 			return nil, err
 		}
 

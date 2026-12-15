@@ -274,9 +274,9 @@ func ElliptLeft(str string, n int) string {
 
 // Deduplicate returns a newly allocated slice with the same contents
 // as the input, excluding duplicates.
-func Deduplicate(sl []string) []string {
-	dedup := make([]string, 0, len(sl))
-	seen := make(map[string]struct{}, len(sl))
+func Deduplicate[T ~string](sl []T) []T {
+	dedup := make([]T, 0, len(sl))
+	seen := make(map[T]struct{}, len(sl))
 
 	for _, str := range sl {
 		if _, ok := seen[str]; !ok {

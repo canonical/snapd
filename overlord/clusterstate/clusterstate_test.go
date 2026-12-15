@@ -23,6 +23,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/snapcore/snapd/snap/naming"
 	"strconv"
 	"testing"
 	"time"
@@ -444,7 +445,7 @@ func (s *managerSuite) TestApplyClusterStateNoActions(c *check.C) {
 	})
 	defer restore()
 
-	restore = clusterstate.MockRemoveMany(func(st *state.State, names []string, flags *snapstate.RemoveFlags) ([]string, []*state.TaskSet, error) {
+	restore = clusterstate.MockRemoveMany(func(st *state.State, names []naming.InstanceName, flags *snapstate.RemoveFlags) ([]naming.InstanceName, []*state.TaskSet, error) {
 		c.Fatal("unexpected remove")
 		return nil, nil, errors.New("unexpected")
 	})
@@ -510,7 +511,7 @@ func (s *managerSuite) TestApplyClusterStateDeviceNotInAnySubcluster(c *check.C)
 	})
 	defer restore()
 
-	restore = clusterstate.MockRemoveMany(func(st *state.State, names []string, flags *snapstate.RemoveFlags) ([]string, []*state.TaskSet, error) {
+	restore = clusterstate.MockRemoveMany(func(st *state.State, names []naming.InstanceName, flags *snapstate.RemoveFlags) ([]naming.InstanceName, []*state.TaskSet, error) {
 		c.Fatal("unexpected remove")
 		return nil, nil, errors.New("unexpected")
 	})
@@ -615,7 +616,7 @@ func (s *managerSuite) TestApplyClusterStateInstallRemoveAndUpdate(c *check.C) {
 
 	var updates []snapstate.StoreUpdate
 	var installs []snapstate.StoreSnap
-	var removals []string
+	var removals []naming.InstanceName
 
 	restore := clusterstate.MockStoreUpdateGoal(func(upds ...snapstate.StoreUpdate) snapstate.UpdateGoal {
 		updates = append(updates, upds...)
@@ -637,7 +638,7 @@ func (s *managerSuite) TestApplyClusterStateInstallRemoveAndUpdate(c *check.C) {
 	})
 	defer restore()
 
-	restore = clusterstate.MockRemoveMany(func(st *state.State, names []string, flags *snapstate.RemoveFlags) ([]string, []*state.TaskSet, error) {
+	restore = clusterstate.MockRemoveMany(func(st *state.State, names []naming.InstanceName, flags *snapstate.RemoveFlags) ([]naming.InstanceName, []*state.TaskSet, error) {
 		removals = append(removals, names...)
 		task := st.NewTask("remove", "remove snaps")
 		return names, []*state.TaskSet{state.NewTaskSet(task)}, nil
@@ -658,7 +659,7 @@ func (s *managerSuite) TestApplyClusterStateInstallRemoveAndUpdate(c *check.C) {
 	defer st.Lock()
 	c.Assert(mgr.Ensure(), check.IsNil)
 
-	c.Assert(removals, check.DeepEquals, []string{"to-remove"})
+	c.Assert(removals, check.DeepEquals, []naming.InstanceName{"to-remove"})
 	c.Assert(installs, check.DeepEquals, []snapstate.StoreSnap{
 		{
 			InstanceName:  "to-install",
@@ -748,7 +749,7 @@ func (s *managerSuite) TestApplyClusterStateMultipleSubclusters(c *check.C) {
 	})
 	defer restore()
 
-	restore = clusterstate.MockRemoveMany(func(st *state.State, names []string, flags *snapstate.RemoveFlags) ([]string, []*state.TaskSet, error) {
+	restore = clusterstate.MockRemoveMany(func(st *state.State, names []naming.InstanceName, flags *snapstate.RemoveFlags) ([]naming.InstanceName, []*state.TaskSet, error) {
 		task := st.NewTask("remove", "remove snap two")
 		return names, []*state.TaskSet{state.NewTaskSet(task)}, nil
 	})
@@ -914,7 +915,7 @@ func (s *managerSuite) TestApplyClusterStateSkipsExistingChange(c *check.C) {
 	})
 	defer restore()
 
-	restore = clusterstate.MockRemoveMany(func(st *state.State, names []string, flags *snapstate.RemoveFlags) ([]string, []*state.TaskSet, error) {
+	restore = clusterstate.MockRemoveMany(func(st *state.State, names []naming.InstanceName, flags *snapstate.RemoveFlags) ([]naming.InstanceName, []*state.TaskSet, error) {
 		task := st.NewTask("two-task", "apply subcluster two")
 		return names, []*state.TaskSet{state.NewTaskSet(task)}, nil
 	})

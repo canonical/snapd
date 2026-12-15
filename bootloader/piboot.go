@@ -339,7 +339,7 @@ func (p *piboot) GetBootVars(names ...string) (map[string]string, error) {
 	return out, nil
 }
 
-func (p *piboot) InstallBootConfig(gadgetDir string, blOpts *Options) error {
+func (p *piboot) InstallBootConfig(gadgetDir string) error {
 	// We create an empty env file
 	err := os.MkdirAll(filepath.Dir(p.envFile()), 0755)
 	if err != nil {

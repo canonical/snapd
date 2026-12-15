@@ -191,7 +191,7 @@ func (s *ubootTestSuite) TestUbootInstallBootConfigHeaderSizeFromGadget(c *C) {
 		err = env.Save()
 		c.Assert(err, IsNil)
 
-		err = u.InstallBootConfig(gadgetDir, opts)
+		err = u.InstallBootConfig(gadgetDir)
 		c.Assert(err, IsNil)
 
 		env, err = ubootenv.Open(filepath.Join(s.rootdir, "/uboot/ubuntu/boot.sel"))
@@ -211,7 +211,7 @@ func (s *ubootTestSuite) TestUbootInstallBootConfigHeaderSizeDefault(c *C) {
 	err = confFile.Close()
 	c.Assert(err, IsNil)
 
-	err = u.InstallBootConfig(gadgetDir, opts)
+	err = u.InstallBootConfig(gadgetDir)
 	c.Assert(err, IsNil)
 
 	env, err := ubootenv.Open(filepath.Join(s.rootdir, "/uboot/ubuntu/boot.sel"))
