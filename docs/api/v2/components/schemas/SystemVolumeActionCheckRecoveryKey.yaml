@@ -25,7 +25,7 @@ properties:
   container-roles:
     type: array
     description: |-
-      Target container roles to check. If omitted, all containers
+      Target container roles to check. If omitted or empty, all containers
       are checked.
     items:
       type: string
