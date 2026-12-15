@@ -29,4 +29,5 @@ runs:
         sudo apt build-dep -y "${{ inputs.snapd-src-dir }}"
         sudo apt install -y clang dbus-x11
         sudo apt install -y gcovr lcov
+        sudo apt install -y ripgrep
         rm -rf ./debian-deps
