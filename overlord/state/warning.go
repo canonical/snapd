@@ -252,8 +252,6 @@ func (s *State) AddWarning(message string, options *AddWarningOptions) {
 	}
 
 	s.writing()
-	// Hold the notices mutex for the duration of the function, since we need
-	// to look up the existing notice to preserve the lastShown value.
 	s.noticesMu.Lock()
 	defer s.noticesMu.Unlock()
 
