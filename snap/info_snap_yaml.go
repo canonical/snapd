@@ -261,7 +261,7 @@ func infoFromSnapYaml(yamlData []byte, strk *scopedTracker) (*Info, error) {
 		return nil, err
 	}
 
-	strk.init(len(y.Apps) + len(y.Hooks))
+	strk.init(len(y.Apps) + len(y.Hooks) + len(y.Workloads))
 
 	if err := setComponentsFromSnapYaml(y, snap, strk); err != nil {
 		return nil, err
@@ -517,26 +517,26 @@ func setWorkloadsFromSnapYaml(y snapYaml, snap *Info, strk *scopedTracker) {
 		if len(data.PlugNames) > 0 {
 			workload.Plugs = make(map[string]*PlugInfo, len(data.PlugNames))
 		}
-		for _, name := range data.PlugNames {
-			plug, ok := snap.Plugs[name]
+		for _, plugName := range data.PlugNames {
+			plug, ok := snap.Plugs[plugName]
 			if !ok {
-				plug = &PlugInfo{Snap: snap, Name: name, Interface: name}
-				snap.Plugs[name] = plug
+				plug = &PlugInfo{Snap: snap, Name: plugName, Interface: plugName}
+				snap.Plugs[plugName] = plug
 			}
 			strk.markPlug(plug)
-			workload.Plugs[name] = plug
+			workload.Plugs[plugName] = plug
 		}
 		if len(data.SlotNames) > 0 {
 			workload.Slots = make(map[string]*SlotInfo, len(data.SlotNames))
 		}
-		for _, name := range data.SlotNames {
-			slot, ok := snap.Slots[name]
+		for _, slotName := range data.SlotNames {
+			slot, ok := snap.Slots[slotName]
 			if !ok {
-				slot = &SlotInfo{Snap: snap, Name: name, Interface: name}
-				snap.Slots[name] = slot
+				slot = &SlotInfo{Snap: snap, Name: slotName, Interface: slotName}
+				snap.Slots[slotName] = slot
 			}
 			strk.markSlot(slot)
-			workload.Slots[name] = slot
+			workload.Slots[slotName] = slot
 		}
 		snap.Workloads[name] = workload
 	}
