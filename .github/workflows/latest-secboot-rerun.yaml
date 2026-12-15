@@ -42,6 +42,6 @@ jobs:
           elif [ "$status" -eq 2 ]; then
             echo "result is final"
           else
-            echo "cannot decide whether to re-run" >&2
+            echo "::error::cannot decide whether to re-run"
             exit 1
           fi

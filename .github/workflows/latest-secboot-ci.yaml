@@ -46,7 +46,7 @@ jobs:
         run: |
           echo "Resolved Go channels: ${{ steps.resolve-go-channels.outputs.go-channels }}"
           if [ $(jq 'length' <<<'${{ steps.resolve-go-channels.outputs.go-channels }}') -eq 0 ]; then
-            echo "Error: No Go channels resolved" >&2
+            echo "::error::no Go channels resolved"
             exit 1
           fi
 
@@ -194,7 +194,7 @@ jobs:
             snap-files-arm64-default-test
           do
             if ! printf '%s\n' "$names" | grep -Fxq "$artifact"; then
-              echo "missing ${artifact}"
+              echo "::error::missing ${artifact}"
               missing=1
             fi
           done

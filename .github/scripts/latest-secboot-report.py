@@ -141,7 +141,7 @@ def spread_rows(paths):
             with open(path, encoding="utf-8") as handle:
                 data = json.load(handle)
         except (OSError, json.JSONDecodeError) as exc:
-            print(f"cannot read {path}: {exc}", file=sys.stderr)
+            print(f"::error::cannot read {path}: {exc}")
             continue
         for item in data.get("items") or []:
             if item.get("level") != "task" or item.get("verb") == "checking":
@@ -684,7 +684,7 @@ def _rerun_check():
     try:
         jobs = fetch_jobs()
     except (OSError, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
-        print(f"cannot decide: {exc}", file=sys.stderr)
+        print(f"::error::cannot decide: {exc}")
         sys.exit(1)
     if rerun_wanted(jobs):
         print("re-run failed jobs")
