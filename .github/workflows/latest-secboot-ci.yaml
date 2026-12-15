@@ -9,7 +9,8 @@ name: Latest secboot CI
 # it will not be re-run, or when the attempt limit is reached; a failure
 # that is still going to be re-run is not a result yet. Four days in a row,
 # all success or all failure, is the Mattermost post. Cancelled, a manual
-# run, or the other result resets the count. The rules are in
+# run, or the other result resets the count. LATEST_SECBOOT_NOTIFY and the
+# other settings are described in latest-secboot.yaml. The rules are in
 # latest-secboot-report.py.
 run-name: ${{ startsWith(github.event.head_commit.message, 'Latest secboot CI (schedule)') && 'Latest secboot CI (schedule)' || 'Latest secboot CI (manual)' }}
 
@@ -316,6 +317,20 @@ jobs:
           LATEST_SECBOOT_NOTIFY: ${{ vars.LATEST_SECBOOT_NOTIFY }}
           MATTERMOST_LATEST_SECBOOT_WEBHOOK_URL: ${{ secrets.MATTERMOST_LATEST_SECBOOT_WEBHOOK_URL }}
         run: |
+          # The script understands the following ENV variables:
+          # GH_TOKEN
+          # LATEST_SECBOOT_TRIGGER
+          # LATEST_SECBOOT_ACTOR
+          # LATEST_SECBOOT_NOTIFY
+          # MATTERMOST_LATEST_SECBOOT_WEBHOOK_URL
+          # LATEST_SECBOOT_RERUN_CHECK
+          # GITHUB_REPOSITORY
+          # GITHUB_RUN_ID
+          # GITHUB_RUN_ATTEMPT
+          # GITHUB_SHA
+          # GITHUB_REF_NAME
+          # GITHUB_STEP_SUMMARY
+          # GITHUB_SERVER_URL
           python3 .github/scripts/latest-secboot-report.py
 
       - name: Upload the run report

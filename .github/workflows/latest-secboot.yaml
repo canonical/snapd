@@ -9,6 +9,14 @@ name: Latest secboot
 # The push uses a GitHub App token, or LATEST_SECBOOT_PAT until that app
 # exists (SNAPDENG-37633). GITHUB_TOKEN is not used: a push with it would not
 # start the test workflow. Runs daily at 04:00 UTC, and when started by hand.
+#
+# LATEST_SECBOOT_NOTIFY is the Mattermost switch. The string true posts to
+# MATTERMOST_LATEST_SECBOOT_WEBHOOK_URL. Unset leaves the Actions summary and
+# does not post. A missing webhook is recorded on the summary and does not
+# fail the run. LATEST_SECBOOT_ACTOR is the login of the account that pushes
+# ci/latest-secboot/current. Empty counts no run as scheduled.
+# LATEST_SECBOOT_APP_ID and LATEST_SECBOOT_APP_PRIVATE_KEY mint that push.
+# LATEST_SECBOOT_PAT is the temporary fallback described below.
 on:
   workflow_dispatch:
   schedule:

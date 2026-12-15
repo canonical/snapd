@@ -32,6 +32,7 @@ jobs:
           # fetch_jobs reads the CI run, not this rerun workflow.
           GITHUB_RUN_ID: ${{ github.event.workflow_run.id }}
           GITHUB_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          # 1 selects the re-run decision and does not post.
           LATEST_SECBOOT_RERUN_CHECK: "1"
         run: |
           set +e
