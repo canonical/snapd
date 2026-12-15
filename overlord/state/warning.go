@@ -23,7 +23,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"strconv"
 	"time"
 
 	"github.com/snapcore/snapd/logger"
@@ -57,31 +56,28 @@ func sortLegacyWarnings(warnings []*jsonWarning) {
 }
 
 // migrateWarnings converts legacy warnings found when unmarshalling state
-// into WarningNotices. It always creates a new notice and does not attempt
-// to reoccur with an existing warning notice. The notice's first-occurred and
-// last-occurred timestamps are preserved from the legacy warning, while
-// last-repeated is assigned a new unique value.
+// into WarningNotices. The notice's first-occurred and last-occurred
+// timestamps are preserved from the legacy warning, while last-repeated
+// is assigned a new value using NextNoticeTimestamp.
 //
-// The conversion is done after the state's last notice timestamp has been
+// The conversion is performed after the state's last notice timestamp has been
 // restored, so that the new last-repeated values are after all loaded state
-// notices. Warnings are converted in last-added order, so notice IDs and
-// new last-repeated values follow the legacy order.
+// notices. Warnings are converted in last-added order, so newly created
+// notices’ IDs and new last-repeated values follow the legacy order.
+//
+// If snapd was killed without saving state after a non-state notice backend
+// added a new notice, and then the system clock went backwards, a migrated
+// warning notice might get a time earlier than or equal to the timestamp of
+// an existing notice from a non-state notice backend. Since the notices
+// API's after= filter is exclusive, a client with an after= cursor at or
+// after the migrated warning's timestamp (for example, resuming from the
+// timestamp of the backend notice it already consumed) will miss the warning.
+// Currently no client reads warning notices through /v2/notices, so there
+// is no known user-visible impact.
 func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 	s.noticesMu.Lock()
 	defer s.noticesMu.Unlock()
 
-	// The saved last notice timestamp can be stale since notices from
-	// backends outside of state are not necessarily saved with the state.
-	// Update the lastNoticeTimestamp to the latest notice lastRepeated value
-	// so that the migrated warnings get timestamps after all of loaded state
-	// notices.
-	var lastLoaded time.Time
-	for _, n := range s.filterNotices(nil) {
-		if n.lastRepeated.After(lastLoaded) {
-			lastLoaded = n.lastRepeated
-		}
-	}
-	s.HandleReportedLastNoticeTimestamp(lastLoaded)
 	sortLegacyWarnings(oldWarnings)
 	now := timeNow()
 	for _, w := range oldWarnings {
@@ -101,34 +97,32 @@ func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 			continue
 		}
 
-		data := map[string]string{}
+		addNoticeOptions := &AddNoticeOptions{
+			Data:        map[string]string{},
+			ExpireAfter: expireAfter,
+		}
 		showAfter, err := time.ParseDuration(w.RepeatAfter)
 		if err != nil {
 			showAfter = defaultWarningShowAfter
 		}
 		if showAfter != 0 {
-			data["show-after"] = showAfter.String()
+			addNoticeOptions.Data["show-after"] = showAfter.String()
 		}
 		if w.LastShown != nil {
-			data["last-shown"] = w.LastShown.Format(time.RFC3339Nano)
+			addNoticeOptions.Data["last-shown"] = w.LastShown.Format(time.RFC3339Nano)
+		} else {
+			addNoticeOptions.PreserveDataKeys = []string{"last-shown"}
 		}
-		if len(data) == 0 {
-			data = nil
+		if len(addNoticeOptions.Data) == 0 {
+			addNoticeOptions.Data = nil
 		}
-		if err = ValidateNotice(WarningNotice, w.Message, &AddNoticeOptions{
-			Data:        data,
-			ExpireAfter: expireAfter,
-		}); err != nil {
+		notice, _, err := s.doAddNotice(nil, WarningNotice, w.Message, addNoticeOptions)
+		if err != nil {
 			logger.Noticef("warning skipped in migration: %v", err)
 			continue
 		}
-
-		timestamp := s.NextNoticeTimestamp()
-		s.lastNoticeId++
-		notice := NewNotice(strconv.Itoa(s.lastNoticeId), nil, WarningNotice, w.Message, timestamp, data, 0, expireAfter)
 		notice.firstOccurred = w.FirstAdded
 		notice.lastOccurred = w.LastAdded
-		s.notices[warningNoticeKey(w.Message)] = notice
 	}
 }
 
@@ -283,10 +277,13 @@ func (s *State) AddWarning(message string, options *AddWarningOptions) {
 		addNoticeOptions.Data = nil
 	}
 
-	_, err := s.doAddNotice(nil, WarningNotice, message, addNoticeOptions)
+	_, newOrRepeated, err := s.doAddNotice(nil, WarningNotice, message, addNoticeOptions)
 	if err != nil {
 		// warning notice failed validation.
-		logger.Panicf("%v", err)
+		logger.Panicf("internal error: %v", err)
+	}
+	if newOrRepeated {
+		s.noticeCond.Broadcast()
 	}
 }
 
@@ -353,6 +350,8 @@ func (s *State) allWarningsNow() ([]*Warning, time.Time) {
 		now = last
 	}
 	noticeFilter := &NoticeFilter{Types: []NoticeType{WarningNotice}}
+	// Sort by lastOccurred instead of relying on notices sorting
+	// to guarantee correct ordering for migrated existing warning notices.
 	allWarningNotices := s.filterNotices(noticeFilter)
 	sortWarningNotices(allWarningNotices)
 

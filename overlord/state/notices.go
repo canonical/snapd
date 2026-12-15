@@ -441,26 +441,32 @@ func (s *State) AddNotice(userID *uint32, noticeType NoticeType, key string, opt
 	if noticeType == WarningNotice {
 		return "", fmt.Errorf("cannot create warning notices with AddNotice")
 	}
-	if options == nil {
-		options = &AddNoticeOptions{}
-	}
 
 	s.writing()
 	s.noticesMu.Lock()
 	defer s.noticesMu.Unlock()
 
-	notice, err := s.doAddNotice(userID, noticeType, key, options)
+	notice, newOrRepeated, err := s.doAddNotice(userID, noticeType, key, options)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("internal error: %w", err)
 	}
+	if newOrRepeated {
+		s.noticeCond.Broadcast()
+	}
+
 	return notice.id, nil
 }
 
 // doAddNotice records an occurrence of a notice with the specified type and
-// key and options. Returns a pointer to the notice.
+// key and options. Returns a pointer to the notice and whether it is new or
+// repeated.
 //
 // The caller is responsible for holding the notices mutex for writing.
-func (s *State) doAddNotice(userID *uint32, noticeType NoticeType, key string, options *AddNoticeOptions) (*Notice, error) {
+func (s *State) doAddNotice(userID *uint32, noticeType NoticeType, key string, options *AddNoticeOptions) (*Notice, bool, error) {
+	if options == nil {
+		options = &AddNoticeOptions{}
+	}
+
 	if options.ExpireAfter == 0 {
 		switch noticeType {
 		case WarningNotice:
@@ -471,7 +477,7 @@ func (s *State) doAddNotice(userID *uint32, noticeType NoticeType, key string, o
 	}
 
 	if err := ValidateNotice(noticeType, key, options); err != nil {
-		return nil, fmt.Errorf("internal error: %w", err)
+		return nil, false, err
 	}
 
 	now := s.NextNoticeTimestamp().UTC()
@@ -491,11 +497,7 @@ func (s *State) doAddNotice(userID *uint32, noticeType NoticeType, key string, o
 		s.notices[uniqueKey] = notice
 	}
 
-	if newOrRepeated {
-		s.noticeCond.Broadcast()
-	}
-
-	return notice, nil
+	return notice, newOrRepeated, nil
 }
 
 // ValidateNotice validates notice type, key, and options before adding.

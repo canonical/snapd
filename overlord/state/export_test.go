@@ -51,7 +51,7 @@ func MockNextNoticeTimestamp(t time.Time) (restore func()) {
 	return testutil.Mock(&nextNoticeTimestamp, func(*State) time.Time { return t })
 }
 
-func (w *Warning) LastAdded() time.Time {
+func (w Warning) LastAdded() time.Time {
 	return w.lastAdded()
 }
 
@@ -91,10 +91,10 @@ func (n *Notice) NoticeLastOccurred() time.Time {
 	return n.lastOccurred
 }
 
-func (w *Warning) BackingNotice() *Notice {
+func (w Warning) BackingNotice() *Notice {
 	return w.notice
 }
 
-func (w *Warning) LastShown() (time.Time, error) {
+func (w Warning) LastShown() (time.Time, error) {
 	return w.lastShown()
 }
