@@ -57,7 +57,6 @@ jobs:
   package-snapd-rpm-rpmbuild:
     needs: create-vendor-dir
     uses: ./.github/workflows/rpm-rpmbuild-builds.yaml
-    secrets: inherit
     name: Package ${{ matrix.build-config.system }}
     with:
       runs-on: '["ubuntu-latest"]'

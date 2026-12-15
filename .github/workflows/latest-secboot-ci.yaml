@@ -94,7 +94,6 @@ jobs:
 
   package-builds:
     uses: ./.github/workflows/package-builds.yaml
-    secrets: inherit
     permissions:
       contents: read
       packages: read
@@ -237,7 +236,9 @@ jobs:
       pull-requests: read
       actions: read
     name: "spread ${{ matrix.group }}"
-    secrets: inherit
+    secrets:
+      SPREAD_STORE_USER: ${{ secrets.SPREAD_STORE_USER }}
+      SPREAD_STORE_PASSWORD: ${{ secrets.SPREAD_STORE_PASSWORD }}
     with:
       runs-on: '${{ matrix.runs-on }}'
       group: ${{ matrix.group }}
