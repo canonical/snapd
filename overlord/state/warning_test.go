@@ -914,47 +914,6 @@ func (stateSuite) TestMigrateWarningsLastRepeatedIsFresh(c *check.C) {
 	c.Check(st.LastNoticeTimestamp().Equal(notices[len(notices)-1].LastRepeated()), check.Equals, true)
 }
 
-func (stateSuite) TestMigrateWarningsLastRepeatedAfterExistingNotice(c *check.C) {
-	now := time.Now().UTC().Truncate(time.Second)
-	restore := state.MockTime(now)
-	defer restore()
-
-	existingNotice := map[string]any{
-		"id":             "1",
-		"type":           string(state.ChangeUpdateNotice),
-		"key":            "existing notice",
-		"first-occurred": now,
-		"last-occurred":  now,
-		"last-repeated":  now,
-		"occurrences":    1,
-		"expire-after":   state.DefaultWarningExpireAfter.String(),
-	}
-	warnings := []oldWarningJSON{{
-		Message:     "warning",
-		FirstAdded:  now.Add(-10 * time.Minute),
-		LastAdded:   now.Add(-5 * time.Minute),
-		ExpireAfter: state.DefaultWarningExpireAfter.String(),
-	}}
-
-	// Use a stale last-notice-timestamp to ensure migration
-	// sets state.lastNoticeTimestamp from loaded notices.
-	st, err := state.ReadState(nil, bytes.NewReader(migrateWarningsState(c, warnings, []any{existingNotice}, 1, now.Add(-time.Hour))))
-	c.Assert(err, check.IsNil)
-	st.Lock()
-	defer st.Unlock()
-
-	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
-	c.Assert(notices, check.HasLen, 1)
-	c.Check(notices[0].LastRepeated().After(now), check.Equals, true)
-
-	// A client which already consumed the existing notice must still see the
-	// migrated warning.
-	got := st.Notices(&state.NoticeFilter{After: now})
-	c.Assert(got, check.HasLen, 1)
-	c.Check(got[0].Type(), check.Equals, state.WarningNotice)
-	c.Check(got[0].Key(), check.Equals, "warning")
-}
-
 func (stateSuite) TestMigrateWarningsExistingWarningNotice(c *check.C) {
 	now := time.Now().UTC().Truncate(time.Second)
 	restore := state.MockTime(now)
@@ -999,17 +958,69 @@ func (stateSuite) TestMigrateWarningsExistingWarningNotice(c *check.C) {
 	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
 	c.Assert(notices, check.HasLen, 1)
 	notice := notices[0]
-	// new notice is recorded
-	c.Check(notice.ID(), check.Equals, "2")
+	// the existing notice is repeated with the migrated warning's fields
+	c.Check(notice.ID(), check.Equals, "1")
 	c.Check(notice.Key(), check.Equals, "same warning")
 	c.Check(notice.NoticeFirstOccurred().Equal(warningFirst), check.Equals, true)
 	c.Check(notice.NoticeLastOccurred().Equal(warningLast), check.Equals, true)
 	c.Check(notice.LastRepeated().Equal(now), check.Equals, true)
 	c.Check(notice.LastRepeated().After(noticeLast), check.Equals, true)
-	c.Check(noticeToMap(c, notice)["occurrences"], check.Equals, 1.0)
+	c.Check(noticeToMap(c, notice)["occurrences"], check.Equals, 2.0)
 	c.Check(notice.LastData()["show-after"], check.Equals, "2h0m0s")
 	c.Check(notice.LastData()["last-shown"], check.Equals, warningShown.Format(time.RFC3339Nano))
-	c.Check(st.Notice("1"), check.IsNil)
+	c.Check(st.Notice("1"), check.Equals, notice)
+}
+
+func (stateSuite) TestMigrateWarningsExistingWarningNoticePreservesLastShown(c *check.C) {
+	now := time.Now().UTC().Truncate(time.Second)
+	restore := state.MockTime(now)
+	defer restore()
+
+	noticeFirst := now.Add(-30 * time.Minute)
+	noticeLast := now.Add(-20 * time.Minute)
+	noticeShown := now.Add(-15 * time.Minute)
+	warningFirst := now.Add(-10 * time.Minute)
+	warningLast := now.Add(-5 * time.Minute)
+	defaultExpireAfter := state.DefaultWarningExpireAfter.String()
+
+	existingNotice := map[string]any{
+		"id":             "1",
+		"type":           string(state.WarningNotice),
+		"key":            "same warning",
+		"first-occurred": noticeFirst,
+		"last-occurred":  noticeLast,
+		"last-repeated":  noticeLast,
+		"occurrences":    1,
+		"expire-after":   defaultExpireAfter,
+		"last-data": map[string]string{
+			"show-after": "1h0m0s",
+			"last-shown": noticeShown.Format(time.RFC3339Nano),
+		},
+	}
+	warnings := []oldWarningJSON{{
+		Message:     "same warning",
+		FirstAdded:  warningFirst,
+		LastAdded:   warningLast,
+		ExpireAfter: defaultExpireAfter,
+		RepeatAfter: "2h0m0s",
+	}}
+
+	st, err := state.ReadState(nil, bytes.NewReader(migrateWarningsState(c, warnings, []any{existingNotice}, 1, noticeLast)))
+	c.Assert(err, check.IsNil)
+	st.Lock()
+	defer st.Unlock()
+
+	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
+	c.Assert(notices, check.HasLen, 1)
+	notice := notices[0]
+	c.Check(notice.ID(), check.Equals, "1")
+	c.Check(notice.Key(), check.Equals, "same warning")
+	c.Check(notice.NoticeFirstOccurred().Equal(warningFirst), check.Equals, true)
+	c.Check(notice.NoticeLastOccurred().Equal(warningLast), check.Equals, true)
+	c.Check(notice.LastRepeated().Equal(now), check.Equals, true)
+	c.Check(noticeToMap(c, notice)["occurrences"], check.Equals, 2.0)
+	c.Check(notice.LastData()["show-after"], check.Equals, "2h0m0s")
+	c.Check(notice.LastData()["last-shown"], check.Equals, noticeShown.Format(time.RFC3339Nano))
 }
 
 func (stateSuite) TestMigrateWarningsSortsByLastAdded(c *check.C) {
@@ -1204,4 +1215,175 @@ func (stateSuite) TestMigrateWarningsExpiryUsesHistoricalLastAdded(c *check.C) {
 	c.Assert(ws, check.HasLen, 1)
 	c.Check(ws[0].Expired(now.Add(time.Minute)), check.Equals, false)
 	c.Check(ws[0].Expired(now.Add(2*time.Minute)), check.Equals, true)
+}
+
+func (stateSuite) TestMigrateWarningsPendingAndOkay(c *check.C) {
+	now := time.Now().UTC().Truncate(time.Second)
+	restore := state.MockTime(now)
+	defer restore()
+
+	recentShown := now.Add(-10 * time.Minute)
+	oldShown := now.Add(-2 * time.Hour)
+	defaultExpireAfter := state.DefaultWarningExpireAfter.String()
+	showAfter := time.Hour.String()
+
+	warnings := []oldWarningJSON{
+		{
+			Message:     "never shown",
+			FirstAdded:  now.Add(-2 * time.Hour),
+			LastAdded:   now.Add(-90 * time.Minute),
+			ExpireAfter: defaultExpireAfter,
+			RepeatAfter: showAfter,
+		},
+		{
+			Message:     "shown recently",
+			FirstAdded:  now.Add(-2 * time.Hour),
+			LastAdded:   now.Add(-50 * time.Minute),
+			LastShown:   &recentShown,
+			ExpireAfter: defaultExpireAfter,
+			RepeatAfter: showAfter,
+		},
+		{
+			Message:     "shown long ago",
+			FirstAdded:  now.Add(-3 * time.Hour),
+			LastAdded:   now.Add(-40 * time.Minute),
+			LastShown:   &oldShown,
+			ExpireAfter: defaultExpireAfter,
+			RepeatAfter: showAfter,
+		},
+	}
+
+	st, err := state.ReadState(nil, bytes.NewReader(migrateWarningsState(c, warnings, []any{}, 0, time.Time{})))
+	c.Assert(err, check.IsNil)
+	st.Lock()
+	defer st.Unlock()
+
+	all := st.AllWarnings()
+	c.Assert(all, check.HasLen, 3)
+	for _, w := range all {
+		c.Check(w.BackingNotice().LastData()["show-after"], check.Equals, showAfter)
+	}
+
+	// "shown recently" is still within its show-after interval.
+	pending, ts := st.PendingWarnings()
+	c.Assert(pending, check.HasLen, 2)
+	c.Check(pending[0].String(), check.Equals, "never shown")
+	c.Check(pending[1].String(), check.Equals, "shown long ago")
+
+	// The timestamp returned by PendingWarnings can be used as a cursor.
+	for _, w := range all {
+		c.Check(ts.Before(w.BackingNotice().LastRepeated()), check.Equals, false)
+	}
+
+	count, last := st.WarningsSummary()
+	c.Check(count, check.Equals, 2)
+	c.Check(last.Equal(now.Add(-40*time.Minute)), check.Equals, true)
+
+	c.Check(st.OkayWarnings(ts), check.Equals, 2)
+	pending, _ = st.PendingWarnings()
+	c.Check(pending, check.HasLen, 0)
+
+	// OkayWarnings updated last-shown for the warnings it showed, leaving
+	// the already recently-shown warning and show-after data untouched.
+	all = st.AllWarnings()
+	c.Assert(all, check.HasLen, 3)
+	shown, err := all[0].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(shown.Equal(ts), check.Equals, true)
+	shown, err = all[1].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(shown.Equal(recentShown), check.Equals, true)
+	shown, err = all[2].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(shown.Equal(ts), check.Equals, true)
+}
+
+func (stateSuite) TestMigrateWarningsPendingAfterShowAfter(c *check.C) {
+	now := time.Now().UTC().Truncate(time.Second)
+	restore := state.MockTime(now)
+	defer restore()
+
+	lastShown := now.Add(-30 * time.Minute)
+	showAfter := time.Hour
+	warnings := []oldWarningJSON{{
+		Message:     "warning",
+		FirstAdded:  now.Add(-2 * time.Hour),
+		LastAdded:   now.Add(-time.Hour),
+		LastShown:   &lastShown,
+		ExpireAfter: state.DefaultWarningExpireAfter.String(),
+		RepeatAfter: showAfter.String(),
+	}}
+
+	st, err := state.ReadState(nil, bytes.NewReader(migrateWarningsState(c, warnings, []any{}, 0, time.Time{})))
+	c.Assert(err, check.IsNil)
+	st.Lock()
+	defer st.Unlock()
+
+	// The warning was shown less than show-after ago, so it is not pending.
+	pending, _ := st.PendingWarnings()
+	c.Check(pending, check.HasLen, 0)
+	n, _ := st.WarningsSummary()
+	c.Check(n, check.Equals, 0)
+
+	// Advance the clock past last-shown + show-after.
+	restoreLater := state.MockTime(lastShown.Add(showAfter + time.Second))
+	defer restoreLater()
+
+	pending, ts := st.PendingWarnings()
+	c.Assert(pending, check.HasLen, 1)
+	c.Check(pending[0].String(), check.Equals, "warning")
+	c.Check(ts.After(lastShown.Add(showAfter)), check.Equals, true)
+
+	c.Check(st.OkayWarnings(ts), check.Equals, 1)
+	pending, _ = st.PendingWarnings()
+	c.Check(pending, check.HasLen, 0)
+
+	// The warning was marked as shown and show-after was preserved.
+	ws := st.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	shown, err := ws[0].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(shown.Equal(ts), check.Equals, true)
+	c.Check(ws[0].BackingNotice().LastData()["show-after"], check.Equals, showAfter.String())
+}
+
+func (stateSuite) TestMigrateWarningsOkayCheckpoint(c *check.C) {
+	now := time.Now().UTC().Truncate(time.Second)
+	restore := state.MockTime(now)
+	defer restore()
+
+	warnings := []oldWarningJSON{{
+		Message:     "warning",
+		FirstAdded:  now.Add(-2 * time.Hour),
+		LastAdded:   now.Add(-time.Hour),
+		ExpireAfter: state.DefaultWarningExpireAfter.String(),
+		RepeatAfter: time.Hour.String(),
+	}}
+
+	backend := &fakeStateBackend{}
+	st := state.New(backend)
+	st.Lock()
+	err := json.Unmarshal(migrateWarningsState(c, warnings, []any{}, 0, time.Time{}), st)
+	c.Assert(err, check.IsNil)
+
+	pending, ts := st.PendingWarnings()
+	c.Assert(pending, check.HasLen, 1)
+	c.Check(st.OkayWarnings(ts), check.Equals, 1)
+	pending, _ = st.PendingWarnings()
+	c.Check(pending, check.HasLen, 0)
+	st.Unlock()
+
+	c.Assert(backend.checkpoints, check.HasLen, 1)
+	st2, err := state.ReadState(nil, bytes.NewReader(backend.checkpoints[0]))
+	c.Assert(err, check.IsNil)
+	st2.Lock()
+	defer st2.Unlock()
+
+	pending, _ = st2.PendingWarnings()
+	c.Check(pending, check.HasLen, 0)
+	ws := st2.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	shown, err := ws[0].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(shown.Equal(ts), check.Equals, true)
 }
