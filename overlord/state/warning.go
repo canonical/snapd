@@ -23,9 +23,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/snapcore/snapd/logger"
+	"github.com/snapcore/snapd/strutil"
 )
 
 var (
@@ -113,6 +115,22 @@ func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 		} else {
 			addNoticeOptions.PreserveDataKeys = []string{"last-shown"}
 		}
+		// Migrated refresh-inhibition warnings used the message as the key and
+		// embedded the snap list in it. Convert them to the stable key and
+		// details format used by the current fallback.
+		if strings.HasSuffix(w.Message, ") due running apps; close running apps to continue refresh.") {
+			snapsStr := w.Message[strings.IndexAny(w.Message, "(")+1 : strings.LastIndexAny(w.Message, ")")]
+			var snaps []string
+			for _, snap := range strings.Split(snapsStr, ",") {
+				if snap = strings.TrimSpace(snap); snap != "" {
+					snaps = append(snaps, snap)
+				}
+			}
+			sort.Strings(snaps)
+			addNoticeOptions.Data["details"] = fmt.Sprintf("(%s); close running apps to continue refresh.", strutil.Quoted(snaps))
+			w.Message = "cannot refresh snaps due to running apps"
+		}
+
 		if len(addNoticeOptions.Data) == 0 {
 			addNoticeOptions.Data = nil
 		}

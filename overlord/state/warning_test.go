@@ -1056,6 +1056,66 @@ func (stateSuite) TestMigrateWarnings(c *check.C) {
 	c.Check(st.LastNoticeTimestamp().Equal(notices[len(notices)-1].LastRepeated()), check.Equals, true)
 }
 
+func (stateSuite) TestMigrateRefreshInhibitWarning(c *check.C) {
+	now := time.Now().UTC().Truncate(time.Second)
+	restore := state.MockTime(now)
+	defer restore()
+
+	const legacyMessage = "cannot refresh (z-snap, a-snap) due running apps; close running apps to continue refresh."
+	const wantKey = "cannot refresh snaps due to running apps"
+	const wantDetails = `("a-snap", "z-snap"); close running apps to continue refresh.`
+	firstAdded := now.Add(-10 * time.Minute)
+	lastAdded := now.Add(-5 * time.Minute)
+	warnings := []oldWarningJSON{{
+		Message:     legacyMessage,
+		FirstAdded:  firstAdded,
+		LastAdded:   lastAdded,
+		ExpireAfter: state.DefaultWarningExpireAfter.String(),
+		RepeatAfter: state.DefaultWarningShowAgainAfter.String(),
+	}}
+
+	st, err := state.ReadState(nil, bytes.NewReader(migrateWarningsState(c, warnings, []any{}, 0, time.Time{})))
+	c.Assert(err, check.IsNil)
+	st.Lock()
+	defer st.Unlock()
+
+	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
+	c.Assert(notices, check.HasLen, 1)
+	n := notices[0]
+	// Legacy messages separated snap names with ", "; the migrated details
+	// must trim and sort them to match the current details format.
+	c.Check(n.Key(), check.Equals, wantKey)
+	c.Check(n.NoticeFirstOccurred().Equal(firstAdded), check.Equals, true)
+	c.Check(n.LastData()["show-again-after"], check.Equals, state.DefaultWarningShowAgainAfter.String())
+	c.Check(n.LastData()["details"], check.Equals, wantDetails)
+	_, hasDetailsLastChanged := n.LastData()["details-last-changed"]
+	c.Check(hasDetailsLastChanged, check.Equals, false)
+
+	ws := st.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	c.Check(ws[0].String(), check.Equals, wantKey+": "+wantDetails)
+
+	pending, _ := st.PendingWarnings()
+	c.Assert(pending, check.HasLen, 1)
+
+	// A cutoff predating the migrated warning must not acknowledge it.
+	c.Check(st.OkayWarnings(firstAdded.Add(-time.Second)), check.Equals, 0)
+	lastShown, err := ws[0].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(lastShown.IsZero(), check.Equals, true)
+
+	// A cutoff at or after its first occurrence can acknowledge it.
+	c.Check(st.OkayWarnings(now), check.Equals, 1)
+	ws = st.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	lastShown, err = ws[0].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(lastShown.Equal(now), check.Equals, true)
+
+	pending, _ = st.PendingWarnings()
+	c.Check(pending, check.HasLen, 0)
+}
+
 func (stateSuite) TestMigrateWarningsSkips(c *check.C) {
 	now := time.Now().UTC().Truncate(time.Second)
 	restore := state.MockTime(now)
