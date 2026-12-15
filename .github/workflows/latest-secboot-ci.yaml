@@ -2,6 +2,15 @@ name: Latest secboot CI
 # The prepare job's commit subject is one of these two strings. The streak
 # report requires the schedule title exactly, so do not pass the raw message
 # through: it carries a trailing newline.
+#
+# A streak is scheduled days with the same final result, not attempts.
+# One push is one day. Re-runs update that same run, and only its latest
+# conclusion counts. A success counts immediately. A failure counts when
+# it will not be re-run, or when the attempt limit is reached; a failure
+# that is still going to be re-run is not a result yet. Four days in a row,
+# all success or all failure, is the Mattermost post. Cancelled, a manual
+# run, or the other result resets the count. The rules are in
+# latest-secboot-report.py.
 run-name: ${{ startsWith(github.event.head_commit.message, 'Latest secboot CI (schedule)') && 'Latest secboot CI (schedule)' || 'Latest secboot CI (manual)' }}
 
 # Started by a push to ci/latest-secboot/current. That commit already contains
@@ -306,3 +315,5 @@ jobs:
           path: snapd-latest-secboot-report.md
           retention-days: 30
           if-no-files-found: warn
+          # A failed-job re-run uploads this name again in the same run.
+          overwrite: true

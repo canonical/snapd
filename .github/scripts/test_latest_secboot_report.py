@@ -6,6 +6,8 @@ import unittest
 
 _PATH = os.path.join(os.path.dirname(__file__), "latest-secboot-report.py")
 _SPEC = importlib.util.spec_from_file_location("latest_secboot_report", _PATH)
+if _SPEC is None or _SPEC.loader is None:
+    raise RuntimeError(f"cannot load {_PATH}")
 report = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(report)
 
@@ -20,25 +22,49 @@ notify_note = report.notify_note
 
 class NoticeKindTests(unittest.TestCase):
     def test_fourth_success_posts(self):
-        self.assertEqual(notice_kind("success", ["success", "success", "success"]), "success")
+        self.assertEqual(
+            notice_kind("success", ["success", "success", "success"]),
+            "success",
+        )
 
     def test_fourth_failure_posts(self):
-        self.assertEqual(notice_kind("failure", ["failure", "failure", "failure"]), "failure")
+        self.assertEqual(
+            notice_kind("failure", ["failure", "failure", "failure"]),
+            "failure",
+        )
 
     def test_three_in_a_row_stays_quiet(self):
         self.assertIsNone(notice_kind("success", ["success", "success"]))
 
     def test_longer_streak_stays_quiet(self):
-        self.assertIsNone(notice_kind("success", ["success", "success", "success", "success"]))
-        self.assertIsNone(notice_kind("failure", ["failure", "failure", "failure", "failure"]))
+        self.assertIsNone(
+            notice_kind(
+                "success", ["success", "success", "success", "success"]
+            )
+        )
+        self.assertIsNone(
+            notice_kind(
+                "failure", ["failure", "failure", "failure", "failure"]
+            )
+        )
 
     def test_other_result_resets(self):
-        self.assertIsNone(notice_kind("failure", ["success", "success", "success"]))
+        self.assertIsNone(
+            notice_kind("failure", ["success", "success", "success"])
+        )
         self.assertIsNone(notice_kind("success", ["failure"]))
 
     def test_cancelled_resets(self):
-        self.assertIsNone(notice_kind("success", ["cancelled", "success", "success", "success"]))
-        self.assertIsNone(notice_kind("failure", ["cancelled", "failure", "failure", "failure"]))
+        self.assertIsNone(
+            notice_kind(
+                "success", ["cancelled", "success", "success", "success"]
+            )
+        )
+        self.assertIsNone(
+            notice_kind(
+                "failure", ["cancelled", "failure", "failure", "failure"]
+            )
+        )
 
 
 class NotifyGateTests(unittest.TestCase):
@@ -90,7 +116,9 @@ class NotifyGateTests(unittest.TestCase):
         self.assertIsNone(note)
         self.assertEqual(calls[0][0], "https://hooks.example/hook")
         self.assertIn("four successive successful runs", calls[0][1])
-        self.assertIn("https://github.com/canonical/snapd/actions/runs/99", calls[0][1])
+        self.assertIn(
+            "https://github.com/canonical/snapd/actions/runs/99", calls[0][1]
+        )
         self.assertIn("v1.2.3", calls[0][1])
 
     def test_webhook_error_is_recorded(self):
@@ -107,25 +135,40 @@ class NotifyGateTests(unittest.TestCase):
         self.assertIn("HTTP 500", note)
 
     def test_message_starts_with_preview_blocker(self):
-        text = mattermost_message("failure", "v1", "https://github.com/canonical/snapd/actions/runs/1")
+        text = mattermost_message(
+            "failure",
+            "v1",
+            "https://github.com/canonical/snapd/actions/runs/1",
+        )
         self.assertTrue(text.startswith("[](mailto:advisory-tracker)"))
-        self.assertIn("[Run summary](https://github.com/canonical/snapd/actions/runs/1)", text)
+        self.assertIn(
+            "[Run summary](https://github.com/canonical/snapd/actions/runs/1)",
+            text,
+        )
 
     def test_longer_streak_retries_a_lost_post(self):
         previous = ["success", "success", "success", "success"]
         self.assertEqual(
-            report.notice_due("success", previous, "Mattermost post failed: HTTP 500"),
+            report.notice_due(
+                "success", previous, "Mattermost post failed: HTTP 500"
+            ),
             "success",
         )
         self.assertEqual(
-            report.notice_due("failure", ["failure"] * 4, "Mattermost post skipped: set HOOK"),
+            report.notice_due(
+                "failure", ["failure"] * 4, "Mattermost post skipped: set HOOK"
+            ),
             "failure",
         )
         self.assertEqual(
-            report.notice_due("failure", ["failure"] * 4, report.DEFERRED_NOTE),
+            report.notice_due(
+                "failure", ["failure"] * 4, report.DEFERRED_NOTE
+            ),
             "failure",
         )
-        self.assertIsNone(report.notice_due("success", previous, "posted fine"))
+        self.assertIsNone(
+            report.notice_due("success", previous, "posted fine")
+        )
         self.assertIsNone(report.notice_due("success", previous, None))
 
     def test_retry_posts_when_the_previous_report_failed(self):
@@ -145,7 +188,9 @@ class NotifyGateTests(unittest.TestCase):
 APP_ACTOR = "latest-secboot[bot]"
 
 
-def _schedule(run_id, conclusion, status="completed", actor=APP_ACTOR, title=None):
+def _schedule(
+    run_id, conclusion, status="completed", actor=APP_ACTOR, title=None
+):
     return {
         "id": run_id,
         "status": status,
@@ -210,7 +255,9 @@ class ScheduleStreakTests(unittest.TestCase):
         os.environ[report.ACTOR_ENV] = "someone-else[bot]"
         runs = [_schedule(3, "success", actor=APP_ACTOR)]
         conclusions, previous_id = report.schedule_conclusions(
-            runs, "99", {report.ACTOR_ENV: APP_ACTOR},
+            runs,
+            "99",
+            {report.ACTOR_ENV: APP_ACTOR},
         )
         self.assertEqual(conclusions, ["success"])
         self.assertEqual(previous_id, "3")
@@ -255,43 +302,70 @@ class NotifyAllowedTests(unittest.TestCase):
     def test_extra_package_failure_is_final(self):
         jobs = [
             {"name": "Package arch-linux-64", "conclusion": "failure"},
-            {"name": "spread nested-ubuntu-26.04 / run-spread", "conclusion": "success"},
+            {
+                "name": "spread nested-ubuntu-26.04 / run-spread",
+                "conclusion": "success",
+            },
         ]
         self.assertFalse(report.rerun_wanted(jobs))
         self.assertTrue(report.notify_allowed(self._env("1"), "failure", jobs))
 
     def test_spread_failure_is_rerun(self):
         jobs = [
-            {"name": "spread nested-ubuntu-26.04 / run-spread", "conclusion": "failure"},
+            {
+                "name": "spread nested-ubuntu-26.04 / run-spread",
+                "conclusion": "failure",
+            },
         ]
         self.assertTrue(report.rerun_wanted(jobs))
-        self.assertFalse(report.notify_allowed(self._env("1"), "failure", jobs))
+        self.assertFalse(
+            report.notify_allowed(self._env("1"), "failure", jobs)
+        )
 
     def test_due_failure_waiting_on_rerun_is_deferred(self):
         jobs = [
-            {"name": "spread nested-ubuntu-26.04 / run-spread", "conclusion": "failure"},
+            {
+                "name": "spread nested-ubuntu-26.04 / run-spread",
+                "conclusion": "failure",
+            },
         ]
         env = self._env("1")
         env[report.NOTIFY_ENV] = "true"
         env[report.WEBHOOK_ENV] = "https://hooks.example/hook"
         note = report.deferred_notice(
-            env, "failure", jobs, ["failure", "failure", "failure"],
+            env,
+            "failure",
+            jobs,
+            ["failure", "failure", "failure"],
         )
         self.assertEqual(note, report.DEFERRED_NOTE)
         quiet = dict(env)
-        self.assertIsNone(report.deferred_notice(
-            quiet, "failure", jobs, ["failure"],
-        ))
+        self.assertIsNone(
+            report.deferred_notice(
+                quiet,
+                "failure",
+                jobs,
+                ["failure"],
+            )
+        )
         final = dict(env)
         final["GITHUB_RUN_ATTEMPT"] = "5"
-        self.assertIsNone(report.deferred_notice(
-            final, "failure", jobs, ["failure", "failure", "failure"],
-        ))
+        self.assertIsNone(
+            report.deferred_notice(
+                final,
+                "failure",
+                jobs,
+                ["failure", "failure", "failure"],
+            )
+        )
         longer = ["failure", "failure", "failure", "failure"]
         self.assertIsNone(report.deferred_notice(env, "failure", jobs, longer))
         calls = []
         posted = report.notify_note(
-            env, "failure", longer, "v1",
+            env,
+            "failure",
+            longer,
+            "v1",
             lambda url, message: calls.append(message),
             report.DEFERRED_NOTE,
         )
@@ -303,7 +377,8 @@ class NotifyAllowedTests(unittest.TestCase):
 class ReportTableTests(unittest.TestCase):
     def test_unclassified_failure_fails_the_report(self):
         text, failed = report.markdown(
-            [{"name": "go-channels", "conclusion": "failure"}], [],
+            [{"name": "go-channels", "conclusion": "failure"}],
+            [],
         )
         self.assertTrue(failed)
         self.assertIn("**Result:** failed", text)
@@ -311,21 +386,36 @@ class ReportTableTests(unittest.TestCase):
 
     def test_skipped_spread_fails(self):
         _, failed = report.markdown(
-            [{"name": "spread nested-ubuntu-26.04 / run-spread", "conclusion": "skipped"}],
+            [
+                {
+                    "name": "spread nested-ubuntu-26.04 / run-spread",
+                    "conclusion": "skipped",
+                }
+            ],
             [],
         )
         self.assertTrue(failed)
 
     def test_skipped_sync_does_not_fail(self):
         _, failed = report.markdown(
-            [{"name": "spread nested-ubuntu-26.04 / Sync test results", "conclusion": "skipped"}],
+            [
+                {
+                    "name": "spread nested-ubuntu-26.04 / Sync test results",
+                    "conclusion": "skipped",
+                }
+            ],
             [],
         )
         self.assertFalse(failed)
 
     def test_vendor_row_is_excluded(self):
         text, failed = report.markdown(
-            [{"name": "package-builds / Create go vendor", "conclusion": "success"}],
+            [
+                {
+                    "name": "package-builds / Create go vendor",
+                    "conclusion": "success",
+                }
+            ],
             [],
         )
         self.assertFalse(failed)
@@ -334,7 +424,12 @@ class ReportTableTests(unittest.TestCase):
 
     def test_vendor_failure_still_fails(self):
         _, failed = report.markdown(
-            [{"name": "package-builds / Create go vendor", "conclusion": "failure"}],
+            [
+                {
+                    "name": "package-builds / Create go vendor",
+                    "conclusion": "failure",
+                }
+            ],
             [],
         )
         self.assertTrue(failed)
@@ -342,7 +437,8 @@ class ReportTableTests(unittest.TestCase):
     def test_startup_and_approval_fail_the_report(self):
         for conclusion in ("startup_failure", "action_required"):
             _, failed = report.markdown(
-                [{"name": "go-channels", "conclusion": conclusion}], [],
+                [{"name": "go-channels", "conclusion": conclusion}],
+                [],
             )
             self.assertTrue(failed, conclusion)
 
@@ -350,14 +446,19 @@ class ReportTableTests(unittest.TestCase):
         text, _ = report.markdown(
             [
                 {"name": "Package fedora-44-64", "conclusion": "success"},
-                {"name": "Package ubuntu-24.04-arm-64", "conclusion": "success"},
+                {
+                    "name": "Package ubuntu-24.04-arm-64",
+                    "conclusion": "success",
+                },
                 {"name": "Package arch-linux-64", "conclusion": "success"},
                 {"name": "Package debian-sid-64", "conclusion": "success"},
             ],
             [],
         )
         self.assertIn("| success | fedora-44-64 | amd64 | nosecboot |", text)
-        self.assertIn("| success | ubuntu-24.04-arm-64 | arm64 | secboot |", text)
+        self.assertIn(
+            "| success | ubuntu-24.04-arm-64 | arm64 | secboot |", text
+        )
         self.assertIn("| success | arch-linux-64 | amd64 | nosecboot |", text)
         self.assertIn("| success | debian-sid-64 | amd64 | secboot |", text)
 
@@ -365,13 +466,32 @@ class ReportTableTests(unittest.TestCase):
         text, _ = report.markdown(
             [],
             [
-                ("passed", "tests/nested/manual/muinstaller-real", "ubuntu-26.04-64", "encrypted"),
-                ("passed", "tests/nested/core/core-fde-state", "ubuntu-26.04-64", ""),
+                (
+                    "passed",
+                    "tests/nested/manual/muinstaller-real",
+                    "ubuntu-26.04-64",
+                    "encrypted",
+                ),
+                (
+                    "passed",
+                    "tests/nested/core/core-fde-state",
+                    "ubuntu-26.04-64",
+                    "",
+                ),
             ],
         )
-        self.assertIn("Nested guests build snapd from this commit and use the default test-keys snap.", text)
+        self.assertIn(
+            "Nested guests build snapd from this commit "
+            "and use the default test-keys snap.",
+            text,
+        )
         self.assertIn("default test-keys snap, encrypted", text)
-        self.assertIn("| passed | ubuntu-26.04-64 | tests/nested/core/core-fde-state | default test-keys snap |", text)
+        self.assertIn(
+            "| passed | ubuntu-26.04-64 | "
+            "tests/nested/core/core-fde-state | "
+            "default test-keys snap |",
+            text,
+        )
 
 
 if __name__ == "__main__":

@@ -21,6 +21,10 @@ SCHEDULE_TITLE = "Latest secboot CI (schedule)"
 DEFERRED_NOTE = "Mattermost post deferred: re-run pending"
 # Auto-rerun stops once the attempt reaches this value.
 FINAL_ATTEMPT = 5
+# Scheduled days with the same final result, not attempts. One push is one
+# day; a re-run replaces that day's conclusion. Success counts immediately.
+# Failure counts when it will not be re-run, or at FINAL_ATTEMPT. Exactly
+# this many days, all success or all failure, is the Mattermost post.
 STREAK = 4
 NESTED_SNAP = "default test-keys snap"
 
@@ -33,10 +37,16 @@ def classify(name):
     lowered = name.lower()
     if "vendor" in lowered:
         return None
-    if any(skip in lowered for skip in (
-        "go-channels", "snap-toolchain", "cache-build", "report",
-        "sync test results",
-    )):
+    if any(
+        skip in lowered
+        for skip in (
+            "go-channels",
+            "snap-toolchain",
+            "cache-build",
+            "report",
+            "sync test results",
+        )
+    ):
         return None
     if "package" in lowered:
         return "Packages"
@@ -67,7 +77,8 @@ def secboot_mode(name):
 
 
 def snap_toolchain(name):
-    # The snap toolchain is the word FIPS. The Go channel 1.23-fips is separate.
+    # The snap toolchain is the word FIPS. The Go channel
+    # 1.23-fips is separate.
     if re.search(r"\bFIPS\b", name):
         return "FIPS"
     if re.search(r"\bdefault\b", name, re.IGNORECASE):
@@ -89,7 +100,8 @@ def arch_of(name):
     if "arm" in lowered:
         return "arm64"
     if re.search(
-        r"amd64|ubuntu-\d|debian-|fedora-|centos-|opensuse-|amazon-linux-|arch-linux-",
+        r"amd64|ubuntu-\d|debian-|fedora-|centos-|"
+        r"opensuse-|amazon-linux-|arch-linux-",
         lowered,
     ):
         return "amd64"
@@ -97,7 +109,10 @@ def arch_of(name):
 
 
 def package_secboot(name):
-    """Ubuntu and Debian packages compile secboot. The other distros pass nosecboot."""
+    """Ubuntu and Debian packages compile secboot.
+
+    The other distros pass nosecboot.
+    """
     lowered = name.lower()
     if re.search(r"ubuntu|debian", lowered):
         return "secboot"
@@ -114,7 +129,8 @@ def nested_variation(variant):
 
 def package_of(name):
     match = re.search(
-        r"((?:ubuntu|debian|fedora|centos|opensuse|amazon-linux|arch-linux)[\w.-]*)",
+        r"((?:ubuntu|debian|fedora|centos|opensuse|"
+        r"amazon-linux|arch-linux)[\w.-]*)",
         name,
         re.IGNORECASE,
     )
@@ -168,8 +184,13 @@ def fetch_jobs():
     attempt = os.environ["GITHUB_RUN_ATTEMPT"]
     raw = subprocess.check_output(
         [
-            "gh", "api", "--paginate",
-            f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100",
+            "gh",
+            "api",
+            "--paginate",
+            (
+                f"repos/{repo}/actions/runs/{run_id}"
+                f"/attempts/{attempt}/jobs?per_page=100"
+            ),
         ],
         text=True,
     )
@@ -214,10 +235,16 @@ def job_failed(job):
     """
     conclusion = conclusion_of(job)
     if conclusion in (
-        "failure", "cancelled", "timed_out", "startup_failure", "action_required",
+        "failure",
+        "cancelled",
+        "timed_out",
+        "startup_failure",
+        "action_required",
     ):
         return True
-    return conclusion == "skipped" and classify(job.get("name") or "") is not None
+    return (
+        conclusion == "skipped" and classify(job.get("name") or "") is not None
+    )
 
 
 def markdown(jobs, tasks):
@@ -256,7 +283,9 @@ def _go_row(job):
     name = job.get("name") or ""
     url = job.get("html_url") or ""
     channel = go_channel(name)
-    shown = f"[{cell(channel or name)}]({url})" if url else cell(channel or name)
+    shown = (
+        f"[{cell(channel or name)}]({url})" if url else cell(channel or name)
+    )
     return conclusion_of(job), shown, secboot_mode(name)
 
 
@@ -264,66 +293,76 @@ def _render(grouped, tasks, failed):
     lines = ["# Snapd with latest secboot", ""]
     lines.append(f"**Result:** {'failed' if failed else 'passed'}")
     lines.append("")
-    lines.extend(table(
-        ("", ""),
-        (
-            ("Secboot", f"`{secboot_version()}`"),
-            ("Snapd", f"`{os.environ.get('GITHUB_SHA', '')}`"),
-            ("Branch", f"`{os.environ.get('GITHUB_REF_NAME', '')}`"),
-        ),
-    ))
+    lines.extend(
+        table(
+            ("", ""),
+            (
+                ("Secboot", f"`{secboot_version()}`"),
+                ("Snapd", f"`{os.environ.get('GITHUB_SHA', '')}`"),
+                ("Branch", f"`{os.environ.get('GITHUB_REF_NAME', '')}`"),
+            ),
+        )
+    )
     lines.append("")
 
     if grouped["Packages"]:
         lines.append("## Packages")
         lines.append("")
-        lines.extend(table(
-            ("Result", "Package", "Arch", "Secboot"),
-            (_package_row(job) for job in grouped["Packages"]),
-        ))
+        lines.extend(
+            table(
+                ("Result", "Package", "Arch", "Secboot"),
+                (_package_row(job) for job in grouped["Packages"]),
+            )
+        )
         lines.append("")
 
     if grouped["Snaps"]:
         lines.append("## Snaps")
         lines.append("")
-        lines.extend(table(
-            ("Result", "Arch", "Toolchain", "Build"),
-            (_snap_row(job) for job in grouped["Snaps"]),
-        ))
+        lines.extend(
+            table(
+                ("Result", "Arch", "Toolchain", "Build"),
+                (_snap_row(job) for job in grouped["Snaps"]),
+            )
+        )
         lines.append("")
 
     if grouped["Unit tests"]:
         lines.append("## Unit tests")
         lines.append("")
-        lines.extend(table(
-            ("Result", "Go toolchain", "Secboot"),
-            (_go_row(job) for job in grouped["Unit tests"]),
-        ))
+        lines.extend(
+            table(
+                ("Result", "Go toolchain", "Secboot"),
+                (_go_row(job) for job in grouped["Unit tests"]),
+            )
+        )
         lines.append("")
 
     if grouped["Nested"] or tasks:
         lines.append("## Nested")
         lines.append("")
         lines.append(
-            "Nested guests build snapd from this commit and use the default test-keys snap."
+            "Nested guests build snapd from this commit "
+            "and use the default test-keys snap."
         )
         lines.append("")
         if tasks:
-            lines.extend(table(
-                ("Result", "System", "Test", "Variation"),
-                (
-                    (result, system, name, nested_variation(variant))
-                    for result, name, system, variant in tasks
-                ),
-            ))
+            lines.extend(
+                table(
+                    ("Result", "System", "Test", "Variation"),
+                    (
+                        (result, system, name, nested_variation(variant))
+                        for result, name, system, variant in tasks
+                    ),
+                )
+            )
         else:
-            lines.extend(table(
-                ("Result", "Group"),
-                (
-                    (conclusion_of(job), link(job))
-                    for job in grouped["Nested"]
-                ) or (("no spread results", ""),),
-            ))
+            rows = [
+                (conclusion_of(job), link(job)) for job in grouped["Nested"]
+            ]
+            if not rows:
+                rows = [("no spread results", "")]
+            lines.extend(table(("Result", "Group"), rows))
         lines.append("")
     return "\n".join(lines).rstrip() + "\n", failed
 
@@ -453,7 +492,7 @@ def notify_allowed(env, current, jobs=None):
 
 
 def rerun_wanted(jobs):
-    """Another attempt can still change a nested, unit, or required build result.
+    """Another attempt can still change a nested, unit, or required result.
 
     Arch and the FIPS snaps are separate jobs, and the nested tests do not
     depend on them. A failure there is final: re-running it does not change
@@ -467,19 +506,36 @@ def rerun_wanted(jobs):
     for job in jobs:
         conclusion = conclusion_of(job)
         if conclusion not in (
-            "failure", "cancelled", "timed_out", "startup_failure", "action_required",
+            "failure",
+            "cancelled",
+            "timed_out",
+            "startup_failure",
+            "action_required",
         ):
             continue
         name = job.get("name") or ""
         lowered = name.lower()
-        if "sync test results" in lowered or lowered.startswith("report") or "/ report" in lowered:
+        if (
+            "sync test results" in lowered
+            or lowered.startswith("report")
+            or "/ report" in lowered
+        ):
             continue
-        if any(token in lowered for token in (
-            "go-channels", "snap-toolchain", "cache-build",
-            "unit-test", "spread", "required-build",
-        )):
+        if any(
+            token in lowered
+            for token in (
+                "go-channels",
+                "snap-toolchain",
+                "cache-build",
+                "unit-test",
+                "spread",
+                "required-build",
+            )
+        ):
             return True
-        if "package" in lowered and any(system in lowered for system in required_packages):
+        if "package" in lowered and any(
+            system in lowered for system in required_packages
+        ):
             return True
         if (
             "snap" in lowered
@@ -510,8 +566,13 @@ def previous_schedule(env):
     run_id = str(env.get("GITHUB_RUN_ID") or "")
     raw = subprocess.check_output(
         [
-            "gh", "api", "--paginate",
-            f"repos/{repo}/actions/workflows/latest-secboot-ci.yaml/runs?per_page=20",
+            "gh",
+            "api",
+            "--paginate",
+            (
+                f"repos/{repo}/actions/workflows/"
+                "latest-secboot-ci.yaml/runs?per_page=20"
+            ),
         ],
         text=True,
     )
@@ -526,10 +587,18 @@ def fetch_previous_report(run_id):
         try:
             subprocess.run(
                 [
-                    "gh", "run", "download", str(run_id),
-                    "-n", "snapd-latest-secboot-report", "-D", dest,
+                    "gh",
+                    "run",
+                    "download",
+                    str(run_id),
+                    "-n",
+                    "snapd-latest-secboot-report",
+                    "-D",
+                    dest,
                 ],
-                check=True, capture_output=True, text=True,
+                check=True,
+                capture_output=True,
+                text=True,
             )
         except (subprocess.CalledProcessError, OSError):
             return None
@@ -552,16 +621,21 @@ def run_summary_url(env):
 
 def mattermost_message(kind, version, url):
     if kind == "success":
-        heading = "## :white_check_mark: latest-secboot: four successive successful runs"
+        heading = (
+            "## :white_check_mark: latest-secboot: "
+            "four successive successful runs"
+        )
     else:
         heading = "## :x: latest-secboot: four successive failed runs"
-    return "\n".join([
-        PREVIEW_BLOCKER,
-        heading,
-        "",
-        f"Secboot: `{version}`",
-        f"[Run summary]({url})",
-    ])
+    return "\n".join(
+        [
+            PREVIEW_BLOCKER,
+            heading,
+            "",
+            f"Secboot: `{version}`",
+            f"[Run summary]({url})",
+        ]
+    )
 
 
 class NotifyError(Exception):
@@ -631,9 +705,13 @@ def notify_note(env, current, previous, version, post, previous_report=None):
 
 def main():
     jobs = fetch_jobs()
-    tasks = spread_rows(glob.glob("spread-results/**/results.json", recursive=True))
+    tasks = spread_rows(
+        glob.glob("spread-results/**/results.json", recursive=True)
+    )
     body, failed = markdown(jobs, tasks)
-    with open("snapd-latest-secboot-report.md", "w", encoding="utf-8") as handle:
+    with open(
+        "snapd-latest-secboot-report.md", "w", encoding="utf-8"
+    ) as handle:
         handle.write(body)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
@@ -643,7 +721,8 @@ def main():
     current = "failure" if failed else "success"
     note = None
     # A hand-started run still writes the report and does not move the streak.
-    # A failure before the last attempt can still be re-run, so it does not post.
+    # A failure before the last attempt can still be re-run,
+    # so it does not post.
     # When that withheld post was due, record it so a later day can send it if
     # the re-run command never starts.
     if is_schedule_env(os.environ):
@@ -655,23 +734,33 @@ def main():
             recover = (
                 not notify_allowed(os.environ, current, jobs)
                 and same_streak(current, conclusions) > STREAK
-                and notice_due(current, conclusions, previous_report) is not None
+                and notice_due(current, conclusions, previous_report)
+                is not None
             )
             if notify_allowed(os.environ, current, jobs) or recover:
                 note = notify_note(
-                    os.environ, current, conclusions, secboot_version(),
-                    post_mattermost, previous_report,
+                    os.environ,
+                    current,
+                    conclusions,
+                    secboot_version(),
+                    post_mattermost,
+                    previous_report,
                 )
             else:
                 note = deferred_notice(
-                    os.environ, current, jobs, conclusions,
+                    os.environ,
+                    current,
+                    jobs,
+                    conclusions,
                 )
         except subprocess.CalledProcessError as exc:
             note = f"Mattermost post skipped: cannot list earlier runs: {exc}"
     if note:
         print(note, file=sys.stderr)
         extra = "\n" + note + "\n"
-        with open("snapd-latest-secboot-report.md", "a", encoding="utf-8") as handle:
+        with open(
+            "snapd-latest-secboot-report.md", "a", encoding="utf-8"
+        ) as handle:
             handle.write(extra)
         if summary:
             with open(summary, "a", encoding="utf-8") as handle:
@@ -681,10 +770,14 @@ def main():
 
 
 def _rerun_check():
-    """Exit 0 to re-run, 2 when the result is final, 1 when the check failed."""
+    """Exit 0 to re-run, 2 when final, 1 when the check failed."""
     try:
         jobs = fetch_jobs()
-    except (OSError, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
+    except (
+        OSError,
+        subprocess.CalledProcessError,
+        json.JSONDecodeError,
+    ) as exc:
         print(f"::error::cannot decide: {exc}")
         sys.exit(1)
     if rerun_wanted(jobs):
