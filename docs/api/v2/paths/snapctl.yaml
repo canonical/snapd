@@ -3,6 +3,7 @@
 
 post:
   tags:
+    - SnapAccess
     - Snaps
     - Synchronous
   summary: Run snapctl command
@@ -66,7 +67,8 @@ post:
         application/json:
           schema:
             oneOf:
-              - type: object
+              - title: SnapctlSuccessResponse
+                type: object
                 required: [type, status-code, status, result]
                 properties:
                   type:
@@ -92,7 +94,8 @@ post:
                         type: string
                         description: |-
                           When the command initiates a change, its ID is returned here; otherwise this field is omitted.
-              - type: object
+              - title: SnapctlUnsuccessfulResponse
+                type: object
                 required: [type, status-code, status, result]
                 properties:
                   type:
@@ -126,16 +129,23 @@ post:
                             description: Exit status of the snapctl command.
           examples:
             systemModeEncrypted:
-              summary: System mode with snapd-managed storage encryption
+              summary: System mode with Snapd-managed storage encryption
               description: |-
                 The system-mode command includes `storage-encrypted: managed` in
-                its YAML stdout when the FDE state managed by snapd exists and
+                its YAML stdout when the FDE state managed by Snapd exists and
                 contains at least one primary key. If that state is absent or
-                contains no primary keys, the line is omitted. This detection
-                does not support two legacy encrypted systems without a primary
-                key:
-                - systems using v1 TPM keys because an older snapd was used during installation; and
-                - systems whose older kernel snap-bootstrap does not provide a primary key in the keyring.
+                contains no primary keys, the line is omitted. Encrypted systems
+                are therefore not detected cases such as the following:
+
+                - the system is not in run mode (Snapd only initialises its FDE
+                  state in run mode);
+                - the system uses v1 TPM keys, because an older Snapd was used
+                  during installation;
+                - an older kernel snap-bootstrap did not provide a primary key
+                  in the keyring; or
+                - the encryption is not managed by Snapd (for example, a classic
+                  system encrypted by another installer).
+
                 This line does not indicate whether encryption is TPM2-backed.
               value:
                 type: sync
@@ -143,9 +153,8 @@ post:
                 status: OK
                 result:
                   stdout: |
-                    system-mode: install
+                    system-mode: run
                     seed-loaded: true
-                    factory: true
                     storage-encrypted: managed
                   stderr: ""
             interfaceNotConnected:
