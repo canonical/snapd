@@ -116,7 +116,7 @@ func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 		if len(addNoticeOptions.Data) == 0 {
 			addNoticeOptions.Data = nil
 		}
-		notice, _, err := s.doAddNotice(nil, WarningNotice, w.Message, addNoticeOptions)
+		notice, err := s.doAddNotice(nil, WarningNotice, w.Message, addNoticeOptions)
 		if err != nil {
 			logger.Noticef("warning skipped in migration: %v", err)
 			continue
@@ -277,13 +277,10 @@ func (s *State) AddWarning(message string, options *AddWarningOptions) {
 		addNoticeOptions.Data = nil
 	}
 
-	_, newOrRepeated, err := s.doAddNotice(nil, WarningNotice, message, addNoticeOptions)
+	_, err := s.doAddNotice(nil, WarningNotice, message, addNoticeOptions)
 	if err != nil {
 		// warning notice failed validation.
 		logger.Panicf("internal error: %v", err)
-	}
-	if newOrRepeated {
-		s.noticeCond.Broadcast()
 	}
 }
 

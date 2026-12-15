@@ -446,23 +446,19 @@ func (s *State) AddNotice(userID *uint32, noticeType NoticeType, key string, opt
 	s.noticesMu.Lock()
 	defer s.noticesMu.Unlock()
 
-	notice, newOrRepeated, err := s.doAddNotice(userID, noticeType, key, options)
+	notice, err := s.doAddNotice(userID, noticeType, key, options)
 	if err != nil {
 		return "", fmt.Errorf("internal error: %w", err)
-	}
-	if newOrRepeated {
-		s.noticeCond.Broadcast()
 	}
 
 	return notice.id, nil
 }
 
 // doAddNotice records an occurrence of a notice with the specified type and
-// key and options. Returns a pointer to the notice and whether it is new or
-// repeated.
+// key and options. Returns a pointer to the notice.
 //
 // The caller is responsible for holding the notices mutex for writing.
-func (s *State) doAddNotice(userID *uint32, noticeType NoticeType, key string, options *AddNoticeOptions) (*Notice, bool, error) {
+func (s *State) doAddNotice(userID *uint32, noticeType NoticeType, key string, options *AddNoticeOptions) (*Notice, error) {
 	if options == nil {
 		options = &AddNoticeOptions{}
 	}
@@ -477,7 +473,7 @@ func (s *State) doAddNotice(userID *uint32, noticeType NoticeType, key string, o
 	}
 
 	if err := ValidateNotice(noticeType, key, options); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 
 	now := s.NextNoticeTimestamp().UTC()
@@ -496,8 +492,11 @@ func (s *State) doAddNotice(userID *uint32, noticeType NoticeType, key string, o
 		notice, newOrRepeated = notice.Reoccur(now, options.Data, options.PreserveDataKeys, options.RepeatAfter)
 		s.notices[uniqueKey] = notice
 	}
+	if newOrRepeated {
+		s.noticeCond.Broadcast()
+	}
 
-	return notice, newOrRepeated, nil
+	return notice, nil
 }
 
 // ValidateNotice validates notice type, key, and options before adding.
