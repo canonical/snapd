@@ -166,6 +166,8 @@ primary-key: primary-key-val
 func (s *builtinSuite) TestRegisterBuiltinConfdbSchema(c *C) {
 	restore := asserts.MockBuiltinAssertions(nil)
 	defer restore()
+	restore = asserts.MockLazyBuiltin(nil)
+	defer restore()
 
 	headers := []byte(`type: confdb-schema
 account-id: system
@@ -200,4 +202,44 @@ views:
 
 	_, signature := cs.Signature()
 	c.Check(string(signature), Equals, "$builtin")
+}
+
+func (s *builtinSuite) TestBuiltinLazyInitRunsOnce(c *C) {
+	restore := asserts.MockBuiltinAssertions(nil)
+	defer restore()
+	restore = asserts.MockLazyBuiltin(nil)
+	defer restore()
+
+	calls := 0
+	asserts.RegisterLazyBuiltin(func() { calls++ })
+	c.Check(calls, Equals, 0)
+
+	asserts.Builtin()
+	c.Check(calls, Equals, 1)
+
+	asserts.Builtin()
+	c.Check(calls, Equals, 1)
+}
+
+func (s *builtinSuite) TestBuiltinLazyInitPanics(c *C) {
+	restore := asserts.MockBuiltinAssertions(nil)
+	defer restore()
+	restore = asserts.MockLazyBuiltin(nil)
+	defer restore()
+
+	asserts.RegisterLazyBuiltin(func() { panic("lazy builtin panicked") })
+
+	c.Check(func() { asserts.Builtin() }, PanicMatches, "lazy builtin panicked")
+	c.Check(func() { asserts.Builtin() }, PanicMatches, "internal error: builtin assertions assembly failed early")
+}
+
+func (s *builtinSuite) TestRegisterLazyBuiltinAfterBuiltinPanics(c *C) {
+	restore := asserts.MockBuiltinAssertions(nil)
+	defer restore()
+	restore = asserts.MockLazyBuiltin(nil)
+	defer restore()
+
+	asserts.Builtin()
+
+	c.Check(func() { asserts.RegisterLazyBuiltin(func() {}) }, PanicMatches, "internal error: asserts.RegisterLazyBuiltin called after Builtin")
 }
