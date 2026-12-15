@@ -526,9 +526,9 @@ func validateNoticeOptions(noticeType NoticeType, options *AddNoticeOptions) err
 		if options == nil {
 			return fmt.Errorf("no options")
 		}
-		if showAfter, ok := options.Data["show-after"]; ok {
-			if _, err := time.ParseDuration(showAfter); err != nil {
-				return fmt.Errorf("invalid show-after duration: %w", err)
+		if showAgainAfter, ok := options.Data["show-again-after"]; ok {
+			if _, err := time.ParseDuration(showAgainAfter); err != nil {
+				return fmt.Errorf("invalid show-again-after duration: %w", err)
 			}
 		}
 		if lastShown, ok := options.Data["last-shown"]; ok {

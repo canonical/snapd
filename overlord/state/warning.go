@@ -29,8 +29,8 @@ import (
 )
 
 var (
-	defaultWarningShowAfter   = time.Hour * 24
-	defaultWarningExpireAfter = time.Hour * 24 * 28
+	defaultWarningShowAgainAfter = time.Hour * 24
+	defaultWarningExpireAfter    = time.Hour * 24 * 28
 )
 
 // jsonWarning is not used to marshal warnings to state. It is only used for marshalling
@@ -101,12 +101,12 @@ func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 			Data:        map[string]string{},
 			ExpireAfter: expireAfter,
 		}
-		showAfter, err := time.ParseDuration(w.RepeatAfter)
+		showAgainAfter, err := time.ParseDuration(w.RepeatAfter)
 		if err != nil {
-			showAfter = defaultWarningShowAfter
+			showAgainAfter = defaultWarningShowAgainAfter
 		}
-		if showAfter != 0 {
-			addNoticeOptions.Data["show-after"] = showAfter.String()
+		if showAgainAfter != 0 {
+			addNoticeOptions.Data["show-again-after"] = showAgainAfter.String()
 		}
 		if w.LastShown != nil {
 			addNoticeOptions.Data["last-shown"] = w.LastShown.Format(time.RFC3339Nano)
@@ -143,16 +143,16 @@ func (w *Warning) MarshalJSON() ([]byte, error) {
 		LastAdded:   w.lastAdded(),
 		ExpireAfter: w.expireAfter().String(),
 	}
-	// Safe to use lastShown and showAfter since warning notices
+	// Safe to use lastShown and showAgainAfter since warning notices
 	// are validated on creation and state load.
 	if lastShown, _ := w.lastShown(); !lastShown.IsZero() {
 		jw.LastShown = &lastShown
 	}
 	// The "omitempty" directive in the jsonWarning was and remains always
-	// unused. RepeatAfter is always set with an absent show-after rendered
+	// unused. RepeatAfter is always set with an absent show-again-after rendered
 	// as "0s".
-	showAfter, _ := w.showAfter()
-	jw.RepeatAfter = showAfter.String()
+	showAgainAfter, _ := w.showAgainAfter()
+	jw.RepeatAfter = showAgainAfter.String()
 
 	return json.Marshal(jw)
 }
@@ -191,33 +191,33 @@ func (w *Warning) Expired(now time.Time) bool {
 	return w.notice.Expired(now)
 }
 
-func (w *Warning) ShowAfter(t time.Time) bool {
+func (w *Warning) ShowAgainAfter(t time.Time) bool {
 	lastShown, err := w.lastShown()
 	if err != nil || lastShown.IsZero() {
 		// warning was never shown before; was it added after the cutoff?
 		return !w.firstAdded().After(t)
 	}
-	// Treat invalid "show-after" as the same as showAfter of 0
-	showAfter, _ := w.showAfter()
-	return lastShown.Add(showAfter).Before(t)
+	// Treat invalid "show-again-after" as the same as showAgainAfter of 0
+	showAgainAfter, _ := w.showAgainAfter()
+	return lastShown.Add(showAgainAfter).Before(t)
 }
 
-func (w *Warning) showAfter() (time.Duration, error) {
-	// use "show-after" instead of "repeat-after" to make it clear that this is
+func (w *Warning) showAgainAfter() (time.Duration, error) {
+	// use "show-again-after" instead of "repeat-after" to make it clear that this is
 	// about "show" in the warnings sense, unrelated to notices repeatAfter.
-	showAfterStr, ok := w.notice.lastData["show-after"]
-	if !ok || showAfterStr == "" {
-		// no "show-after"
+	showAgainAfterStr, ok := w.notice.lastData["show-again-after"]
+	if !ok || showAgainAfterStr == "" {
+		// no "show-again-after"
 		return 0, nil
 	}
-	showAfter, err := time.ParseDuration(showAfterStr)
+	showAgainAfter, err := time.ParseDuration(showAgainAfterStr)
 	if err != nil {
-		return 0, fmt.Errorf("cannot parse show-after duration from string: %w", err)
+		return 0, fmt.Errorf("cannot parse show-again-after duration from string: %w", err)
 	}
-	return showAfter, nil
+	return showAgainAfter, nil
 }
 
-// Warnf records a warning notice using the default warning show-after
+// Warnf records a warning notice using the default warning show-again-after
 // duration.
 func (s *State) Warnf(template string, args ...any) {
 	var message string
@@ -227,7 +227,7 @@ func (s *State) Warnf(template string, args ...any) {
 		message = template
 	}
 	s.AddWarning(message, &AddWarningOptions{
-		ShowAgainAfter: defaultWarningShowAfter,
+		ShowAgainAfter: defaultWarningShowAgainAfter,
 	})
 }
 
@@ -241,7 +241,7 @@ type AddWarningOptions struct {
 // AddWarning records a warning backed by a WarningNotice for the specified
 // message and options. It is the only path for creating warning notices.
 // It always repeats the notice, preserves "last-shown", and omits a zero
-// "show-after" from the notice data. Repeated warnings with the same
+// "show-again-after" from the notice data. Repeated warnings with the same
 // message update the existing backing WarningNotice while it is unexpired.
 //
 // AddWarning panics if the message is empty or has leading/trailing
@@ -268,7 +268,7 @@ func (s *State) AddWarning(message string, options *AddWarningOptions) {
 	}
 
 	if options.ShowAgainAfter != 0 {
-		addNoticeOptions.Data["show-after"] = options.ShowAgainAfter.String()
+		addNoticeOptions.Data["show-again-after"] = options.ShowAgainAfter.String()
 	}
 
 	if len(addNoticeOptions.Data) == 0 {
@@ -371,7 +371,7 @@ func (s *State) OkayWarnings(t time.Time) int {
 
 	n := 0
 	for _, w := range warnings {
-		if w.ShowAfter(t) {
+		if w.ShowAgainAfter(t) {
 			// Update the "last-shown" value, but notices cannot be mutated,
 			// so replace the existing one via replaceWarningNoticeData.
 			newData := make(map[string]string, len(w.notice.lastData))
@@ -413,7 +413,7 @@ func (s *State) PendingWarnings() ([]*Warning, time.Time) {
 
 	var toShow []*Warning
 	for _, w := range all {
-		if !w.ShowAfter(now) {
+		if !w.ShowAgainAfter(now) {
 			continue
 		}
 		toShow = append(toShow, w)
@@ -444,7 +444,7 @@ func (s *State) WarningsSummary() (int, time.Time) {
 	var n int
 	for _, notice := range allWarningNotices {
 		w := Warning{notice: notice}
-		if w.ShowAfter(now) {
+		if w.ShowAgainAfter(now) {
 			n++
 			if w.lastAdded().After(last) {
 				last = w.lastAdded()

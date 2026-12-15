@@ -345,15 +345,15 @@ func (s *noticesSuite) TestUnflattenNoticesSkips(c *C) {
 			{"id": "5", "type": "warning", "key": "bad-last-shown", "last-repeated": %[1]q,
 			 "first-occurred": %[1]q, "last-occurred": %[1]q, "expire-after": "672h0m0s",
 			 "last-data": {"last-shown": "0"}},
-			{"id": "6", "type": "warning", "key": "bad-show-after", "last-repeated": %[1]q,
+			{"id": "6", "type": "warning", "key": "bad-show-again-after", "last-repeated": %[1]q,
 			 "first-occurred": %[1]q, "last-occurred": %[1]q, "expire-after": "672h0m0s",
-			 "last-data": {"show-after": "16d"}},
+			 "last-data": {"show-again-after": "16d"}},
 			{"id": "7", "type": "warning", "key": "no-expire-after", "last-repeated": %[1]q,
 			 "first-occurred": %[1]q, "last-occurred": %[1]q,
-			 "last-data": {"show-after": "16h", "last-shown": %[1]q}},
+			 "last-data": {"show-again-after": "16h", "last-shown": %[1]q}},
 			{"id": "8", "type": "warning", "key": "expired-notice", "last-repeated": %[1]q,
 			 "first-occurred": %[1]q, "last-occurred": %[1]q, "expire-after": "9h0m0s",
-			 "last-data": {"show-after": "16h", "last-shown": %[1]q}}
+			 "last-data": {"show-again-after": "16h", "last-shown": %[1]q}}
 		],
 		"last-change-id": 0, "last-task-id": 0, "last-lane-id": 0, "last-notice-id": 0
 	}`, ts)
@@ -376,7 +376,7 @@ func (s *noticesSuite) TestUnflattenNoticesSkips(c *C) {
 	c.Check(logs, Matches, `(?s).*Notice 3 \(public:change-update:no-last-occurred\) skipped due to invalid last-occurred time.*`)
 	c.Check(logs, Matches, `(?s).*Notice 4 \(public:change-update:no-last-repeated\) skipped due to invalid last-repeated time.*`)
 	c.Check(logs, Matches, `(?s).*Notice 5 \(public:warning:bad-last-shown\) skipped due to invalid option: invalid last-shown time.*`)
-	c.Check(logs, Matches, `(?s).*Notice 6 \(public:warning:bad-show-after\) skipped due to invalid option: invalid show-after duration.*`)
+	c.Check(logs, Matches, `(?s).*Notice 6 \(public:warning:bad-show-again-after\) skipped due to invalid option: invalid show-again-after duration.*`)
 	c.Check(logs, Matches, `(?s).*Notice 7 \(public:warning:no-expire-after\) skipped due to invalid option: empty expire-after duration.*`)
 }
 
@@ -1240,9 +1240,9 @@ func (s *noticesSuite) TestValidateNotice(c *C) {
 	c.Check(err, ErrorMatches, "cannot add warning notice with no options")
 
 	err = state.ValidateNotice(state.WarningNotice, "danger", &state.AddNoticeOptions{
-		Data: map[string]string{"show-after": "16d"},
+		Data: map[string]string{"show-again-after": "16d"},
 	})
-	c.Check(err, ErrorMatches, "cannot add warning notice with invalid show-after duration: .*")
+	c.Check(err, ErrorMatches, "cannot add warning notice with invalid show-again-after duration: .*")
 
 	err = state.ValidateNotice(state.WarningNotice, "danger", &state.AddNoticeOptions{
 		Data: map[string]string{"last-shown": "2000"},
@@ -1255,7 +1255,7 @@ func (s *noticesSuite) TestValidateNotice(c *C) {
 	c.Check(err, ErrorMatches, "cannot add warning notice with empty expire-after duration")
 
 	err = state.ValidateNotice(state.WarningNotice, "danger", &state.AddNoticeOptions{
-		Data:        map[string]string{"last-shown": "2000-01-01T15:00:00Z", "show-after": "1h"},
+		Data:        map[string]string{"last-shown": "2000-01-01T15:00:00Z", "show-again-after": "1h"},
 		ExpireAfter: time.Hour,
 	})
 	c.Check(err, IsNil)

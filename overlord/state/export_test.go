@@ -64,8 +64,8 @@ func (t *Task) AccumulateUndoingTime(duration time.Duration) {
 }
 
 var (
-	DefaultWarningExpireAfter = defaultWarningExpireAfter
-	DefaultWarningShowAfter   = defaultWarningShowAfter
+	DefaultWarningExpireAfter    = defaultWarningExpireAfter
+	DefaultWarningShowAgainAfter = defaultWarningShowAgainAfter
 )
 
 // MockDefaultWarningExpireAfter changes defaultWarningExpireAfter for testing.

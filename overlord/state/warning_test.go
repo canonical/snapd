@@ -59,7 +59,7 @@ func (stateSuite) testMarshalWarning(shown bool, c *check.C) {
 	c.Check(v[0], check.HasLen, expectedNumKeys)
 	c.Check(v[0]["message"], check.DeepEquals, "hello")
 	c.Check(v[0]["expire-after"], check.Equals, state.DefaultWarningExpireAfter.String())
-	c.Check(v[0]["repeat-after"], check.Equals, state.DefaultWarningShowAfter.String())
+	c.Check(v[0]["repeat-after"], check.Equals, state.DefaultWarningShowAgainAfter.String())
 	c.Check(v[0]["first-added"], check.Equals, v[0]["last-added"])
 	t, err := time.Parse(time.RFC3339, v[0]["first-added"])
 	c.Assert(err, check.IsNil)
@@ -128,9 +128,9 @@ func (stateSuite) TestDeleteExpired(c *check.C) {
 	c.Assert(allWs, check.HasLen, 2)
 	c.Check(fmt.Sprintf("%q", allWs), check.Equals, `["hello" "hello again"]`)
 	c.Check(allWs[0].Expired(now), check.Equals, true)
-	c.Check(allWs[0].ShowAfter(now), check.Equals, true)
+	c.Check(allWs[0].ShowAgainAfter(now), check.Equals, true)
 	c.Check(allWs[1].Expired(now), check.Equals, false)
-	c.Check(allWs[1].ShowAfter(now), check.Equals, true)
+	c.Check(allWs[1].ShowAgainAfter(now), check.Equals, true)
 
 	allWs = st.AllWarnings()
 	c.Check(allWs, check.HasLen, 1)
@@ -190,7 +190,7 @@ func (stateSuite) TestOldRepeatedWarning(c *check.C) {
 	c.Check(w.Expired(now), check.Equals, false)
 	// firstAdded for the latest warning is not oldTime since
 	// expired notices are not repeated.
-	c.Check(w.ShowAfter(now), check.Equals, false)
+	c.Check(w.ShowAgainAfter(now), check.Equals, false)
 	c.Check(w.BackingNotice().NoticeFirstOccurred().After(oldTime), check.Equals, true)
 }
 
@@ -346,7 +346,7 @@ func (stateSuite) TestAddWarningBackingNotice(c *check.C) {
 	n := notices[0]
 	c.Check(n.Type(), check.Equals, state.WarningNotice)
 	c.Check(n.Key(), check.Equals, "hello")
-	c.Check(n.LastData()["show-after"], check.Equals, showAgainAfter.String())
+	c.Check(n.LastData()["show-again-after"], check.Equals, showAgainAfter.String())
 	_, ok := n.LastData()["last-shown"]
 	c.Check(ok, check.Equals, false)
 	m := noticeToMap(c, n)
@@ -359,15 +359,15 @@ func (stateSuite) TestAddWarningBackingNotice(c *check.C) {
 	c.Assert(notices, check.HasLen, 1)
 	n = notices[0]
 	c.Check(n.ID(), check.Equals, id)
-	c.Check(n.LastData()["show-after"], check.Equals, showAgainAfter.String())
+	c.Check(n.LastData()["show-again-after"], check.Equals, showAgainAfter.String())
 	_, ok = n.LastData()["last-shown"]
 	c.Check(ok, check.Equals, false)
 	c.Check(noticeToMap(c, n)["occurrences"], check.Equals, 2.0)
 
-	st.AddWarning("no-show-after", nil)
+	st.AddWarning("no-show-again-after", nil)
 	notices = st.Notices(&state.NoticeFilter{
 		Types: []state.NoticeType{state.WarningNotice},
-		Keys:  []string{"no-show-after"},
+		Keys:  []string{"no-show-again-after"},
 	})
 	c.Assert(notices, check.HasLen, 1)
 	c.Check(notices[0].LastData(), check.IsNil)
@@ -438,7 +438,7 @@ func (stateSuite) TestOkayWarningsUpdatesBackingNoticeData(c *check.C) {
 	lastShown, err := ws[0].LastShown()
 	c.Check(err, check.IsNil)
 	c.Check(lastShown, check.Equals, t.UTC())
-	c.Check(ws[0].BackingNotice().LastData()["show-after"], check.Equals, showAgainAfter.String())
+	c.Check(ws[0].BackingNotice().LastData()["show-again-after"], check.Equals, showAgainAfter.String())
 
 	// OkayWarnings replaces the backing notice rather than mutating the old one.
 	oldLastShown, err = oldW.LastShown()
@@ -475,7 +475,7 @@ func (stateSuite) TestUnshowAllWarningsPreservesOtherData(c *check.C) {
 	lastShown, err := ws[0].LastShown()
 	c.Check(err, check.IsNil)
 	c.Check(lastShown.IsZero(), check.Equals, true)
-	c.Check(ws[0].BackingNotice().LastData()["show-after"], check.Equals, showAgainAfter.String())
+	c.Check(ws[0].BackingNotice().LastData()["show-again-after"], check.Equals, showAgainAfter.String())
 	_, ok := ws[0].BackingNotice().LastData()["last-shown"]
 	c.Check(ok, check.Equals, false)
 
@@ -563,7 +563,7 @@ func (stateSuite) TestWarningNoticeCheckpointData(c *check.C) {
 	n := notices[0]
 	c.Check(n.Type(), check.Equals, state.WarningNotice)
 	c.Check(n.Key(), check.Equals, "hello")
-	c.Check(n.LastData()["show-after"], check.Equals, showAgainAfter.String())
+	c.Check(n.LastData()["show-again-after"], check.Equals, showAgainAfter.String())
 	lastShown, err := time.Parse(time.RFC3339Nano, n.LastData()["last-shown"])
 	c.Assert(err, check.IsNil)
 	c.Check(lastShown.Equal(t.UTC()), check.Equals, true)
@@ -627,8 +627,8 @@ type migrateWarningCase struct {
 	skipped bool
 	skipLog string
 
-	wantExpireAfter string
-	wantShowAfter   string
+	wantExpireAfter    string
+	wantShowAgainAfter string
 }
 
 func warningsFromMigrateCases(cases []migrateWarningCase) []oldWarningJSON {
@@ -658,65 +658,65 @@ func (stateSuite) TestMigrateWarnings(c *check.C) {
 	lastAdded := now.Add(-5 * time.Minute)
 	lastShown := now.Add(-2 * time.Minute)
 	customExpireAfter := 48 * time.Hour
-	customShowAfter := 2 * time.Hour
+	customShowAgainAfter := 2 * time.Hour
 	defaultExpireAfter := state.DefaultWarningExpireAfter.String()
-	defaultShowAfter := state.DefaultWarningShowAfter.String()
+	defaultShowAgainAfter := state.DefaultWarningShowAgainAfter.String()
 
 	cases := []migrateWarningCase{
 		{
-			message:         "first test warning",
-			firstAdded:      firstAdded,
-			lastAdded:       lastAdded,
-			lastShown:       &lastShown,
-			expireAfter:     defaultExpireAfter,
-			repeatAfter:     defaultShowAfter,
-			wantExpireAfter: defaultExpireAfter,
-			wantShowAfter:   defaultShowAfter,
+			message:            "first test warning",
+			firstAdded:         firstAdded,
+			lastAdded:          lastAdded,
+			lastShown:          &lastShown,
+			expireAfter:        defaultExpireAfter,
+			repeatAfter:        defaultShowAgainAfter,
+			wantExpireAfter:    defaultExpireAfter,
+			wantShowAgainAfter: defaultShowAgainAfter,
 		},
 		{
-			message:         "custom expiry warning",
-			firstAdded:      firstAdded,
-			lastAdded:       lastAdded.Add(time.Second),
-			lastShown:       &lastShown,
-			expireAfter:     customExpireAfter.String(),
-			repeatAfter:     customShowAfter.String(),
-			wantExpireAfter: customExpireAfter.String(),
-			wantShowAfter:   customShowAfter.String(),
+			message:            "custom expiry warning",
+			firstAdded:         firstAdded,
+			lastAdded:          lastAdded.Add(time.Second),
+			lastShown:          &lastShown,
+			expireAfter:        customExpireAfter.String(),
+			repeatAfter:        customShowAgainAfter.String(),
+			wantExpireAfter:    customExpireAfter.String(),
+			wantShowAgainAfter: customShowAgainAfter.String(),
 		},
 		{
-			message:         "missing repeat-after",
-			firstAdded:      firstAdded,
-			lastAdded:       lastAdded.Add(2 * time.Second),
-			expireAfter:     defaultExpireAfter,
-			wantExpireAfter: defaultExpireAfter,
-			wantShowAfter:   defaultShowAfter,
+			message:            "missing repeat-after",
+			firstAdded:         firstAdded,
+			lastAdded:          lastAdded.Add(2 * time.Second),
+			expireAfter:        defaultExpireAfter,
+			wantExpireAfter:    defaultExpireAfter,
+			wantShowAgainAfter: defaultShowAgainAfter,
 		},
 		{
-			message:         "missing expire-after",
-			firstAdded:      firstAdded,
-			lastAdded:       lastAdded.Add(3 * time.Second),
-			lastShown:       &lastShown,
-			repeatAfter:     defaultShowAfter,
-			wantExpireAfter: defaultExpireAfter,
-			wantShowAfter:   defaultShowAfter,
+			message:            "missing expire-after",
+			firstAdded:         firstAdded,
+			lastAdded:          lastAdded.Add(3 * time.Second),
+			lastShown:          &lastShown,
+			repeatAfter:        defaultShowAgainAfter,
+			wantExpireAfter:    defaultExpireAfter,
+			wantShowAgainAfter: defaultShowAgainAfter,
 		},
 		{
-			message:         "invalid expire-after",
-			firstAdded:      firstAdded,
-			lastAdded:       lastAdded.Add(4 * time.Second),
-			expireAfter:     "24d",
-			repeatAfter:     defaultShowAfter,
-			wantExpireAfter: defaultExpireAfter,
-			wantShowAfter:   defaultShowAfter,
+			message:            "invalid expire-after",
+			firstAdded:         firstAdded,
+			lastAdded:          lastAdded.Add(4 * time.Second),
+			expireAfter:        "24d",
+			repeatAfter:        defaultShowAgainAfter,
+			wantExpireAfter:    defaultExpireAfter,
+			wantShowAgainAfter: defaultShowAgainAfter,
 		},
 		{
-			message:         "invalid repeat-after",
-			firstAdded:      firstAdded,
-			lastAdded:       lastAdded.Add(5 * time.Second),
-			expireAfter:     defaultExpireAfter,
-			repeatAfter:     "24d",
-			wantExpireAfter: defaultExpireAfter,
-			wantShowAfter:   defaultShowAfter,
+			message:            "invalid repeat-after",
+			firstAdded:         firstAdded,
+			lastAdded:          lastAdded.Add(5 * time.Second),
+			expireAfter:        defaultExpireAfter,
+			repeatAfter:        "24d",
+			wantExpireAfter:    defaultExpireAfter,
+			wantShowAgainAfter: defaultShowAgainAfter,
 		},
 		{
 			message:         "zero repeat-after",
@@ -766,11 +766,11 @@ func (stateSuite) TestMigrateWarnings(c *check.C) {
 		seenLastRepeated[notice.LastRepeated()] = notice.Key()
 		c.Check(noticeToMap(c, notice)["expire-after"], check.Equals, exp.wantExpireAfter)
 
-		if exp.wantShowAfter == "" {
-			_, ok := notice.LastData()["show-after"]
+		if exp.wantShowAgainAfter == "" {
+			_, ok := notice.LastData()["show-again-after"]
 			c.Check(ok, check.Equals, false)
 		} else {
-			c.Check(notice.LastData()["show-after"], check.Equals, exp.wantShowAfter)
+			c.Check(notice.LastData()["show-again-after"], check.Equals, exp.wantShowAgainAfter)
 		}
 
 		if exp.lastShown == nil {
@@ -795,7 +795,7 @@ func (stateSuite) TestMigrateWarningsSkips(c *check.C) {
 	firstAdded := now.Add(-10 * time.Minute)
 	lastAdded := now.Add(-5 * time.Minute)
 	defaultExpireAfter := state.DefaultWarningExpireAfter.String()
-	defaultShowAfter := state.DefaultWarningShowAfter.String()
+	defaultShowAgainAfter := state.DefaultWarningShowAgainAfter.String()
 
 	cases := []migrateWarningCase{
 		{
@@ -803,7 +803,7 @@ func (stateSuite) TestMigrateWarningsSkips(c *check.C) {
 			firstAdded:  firstAdded,
 			lastAdded:   lastAdded,
 			expireAfter: defaultExpireAfter,
-			repeatAfter: defaultShowAfter,
+			repeatAfter: defaultShowAgainAfter,
 			skipped:     true,
 			skipLog:     `warning skipped in migration: cannot add warning notice with invalid key " "`,
 		},
@@ -812,7 +812,7 @@ func (stateSuite) TestMigrateWarningsSkips(c *check.C) {
 			firstAdded:  firstAdded,
 			lastAdded:   lastAdded,
 			expireAfter: defaultExpireAfter,
-			repeatAfter: defaultShowAfter,
+			repeatAfter: defaultShowAgainAfter,
 			skipped:     true,
 			skipLog:     `warning skipped in migration: cannot add warning notice with invalid key ""`,
 		},
@@ -820,7 +820,7 @@ func (stateSuite) TestMigrateWarningsSkips(c *check.C) {
 			message:     "no first-added",
 			lastAdded:   lastAdded,
 			expireAfter: defaultExpireAfter,
-			repeatAfter: defaultShowAfter,
+			repeatAfter: defaultShowAgainAfter,
 			skipped:     true,
 			skipLog:     "warning skipped in migration: empty first-added",
 		},
@@ -828,7 +828,7 @@ func (stateSuite) TestMigrateWarningsSkips(c *check.C) {
 			message:     "no last-added",
 			firstAdded:  firstAdded,
 			expireAfter: defaultExpireAfter,
-			repeatAfter: defaultShowAfter,
+			repeatAfter: defaultShowAgainAfter,
 			skipped:     true,
 			skipLog:     "warning skipped in migration: empty last-added",
 		},
@@ -837,7 +837,7 @@ func (stateSuite) TestMigrateWarningsSkips(c *check.C) {
 			firstAdded:  firstAdded,
 			lastAdded:   now.Add(-2 * time.Hour),
 			expireAfter: time.Hour.String(),
-			repeatAfter: defaultShowAfter,
+			repeatAfter: defaultShowAgainAfter,
 			skipped:     true,
 		},
 	}
@@ -937,8 +937,8 @@ func (stateSuite) TestMigrateWarningsExistingWarningNotice(c *check.C) {
 		"occurrences":    1,
 		"expire-after":   defaultExpireAfter,
 		"last-data": map[string]string{
-			"show-after": "1h0m0s",
-			"last-shown": noticeShown.Format(time.RFC3339Nano),
+			"show-again-after": "1h0m0s",
+			"last-shown":       noticeShown.Format(time.RFC3339Nano),
 		},
 	}
 	warnings := []oldWarningJSON{{
@@ -966,7 +966,7 @@ func (stateSuite) TestMigrateWarningsExistingWarningNotice(c *check.C) {
 	c.Check(notice.LastRepeated().Equal(now), check.Equals, true)
 	c.Check(notice.LastRepeated().After(noticeLast), check.Equals, true)
 	c.Check(noticeToMap(c, notice)["occurrences"], check.Equals, 2.0)
-	c.Check(notice.LastData()["show-after"], check.Equals, "2h0m0s")
+	c.Check(notice.LastData()["show-again-after"], check.Equals, "2h0m0s")
 	c.Check(notice.LastData()["last-shown"], check.Equals, warningShown.Format(time.RFC3339Nano))
 	c.Check(st.Notice("1"), check.Equals, notice)
 }
@@ -993,8 +993,8 @@ func (stateSuite) TestMigrateWarningsExistingWarningNoticePreservesLastShown(c *
 		"occurrences":    1,
 		"expire-after":   defaultExpireAfter,
 		"last-data": map[string]string{
-			"show-after": "1h0m0s",
-			"last-shown": noticeShown.Format(time.RFC3339Nano),
+			"show-again-after": "1h0m0s",
+			"last-shown":       noticeShown.Format(time.RFC3339Nano),
 		},
 	}
 	warnings := []oldWarningJSON{{
@@ -1019,7 +1019,7 @@ func (stateSuite) TestMigrateWarningsExistingWarningNoticePreservesLastShown(c *
 	c.Check(notice.NoticeLastOccurred().Equal(warningLast), check.Equals, true)
 	c.Check(notice.LastRepeated().Equal(now), check.Equals, true)
 	c.Check(noticeToMap(c, notice)["occurrences"], check.Equals, 2.0)
-	c.Check(notice.LastData()["show-after"], check.Equals, "2h0m0s")
+	c.Check(notice.LastData()["show-again-after"], check.Equals, "2h0m0s")
 	c.Check(notice.LastData()["last-shown"], check.Equals, noticeShown.Format(time.RFC3339Nano))
 }
 
@@ -1072,7 +1072,7 @@ func (stateSuite) TestMigrateWarningsCheckpoint(c *check.C) {
 		FirstAdded:  firstAdded,
 		LastAdded:   lastAdded,
 		ExpireAfter: state.DefaultWarningExpireAfter.String(),
-		RepeatAfter: state.DefaultWarningShowAfter.String(),
+		RepeatAfter: state.DefaultWarningShowAgainAfter.String(),
 	}}
 
 	backend := &fakeStateBackend{}
@@ -1108,7 +1108,7 @@ func (stateSuite) TestMigrateWarningsStateReadableByOldVersion(c *check.C) {
 		FirstAdded:  firstAdded,
 		LastAdded:   lastAdded,
 		ExpireAfter: state.DefaultWarningExpireAfter.String(),
-		RepeatAfter: state.DefaultWarningShowAfter.String(),
+		RepeatAfter: state.DefaultWarningShowAgainAfter.String(),
 	}}
 
 	st, err := state.ReadState(nil, bytes.NewReader(migrateWarningsState(c, warnings, []any{}, 0, time.Time{})))
@@ -1261,10 +1261,10 @@ func (stateSuite) TestMigrateWarningsPendingAndOkay(c *check.C) {
 	all := st.AllWarnings()
 	c.Assert(all, check.HasLen, 3)
 	for _, w := range all {
-		c.Check(w.BackingNotice().LastData()["show-after"], check.Equals, showAgainAfter)
+		c.Check(w.BackingNotice().LastData()["show-again-after"], check.Equals, showAgainAfter)
 	}
 
-	// "shown recently" is still within its show-after interval.
+	// "shown recently" is still within its show-again-after interval.
 	pending, ts := st.PendingWarnings()
 	c.Assert(pending, check.HasLen, 2)
 	c.Check(pending[0].String(), check.Equals, "never shown")
@@ -1284,7 +1284,7 @@ func (stateSuite) TestMigrateWarningsPendingAndOkay(c *check.C) {
 	c.Check(pending, check.HasLen, 0)
 
 	// OkayWarnings updated last-shown for the warnings it showed, leaving
-	// the already recently-shown warning and show-after data untouched.
+	// the already recently-shown warning and show-again-after data untouched.
 	all = st.AllWarnings()
 	c.Assert(all, check.HasLen, 3)
 	shown, err := all[0].LastShown()
@@ -1298,7 +1298,7 @@ func (stateSuite) TestMigrateWarningsPendingAndOkay(c *check.C) {
 	c.Check(shown.Equal(ts), check.Equals, true)
 }
 
-func (stateSuite) TestMigrateWarningsPendingAfterShowAfter(c *check.C) {
+func (stateSuite) TestMigrateWarningsPendingAfterShowAgainAfter(c *check.C) {
 	now := time.Now().UTC().Truncate(time.Second)
 	restore := state.MockTime(now)
 	defer restore()
@@ -1319,13 +1319,13 @@ func (stateSuite) TestMigrateWarningsPendingAfterShowAfter(c *check.C) {
 	st.Lock()
 	defer st.Unlock()
 
-	// The warning was shown less than show-after ago, so it is not pending.
+	// The warning was shown less than show-again-after ago, so it is not pending.
 	pending, _ := st.PendingWarnings()
 	c.Check(pending, check.HasLen, 0)
 	n, _ := st.WarningsSummary()
 	c.Check(n, check.Equals, 0)
 
-	// Advance the clock past last-shown + show-after.
+	// Advance the clock past last-shown + show-again-after.
 	restoreLater := state.MockTime(lastShown.Add(showAgainAfter + time.Second))
 	defer restoreLater()
 
@@ -1338,13 +1338,13 @@ func (stateSuite) TestMigrateWarningsPendingAfterShowAfter(c *check.C) {
 	pending, _ = st.PendingWarnings()
 	c.Check(pending, check.HasLen, 0)
 
-	// The warning was marked as shown and show-after was preserved.
+	// The warning was marked as shown and show-again-after was preserved.
 	ws := st.AllWarnings()
 	c.Assert(ws, check.HasLen, 1)
 	shown, err := ws[0].LastShown()
 	c.Assert(err, check.IsNil)
 	c.Check(shown.Equal(ts), check.Equals, true)
-	c.Check(ws[0].BackingNotice().LastData()["show-after"], check.Equals, showAgainAfter.String())
+	c.Check(ws[0].BackingNotice().LastData()["show-again-after"], check.Equals, showAgainAfter.String())
 }
 
 func (stateSuite) TestMigrateWarningsOkayCheckpoint(c *check.C) {
