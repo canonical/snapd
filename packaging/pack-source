@@ -103,11 +103,16 @@ mv data/info "$gendir/data/info"
 mv cmd/VERSION "$gendir/cmd/VERSION"
 mv snapdtool/version_generated.go "$gendir/snapdtool/version_generated.go"
 
+# Tarballs are created with root ownership for uniformity across build
+# environments (git archive already emits uid/gid 0) and because the ustar
+# format cannot encode uids larger than 2097151, which some SSO systems use.
+
 # append_generated appends the three generated files from gendir into the
 # uncompressed tar archive at the given path, under the snapd-$version/ prefix.
 append_generated() {
 	local tarfile="$1"
 	tar --append \
+		--numeric-owner --owner=0 --group=0 \
 		--file="$tarfile" \
 		--directory="$gendir" \
 		--transform "s|^\./|snapd-$version/|" \
@@ -126,6 +131,7 @@ if [ "$single" -eq 0 ]; then
 	# script is invoked). Exclude c-vendor/README and c-vendor/vendor.sh as they
 	# are git-tracked and already included in the no-vendor tarball.
 	tar -cJf "$outdir/snapd_${version}.only-vendor.tar.xz" \
+		--numeric-owner --owner=0 --group=0 \
 		--transform "s|^|snapd-$version/|" \
 		--exclude='c-vendor/README' \
 		--exclude='c-vendor/vendor.sh' \
@@ -139,6 +145,7 @@ if [ "$single" -eq 0 ]; then
 	# c-vendor/vendor.sh are already in the git archive, excluding them
 	# from tar --append avoids duplicate entries in the final tarball.
 	tar --append \
+		--numeric-owner --owner=0 --group=0 \
 		--file="$tmptar" \
 		--transform "s|^|snapd-$version/|" \
 		--exclude='c-vendor/README' \
@@ -151,6 +158,7 @@ else
 	tmptar="$tmpdir/vendor.tar"
 	git archive HEAD --prefix="snapd-$version/" --format=tar >"$tmptar"
 	tar --append \
+		--numeric-owner --owner=0 --group=0 \
 		--file="$tmptar" \
 		--transform "s|^|snapd-$version/|" \
 		--exclude='c-vendor/README' \
