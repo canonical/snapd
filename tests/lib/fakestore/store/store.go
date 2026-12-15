@@ -66,6 +66,15 @@ func hexify(in string) string {
 type snapCachedInfo struct {
 	info *snap.Info
 	err  error
+
+	// digest caching: hashing large snaps with SHA3-384 on every store
+	// request is expensive (blob dirs of nested tests hold several
+	// hundred MB of snaps), so the digest is recomputed only when the
+	// file changes; modTime and size describe the hashed file.
+	digest    string
+	size      uint64
+	modTime   time.Time
+	digestErr error
 }
 
 // Store is our snappy software store implementation
@@ -283,10 +292,23 @@ func (s *Store) snapEssentialInfo(fn, snapID string, bs asserts.Backstore) (*ess
 		return nil, fmt.Errorf("cannot get info for: %v: %v", fn, cached.err)
 	}
 
-	snapDigest, size, err := asserts.SnapFileSHA3_384(fn)
+	st, err := os.Stat(fn)
 	if err != nil {
-		return nil, fmt.Errorf("cannot get digest for: %v: %v", fn, err)
+		return nil, fmt.Errorf("cannot stat: %v: %v", fn, err)
 	}
+	if cached.digest == "" || cached.digestErr != nil || uint64(st.Size()) != cached.size || !st.ModTime().Equal(cached.modTime) {
+		digest, size, err := asserts.SnapFileSHA3_384(fn)
+		cached.digest, cached.size, cached.digestErr = digest, size, err
+		if err == nil {
+			cached.modTime = st.ModTime()
+		}
+		s.snapsCache[fn] = cached
+	}
+	if cached.digestErr != nil {
+		return nil, fmt.Errorf("cannot get digest for: %v: %v", fn, cached.digestErr)
+	}
+
+	snapDigest, size := cached.digest, cached.size
 
 	snapRev, devAcct, err := findSnapRevision(snapDigest, bs)
 	if err != nil && !errors.Is(err, &asserts.NotFoundError{}) {
