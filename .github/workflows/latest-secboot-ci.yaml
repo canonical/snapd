@@ -50,26 +50,6 @@ jobs:
             exit 1
           fi
 
-  snap-toolchains:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      toolchains: ${{ steps.resolve.outputs.toolchains }}
-    steps:
-      - name: Resolve snap build toolchains
-        id: resolve
-        env:
-          BASE_REF: ${{ github.base_ref }}
-          REF: ${{ github.ref }}
-        run: |
-          if [[ "$BASE_REF" == fips || "$REF" == refs/heads/fips ]]; then
-            echo 'toolchains=["FIPS"]' >> "$GITHUB_OUTPUT"
-          else
-            echo 'toolchains=["default","FIPS"]' >> "$GITHUB_OUTPUT"
-          fi
-
   cache-build-deps:
     runs-on: ubuntu-latest
     permissions:
@@ -104,9 +84,26 @@ jobs:
       contents: read
       packages: read
       actions: read
+    with:
+      # Arch is package-arch below. A failed-job re-run of Arch must not
+      # repeat the nested tests, which do not install that package.
+      include-arch: false
+
+  package-arch:
+    name: Package arch-linux-64
+    needs: [package-builds]
+    # A failed Ubuntu deb must not skip Arch. Arch still does not gate the
+    # nested jobs, so re-running this job leaves those jobs alone.
+    if: always() && !cancelled() && needs.package-builds.result != 'cancelled'
+    uses: ./.github/workflows/arch-builds.yaml
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+    with:
+      runs-on: '["ubuntu-latest"]'
 
   snap-builds:
-    needs: [snap-toolchains]
     uses: ./.github/workflows/snap-builds.yaml
     permissions:
       contents: read
@@ -114,7 +111,7 @@ jobs:
       actions: read
     with:
       runs-on: ${{ matrix.runs-on }}
-      toolchain: ${{ matrix.toolchain }}
+      toolchain: default
       variant: ${{ matrix.variant }}
     strategy:
       fail-fast: false
@@ -122,15 +119,31 @@ jobs:
         runs-on:
           - '["ubuntu-26.04"]'
           - ${{ github.event.repository.private && '["self-hosted", "Linux", "resolute", "ARM64", "large"]' || '["ubuntu-26.04-arm"]' }}
-        toolchain: ${{ fromJSON(needs.snap-toolchains.outputs.toolchains) }}
         variant:
           - pristine
           - test
         exclude:
           - runs-on: ${{ github.event.repository.private && '["self-hosted", "Linux", "resolute", "ARM64", "large"]' || '["ubuntu-26.04-arm"]' }}
-            toolchain: FIPS
-          - runs-on: ${{ github.event.repository.private && '["self-hosted", "Linux", "resolute", "ARM64", "large"]' || '["ubuntu-26.04-arm"]' }}
             variant: pristine
+
+  # FIPS snaps are not installed by the nested jobs. Keeping them out of
+  # snap-builds means a failed-job re-run does not repeat those jobs.
+  snap-builds-fips:
+    uses: ./.github/workflows/snap-builds.yaml
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+    with:
+      runs-on: '["ubuntu-26.04"]'
+      toolchain: FIPS
+      variant: ${{ matrix.variant }}
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - pristine
+          - test
 
   unit-tests:
     uses: ./.github/workflows/unit-tests.yaml
@@ -160,9 +173,9 @@ jobs:
           - { go-build-tags: "", label: secboot }
           - { go-build-tags: nosecboot, label: nosecboot }
 
-  # Nested jobs install the Ubuntu debs and the default test snaps. A failed
-  # Arch or FIPS package must not skip those jobs when the artifacts they
-  # download are already uploaded.
+  # Nested jobs install the Ubuntu debs and the default test snaps. Arch and
+  # FIPS builds are separate jobs, so a failure there does not skip or re-run
+  # these jobs.
   required-build-artifacts:
     needs: [package-builds, snap-builds]
     if: always() && !cancelled() && needs.package-builds.result != 'cancelled' && needs.snap-builds.result != 'cancelled'
@@ -255,7 +268,7 @@ jobs:
             tasks: tests/nested/manual/optee-fde
 
   report:
-    needs: [package-builds, snap-builds, unit-tests, spread-nested-encryption]
+    needs: [package-builds, package-arch, snap-builds, snap-builds-fips, unit-tests, spread-nested-encryption]
     if: always()
     runs-on: ubuntu-latest
     permissions:

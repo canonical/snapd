@@ -455,8 +455,9 @@ def notify_allowed(env, current, jobs=None):
 def rerun_wanted(jobs):
     """Another attempt can still change a nested, unit, or required build result.
 
-    A failed Arch or FIPS package does not, once the Ubuntu debs and the
-    default test snaps exist. Re-running then would repeat the nested jobs.
+    Arch and the FIPS snaps are separate jobs, and the nested tests do not
+    depend on them. A failure there is final: re-running it does not change
+    the nested result.
     """
     required_packages = (
         "ubuntu-26.04-64",
