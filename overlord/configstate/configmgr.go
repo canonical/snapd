@@ -52,12 +52,10 @@ func Init(st *state.State, hookManager *hookstate.HookManager) error {
 	tr := config.NewTransaction(st)
 
 	rt := configcore.NewRunTransaction(tr, nil)
-
+	// Preserve enabled disk space checks before removing the legacy flags.
 	if err := configcore.MigrateDiskSpaceReservation(rt); err != nil {
 		return err
 	}
-
-	// if the migration is going to run, we should mark it as done in the state
 	reservationWritten := strutil.ListContains(rt.Changes(), "core.disk-reservation.size")
 
 	// ensure that graduated features are cleared from the state
