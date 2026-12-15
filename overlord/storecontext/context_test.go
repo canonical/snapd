@@ -234,17 +234,24 @@ func (s *storeCtxSuite) TestDeltaFormats(c *C) {
 
 	formats := storeCtx.DeltaFormats()
 	c.Check(formats, DeepEquals, []string{"xdelta3"})
-	for _, want := range [][]string{{"snap-1-1-xdelta3"}, {"xdelta3", "snap-1-1-xdelta3"}, {"xdelta3"}} {
+	for _, tc := range []struct {
+		value string
+		want  []string
+	}{
+		{"snap-1-1-xdelta3", []string{"snap-1-1-xdelta3"}},
+		{"xdelta3,snap-1-1-xdelta3", []string{"xdelta3", "snap-1-1-xdelta3"}},
+		{"xdelta3", []string{"xdelta3"}},
+	} {
 		s.state.Lock()
 		tr := config.NewTransaction(s.state)
-		c.Assert(tr.Set("core", "refresh.delta-formats", want), IsNil)
+		c.Assert(tr.Set("core", "refresh.delta-formats", tc.value), IsNil)
 		// Request-time behavior must not consult the legacy flag.
 		c.Assert(tr.Set("core", "experimental.snap-delta-format", true), IsNil)
 		tr.Commit()
 		s.state.Unlock()
 
 		formats := storeCtx.DeltaFormats()
-		c.Check(formats, DeepEquals, want)
+		c.Check(formats, DeepEquals, tc.want)
 	}
 
 	for _, invalid := range []any{"invalid", []string{"bogus"}} {
@@ -292,7 +299,7 @@ func (s *storeCtxSuite) TestDeltaFormatsStoreRequests(c *C) {
 	cfg.Authorizer = store.UserAuthorizer{}
 	sto := store.New(cfg, storecontext.New(s.state, &testBackend{nothing: true}))
 
-	for _, formats := range [][]string{{"xdelta3"}, {"snap-1-1-xdelta3"}, {"snap-1-1-xdelta3", "xdelta3"}, {"xdelta3", "snap-1-1-xdelta3"}} {
+	for _, formats := range []string{"xdelta3", "snap-1-1-xdelta3", "snap-1-1-xdelta3,xdelta3", "xdelta3,snap-1-1-xdelta3"} {
 		s.state.Lock()
 		tr := config.NewTransaction(s.state)
 		c.Assert(tr.Set("core", "refresh.delta-formats", formats), IsNil)
@@ -307,7 +314,7 @@ func (s *storeCtxSuite) TestDeltaFormatsStoreRequests(c *C) {
 			}}, nil, nil, nil)
 			c.Assert(err, IsNil)
 			c.Check(results, HasLen, 1)
-			c.Check(<-headers, Equals, strings.Join(formats, ","))
+			c.Check(<-headers, Equals, formats)
 		}
 	}
 

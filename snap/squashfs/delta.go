@@ -82,7 +82,7 @@ const (
 )
 
 // Xdelta3Format is the store identifier of the original delta format, a
-// plain xdelta3 diff on the compressed snaps. Applying it has modest memory
+// plain xdelta3 diff on the compressed snaps. Applying it has smaller memory
 // requirements compared to newer formats, so it is the preferred fallback
 // on memory-constrained systems.
 const Xdelta3Format = xdelta3Format

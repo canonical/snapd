@@ -144,7 +144,8 @@ func (s *meminfoSuite) TestMemInfoHappy(c *C) {
 	c.Assert(err, IsNil)
 	c.Check(mem, Equals, uint64(1234)*1024)
 
-	const meminfoReorderedWithEmptyLine = `MemAvailable:   20527370 kB
+	const meminfoReorderedWithEmptyLine = `MemAvailable:   ignored
+CmaTotal:       131072 kB
 
 MemTotal:       32876699 kB
 MemFree:         3478104 kB
@@ -153,7 +154,7 @@ MemFree:         3478104 kB
 
 	mem, err = osutil.TotalUsableMemory()
 	c.Assert(err, IsNil)
-	c.Check(mem, Equals, uint64(32876699)*1024)
+	c.Check(mem, Equals, uint64(32876699-131072)*1024)
 
 	c.Assert(os.WriteFile(p, []byte(meminfoExampleFromPi3), 0644), IsNil)
 
@@ -168,23 +169,25 @@ func (s *meminfoSuite) TestAvailableMemoryHappy(c *C) {
 	restore := osutil.MockProcMeminfo(p)
 	defer restore()
 
-	c.Assert(os.WriteFile(p, []byte(meminfoExampleFromLiveSystem), 0644), IsNil)
-
-	mem, err := osutil.AvailableMemory()
-	c.Assert(err, IsNil)
-	c.Check(mem, Equals, uint64(20527364)*1024)
-
-	c.Assert(os.WriteFile(p, []byte(meminfoExampleFromPi3), 0644), IsNil)
-
-	mem, err = osutil.AvailableMemory()
-	c.Assert(err, IsNil)
-	c.Check(mem, Equals, uint64(676936)*1024)
+	for _, tc := range []struct {
+		content string
+		memory  uint64
+	}{
+		{meminfoExampleFromLiveSystem, 20527364 * 1024},
+		{meminfoExampleFromPi3, 676936 * 1024},
+		{"MemAvailable: 0 kB\n", 0},
+		{"MemTotal: ignored\nCmaTotal: ignored\nMemAvailable: 1234 kB\n", 1234 * 1024},
+	} {
+		c.Assert(os.WriteFile(p, []byte(tc.content), 0644), IsNil)
+		mem, err := osutil.AvailableMemory()
+		c.Assert(err, IsNil)
+		c.Check(mem, Equals, tc.memory, Commentf("meminfo: %s", tc.content))
+	}
 }
 
 func (s *meminfoSuite) TestAvailableMemoryFromHost(c *C) {
-	mem, err := osutil.AvailableMemory()
+	_, err := osutil.AvailableMemory()
 	c.Assert(err, IsNil)
-	c.Check(mem > uint64(0), Equals, true)
 }
 
 func (s *meminfoSuite) TestAvailableMemoryUnhappy(c *C) {

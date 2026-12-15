@@ -24,23 +24,15 @@ prepare: |
     cp /proc/meminfo meminfo.original
     cp meminfo.original meminfo
     mount --bind "$PWD/meminfo" /proc/meminfo
-    touch meminfo-mounted
+    tests.cleanup defer umount /proc/meminfo
 
     if [ "$(uname -m)" = aarch64 ]; then
         cp /proc/cpuinfo cpuinfo
         mount --bind "$PWD/cpuinfo" /proc/cpuinfo
-        touch cpuinfo-mounted
+        tests.cleanup defer umount /proc/cpuinfo
     fi
 
 restore: |
-    if [ -e cpuinfo-mounted ]; then
-        umount /proc/cpuinfo
-        rm cpuinfo-mounted
-    fi
-    if [ -e meminfo-mounted ]; then
-        umount /proc/meminfo
-        rm meminfo-mounted
-    fi
     rm -f meminfo meminfo.original cpuinfo refresh.log
     snap unset system refresh.delta-formats
 
