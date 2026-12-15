@@ -49,7 +49,7 @@ jobs:
 
       - name: Resolve Go snap channels
         id: resolve-go-channels
-        uses: ./.github/actions/resolve-go-channels
+        uses: $/.github/actions/resolve-go-channels
         with:
           include-snapd-build-go-channel: true
           include-snapd-build-fips-go-channel: true
@@ -94,7 +94,7 @@ jobs:
         path: ./cached-apt.tar
 
   package-builds:
-    uses: ./.github/workflows/package-builds.yaml
+    uses: $/.github/workflows/package-builds.yaml
     permissions:
       contents: read
       packages: read
@@ -110,7 +110,7 @@ jobs:
     # A failed Ubuntu deb must not skip Arch. Arch still does not gate the
     # nested jobs, so re-running this job leaves those jobs alone.
     if: always() && !cancelled() && needs.package-builds.result != 'cancelled'
-    uses: ./.github/workflows/arch-builds.yaml
+    uses: $/.github/workflows/arch-builds.yaml
     permissions:
       contents: read
       packages: read
@@ -119,7 +119,7 @@ jobs:
       runs-on: '["ubuntu-latest"]'
 
   snap-builds:
-    uses: ./.github/workflows/snap-builds.yaml
+    uses: $/.github/workflows/snap-builds.yaml
     permissions:
       contents: read
       packages: read
@@ -144,7 +144,7 @@ jobs:
   # FIPS snaps are not installed by the nested jobs. Keeping them out of
   # snap-builds means a failed-job re-run does not repeat those jobs.
   snap-builds-fips:
-    uses: ./.github/workflows/snap-builds.yaml
+    uses: $/.github/workflows/snap-builds.yaml
     permissions:
       contents: read
       packages: read
@@ -161,7 +161,7 @@ jobs:
           - test
 
   unit-tests:
-    uses: ./.github/workflows/unit-tests.yaml
+    uses: $/.github/workflows/unit-tests.yaml
     needs:
       - go-channels
       - cache-build-deps
@@ -229,7 +229,7 @@ jobs:
           exit "$missing"
 
   spread-nested-encryption:
-    uses: ./.github/workflows/spread-tests.yaml
+    uses: $/.github/workflows/spread-tests.yaml
     needs: [required-build-artifacts, unit-tests]
     permissions:
       contents: read

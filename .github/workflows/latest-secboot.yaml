@@ -84,7 +84,7 @@ jobs:
       # resolves secboot with that one toolchain.
       - name: Resolve the snapd build Go channel
         id: go-channel
-        uses: ./.github/actions/resolve-go-channels
+        uses: $/.github/actions/resolve-go-channels
         with:
           include-snapd-build-go-channel: true
 
