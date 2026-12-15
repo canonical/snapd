@@ -57,3 +57,6 @@ jobs:
       with:
         name: package-arch-linux-64
         path: /tmp/uploads
+        # A failed-job re-run of a dependency reruns this job and uploads
+        # this name again. Downloaders use the same name.
+        overwrite: true
