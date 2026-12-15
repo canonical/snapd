@@ -42,6 +42,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          # Read-only. Do not leave the workflow token in git config.
+          persist-credentials: false
 
       - name: Resolve Go snap channels
         id: resolve-go-channels
@@ -67,6 +70,9 @@ jobs:
     steps:
     - name: Checkout code
       uses: actions/checkout@v6
+      with:
+        # Read-only. Do not leave the workflow token in git config.
+        persist-credentials: false
 
     - name: Download Debian dependencies
       run: |
@@ -286,6 +292,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          # Read-only. Do not leave the workflow token in git config.
+          persist-credentials: false
 
       - name: Download spread results
         uses: actions/download-artifact@v8
