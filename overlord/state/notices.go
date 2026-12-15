@@ -546,6 +546,11 @@ func validateNoticeOptions(noticeType NoticeType, options *AddNoticeOptions) err
 				return fmt.Errorf("invalid last-shown time: %w", err)
 			}
 		}
+		if detailsLastChanged, ok := options.Data["details-last-changed"]; ok {
+			if _, err := time.Parse(time.RFC3339Nano, detailsLastChanged); err != nil {
+				return fmt.Errorf("invalid details-last-changed time: %w", err)
+			}
+		}
 		if options.ExpireAfter == 0 {
 			return fmt.Errorf("empty expire-after duration")
 		}

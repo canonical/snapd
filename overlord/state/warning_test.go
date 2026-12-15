@@ -133,14 +133,20 @@ func (s stateSuite) TestAddWarningWithDetail(c *check.C) {
 	st.Lock()
 	defer st.Unlock()
 
+	t0 := time.Now().UTC()
+	restore := state.MockNextNoticeTimestamp(t0)
 	opts := &state.AddWarningOptions{Details: detail}
 	st.AddWarning(key, opts)
+	restore()
 
 	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
 	c.Assert(notices, check.HasLen, 1)
 	n := noticeToMap(c, notices[0])
 	c.Check(n["key"], check.Equals, key)
-	c.Check(n["last-data"], check.DeepEquals, map[string]any{"details": detail})
+	c.Check(n["last-data"], check.DeepEquals, map[string]any{
+		"details":              detail,
+		"details-last-changed": t0.Format(time.RFC3339Nano),
+	})
 
 	ws := st.AllWarnings()
 	c.Check(ws, check.HasLen, 1)
@@ -164,6 +170,7 @@ func (stateSuite) TestAddWarningDetailChangeResetsLastShown(c *check.C) {
 	c.Assert(st.OkayWarnings(t), check.Equals, 1)
 
 	t1 := t0.Add(time.Hour)
+	defer state.MockTime(t1)()
 	restore = state.MockNextNoticeTimestamp(t1)
 	st.AddWarning(key, &state.AddWarningOptions{Details: "second detail", ShowAgainAfter: showAfter})
 	restore()
@@ -191,6 +198,7 @@ func (stateSuite) TestAddWarningDetailChangeResetsLastShown(c *check.C) {
 	c.Assert(notices, check.HasLen, 1)
 	c.Check(notices[0].Key(), check.Equals, key)
 	c.Check(notices[0].LastData()["details"], check.Equals, "second detail")
+	c.Check(notices[0].LastData()["details-last-changed"], check.Equals, t1.Format(time.RFC3339Nano))
 	_, hasLastShown := notices[0].LastData()["last-shown"]
 	c.Check(hasLastShown, check.Equals, false)
 }
@@ -222,13 +230,53 @@ func (stateSuite) TestAddWarningSameDetailPreservesLastShown(c *check.C) {
 	c.Check(ws[0].String(), check.Equals, key+": "+detail)
 	c.Check(ws[0].LastAdded().Equal(t1), check.Equals, true)
 
-	// Repeating the same details must keep the last-shown value.
+	// Repeating the same details must keep the last-shown value and details
+	// change timestamp.
 	lastShown, err := ws[0].LastShown()
 	c.Assert(err, check.IsNil)
 	c.Check(lastShown.Equal(t.UTC()), check.Equals, true)
+	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
+	c.Assert(notices, check.HasLen, 1)
+	c.Check(notices[0].LastData()["details-last-changed"], check.Equals, t0.Format(time.RFC3339Nano))
 
 	pending, _ := st.PendingWarnings()
 	c.Check(pending, check.HasLen, 0)
+}
+
+func (stateSuite) TestAddWarningPreservesDetailsLastChanged(c *check.C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	const key = "warning-with-detail"
+	const showAfter = 2 * time.Hour
+
+	t0 := time.Now().UTC()
+	restore := state.MockNextNoticeTimestamp(t0)
+	st.AddWarning(key, &state.AddWarningOptions{Details: "first detail", ShowAgainAfter: showAfter})
+	restore()
+
+	// Change the details and record when the change happened.
+	t1 := t0.Add(time.Minute)
+	defer state.MockTime(t1)()
+	restore = state.MockNextNoticeTimestamp(t1)
+	st.AddWarning(key, &state.AddWarningOptions{Details: "second detail", ShowAgainAfter: showAfter})
+	restore()
+
+	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
+	c.Assert(notices, check.HasLen, 1)
+	c.Check(notices[0].LastData()["details-last-changed"], check.Equals, t1.Format(time.RFC3339Nano))
+
+	// An identical re-add must keep the recorded details change time.
+	t2 := t1.Add(time.Minute)
+	defer state.MockTime(t2)()
+	restore = state.MockNextNoticeTimestamp(t2)
+	st.AddWarning(key, &state.AddWarningOptions{Details: "second detail", ShowAgainAfter: showAfter})
+	restore()
+
+	notices = st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
+	c.Assert(notices, check.HasLen, 1)
+	c.Check(notices[0].LastData()["details-last-changed"], check.Equals, t1.Format(time.RFC3339Nano))
 }
 
 func (stateSuite) TestAddWarningAddingDetailResetsLastShown(c *check.C) {
@@ -248,6 +296,7 @@ func (stateSuite) TestAddWarningAddingDetailResetsLastShown(c *check.C) {
 	c.Assert(st.OkayWarnings(t), check.Equals, 1)
 
 	t1 := t0.Add(time.Minute)
+	defer state.MockTime(t1)()
 	restore = state.MockNextNoticeTimestamp(t1)
 	st.AddWarning(key, &state.AddWarningOptions{Details: "new detail", ShowAgainAfter: showAfter})
 	restore()
@@ -261,13 +310,16 @@ func (stateSuite) TestAddWarningAddingDetailResetsLastShown(c *check.C) {
 	lastShown, err := ws[0].LastShown()
 	c.Assert(err, check.IsNil)
 	c.Check(lastShown.IsZero(), check.Equals, true)
+	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
+	c.Assert(notices, check.HasLen, 1)
+	c.Check(notices[0].LastData()["details-last-changed"], check.Equals, t1.Format(time.RFC3339Nano))
 
 	pending, _ := st.PendingWarnings()
 	c.Assert(pending, check.HasLen, 1)
 	c.Check(pending[0].String(), check.Equals, key+": new detail")
 }
 
-func (stateSuite) TestAddWarningRemovingDetailResetsLastShown(c *check.C) {
+func (stateSuite) TestOkayWarningsRejectsStaleAckAfterDetailChange(c *check.C) {
 	st := state.New(nil)
 	st.Lock()
 	defer st.Unlock()
@@ -277,35 +329,156 @@ func (stateSuite) TestAddWarningRemovingDetailResetsLastShown(c *check.C) {
 
 	t0 := time.Now().UTC()
 	restore := state.MockNextNoticeTimestamp(t0)
-	st.AddWarning(key, &state.AddWarningOptions{Details: "old detail", ShowAgainAfter: showAfter})
+	st.AddWarning(key, &state.AddWarningOptions{Details: "first detail", ShowAgainAfter: showAfter})
 	restore()
 
-	_, t := st.PendingWarnings()
-	c.Assert(st.OkayWarnings(t), check.Equals, 1)
-
-	t1 := t0.Add(time.Minute)
-	restore = state.MockNextNoticeTimestamp(t1)
-	st.AddWarning(key, &state.AddWarningOptions{ShowAgainAfter: showAfter})
-	restore()
-
-	ws := st.AllWarnings()
+	// The client reads the warning with the first details.
+	ws, readTime := st.PendingWarnings()
 	c.Assert(ws, check.HasLen, 1)
-	c.Check(ws[0].String(), check.Equals, key)
-	c.Check(ws[0].BackingNotice().Key(), check.Equals, key)
+	c.Check(ws[0].String(), check.Equals, key+": first detail")
 
-	// Going from details to no details is also a content change.
+	// The details change before the client acknowledges them.
+	t1 := readTime.Add(time.Hour)
+	defer state.MockTime(t1)()
+	restore = state.MockNextNoticeTimestamp(t1)
+	st.AddWarning(key, &state.AddWarningOptions{Details: "second detail", ShowAgainAfter: showAfter})
+	restore()
+
+	// The acknowledgement refers to content the client never saw, so it must
+	// not mark the warning as shown.
+	c.Check(st.OkayWarnings(readTime), check.Equals, 0)
+
+	ws = st.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	c.Check(ws[0].String(), check.Equals, key+": second detail")
+	// last-shown must stay empty.
 	lastShown, err := ws[0].LastShown()
 	c.Assert(err, check.IsNil)
 	c.Check(lastShown.IsZero(), check.Equals, true)
 
+	// The new details must still be pending.
+	pending, _ := st.PendingWarnings()
+	c.Assert(pending, check.HasLen, 1)
+	c.Check(pending[0].String(), check.Equals, key+": second detail")
+}
+
+func (stateSuite) TestOkayWarningsNotLostAfterDetailChange(c *check.C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	const key = "warning-with-detail"
+	const showAfter = 2 * time.Hour
+
+	t0 := time.Now().UTC()
+	restore := state.MockNextNoticeTimestamp(t0)
+	st.AddWarning(key, &state.AddWarningOptions{Details: "first detail", ShowAgainAfter: showAfter})
+	restore()
+
+	_, readTime := st.PendingWarnings()
+
+	// The details change after the first read.
+	t1 := readTime.Add(time.Hour)
+	defer state.MockTime(t1)()
+	restore = state.MockNextNoticeTimestamp(t1)
+	st.AddWarning(key, &state.AddWarningOptions{Details: "second detail", ShowAgainAfter: showAfter})
+	restore()
+
+	// A client that reads the changed warning can still acknowledge it: the
+	// acknowledgement must not be lost just because the details changed.
+	pending, ackTime := st.PendingWarnings()
+	c.Assert(pending, check.HasLen, 1)
+	c.Check(pending[0].String(), check.Equals, key+": second detail")
+	c.Assert(st.OkayWarnings(ackTime), check.Equals, 1)
+
+	pending, _ = st.PendingWarnings()
+	c.Check(pending, check.HasLen, 0)
+
+	ws := st.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	lastShown, err := ws[0].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(lastShown.Equal(ackTime.UTC()), check.Equals, true)
+}
+
+func (stateSuite) TestOkayWarningsDetailsChangedAfterCutoff(c *check.C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	const key = "cannot refresh due to running apps"
+	opts := func(details string) *state.AddWarningOptions {
+		return &state.AddWarningOptions{Details: details, ShowAgainAfter: 24 * time.Hour}
+	}
+
+	t0 := time.Date(2026, time.December, 14, 10, 0, 0, 0, time.UTC)
+	defer state.MockTime(t0)()
+
+	restore := state.MockNextNoticeTimestamp(t0)
+	st.AddWarning(key, opts("(a)"))
+	restore()
+
+	// "snap warnings" shows "(a)" and saves this cutoff
+	cutoff := t0.Add(time.Second)
+
+	// the details change after the user looked
+	t1 := t0.Add(time.Minute)
+	defer state.MockTime(t1)()
+	restore = state.MockNextNoticeTimestamp(t1)
+	st.AddWarning(key, opts("(a, b)"))
+	restore()
+
 	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
 	c.Assert(notices, check.HasLen, 1)
-	_, hasDetails := notices[0].LastData()["details"]
-	c.Check(hasDetails, check.Equals, false)
+	c.Check(notices[0].LastData()["details-last-changed"], check.Equals, t1.Format(time.RFC3339Nano))
+
+	// "snap okay" with the saved cutoff must not ack the unseen "(a, b)"
+	c.Check(st.OkayWarnings(cutoff), check.Equals, 0)
+	pending, _ := st.PendingWarnings()
+	c.Assert(pending, check.HasLen, 1)
+	c.Check(pending[0].String(), check.Equals, key+": (a, b)")
+
+	// but an identical re-add after the user looked must not block the ack
+	_, cutoff = st.PendingWarnings()
+
+	t2 := t1.Add(time.Minute)
+	defer state.MockTime(t2)()
+	restore = state.MockNextNoticeTimestamp(t2)
+	st.AddWarning(key, opts("(a, b)"))
+	restore()
+
+	notices = st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
+	c.Assert(notices, check.HasLen, 1)
+	c.Check(notices[0].LastData()["details-last-changed"], check.Equals, t1.Format(time.RFC3339Nano))
+
+	c.Check(st.OkayWarnings(cutoff), check.Equals, 1)
+}
+
+func (stateSuite) TestOkayWarningsRejectsCutoffBeforeDetailsWarningCreated(c *check.C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	const key = "warning-with-detail"
+	const showAfter = 2 * time.Hour
+
+	t0 := time.Now().UTC().Add(-time.Hour)
+	restore := state.MockNextNoticeTimestamp(t0.Add(time.Minute))
+	st.AddWarning(key, &state.AddWarningOptions{Details: "detail", ShowAgainAfter: showAfter})
+	restore()
+
+	// The cutoff predates the warning. The warning was created with its
+	// details, so no details-last-changed timestamp is recorded and the
+	// firstAdded fallback must reject the acknowledgement.
+	c.Check(st.OkayWarnings(t0), check.Equals, 0)
 
 	pending, _ := st.PendingWarnings()
 	c.Assert(pending, check.HasLen, 1)
-	c.Check(pending[0].String(), check.Equals, key)
+	c.Check(pending[0].String(), check.Equals, key+": detail")
+
+	lastShown, err := st.AllWarnings()[0].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(lastShown.IsZero(), check.Equals, true)
 }
 
 func (stateSuite) TestWarningEmptyDetailFallsBackToKey(c *check.C) {
@@ -314,7 +487,11 @@ func (stateSuite) TestWarningEmptyDetailFallsBackToKey(c *check.C) {
 	defer st.Unlock()
 
 	const key = "warning-without-detail"
+
+	t0 := time.Now().UTC()
+	restore := state.MockNextNoticeTimestamp(t0)
 	st.AddWarning(key, &state.AddWarningOptions{Details: ""})
+	restore()
 
 	ws := st.AllWarnings()
 	c.Assert(ws, check.HasLen, 1)
@@ -324,6 +501,30 @@ func (stateSuite) TestWarningEmptyDetailFallsBackToKey(c *check.C) {
 	c.Assert(notices, check.HasLen, 1)
 	_, hasDetails := notices[0].LastData()["details"]
 	c.Check(hasDetails, check.Equals, false)
+	_, hasDetailsLastChanged := notices[0].LastData()["details-last-changed"]
+	c.Check(hasDetailsLastChanged, check.Equals, false)
+
+	// Show the warning and repeat it with no details. The last-shown value must
+	// be preserved and no details-last-changed field should appear.
+	c.Assert(st.OkayWarnings(t0), check.Equals, 1)
+
+	t1 := t0.Add(time.Minute)
+	restore = state.MockNextNoticeTimestamp(t1)
+	st.AddWarning(key, &state.AddWarningOptions{Details: ""})
+	restore()
+
+	ws = st.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	lastShown, err := ws[0].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(lastShown.Equal(t0), check.Equals, true)
+
+	notices = st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
+	c.Assert(notices, check.HasLen, 1)
+	_, hasDetails = notices[0].LastData()["details"]
+	c.Check(hasDetails, check.Equals, false)
+	_, hasDetailsLastChanged = notices[0].LastData()["details-last-changed"]
+	c.Check(hasDetailsLastChanged, check.Equals, false)
 }
 
 func (stateSuite) TestEmptyStateWarnings(c *check.C) {
@@ -400,6 +601,73 @@ func (stateSuite) TestExpiredWarningLastShownNotPreserved(c *check.C) {
 	c.Check(lastShown2, check.Equals, t)
 }
 
+func (stateSuite) TestExpiredWarningWithDetailRecreated(c *check.C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	const key = "warning-with-detail"
+	const detail = "the same detail"
+	const showAfter = 24 * time.Hour
+
+	t0 := time.Now().UTC()
+	restore := state.MockTime(t0)
+	defer restore()
+
+	st.AddWarning(key, &state.AddWarningOptions{Details: detail, ShowAgainAfter: showAfter})
+
+	// Show the warning so the expired notice has a last-shown value that must
+	// not be preserved when it is recreated.
+	tOldShown := t0.Add(time.Minute)
+	c.Assert(st.OkayWarnings(tOldShown), check.Equals, 1)
+
+	oldWarnings := st.AllWarnings()
+	c.Assert(oldWarnings, check.HasLen, 1)
+	oldNotice := oldWarnings[0].BackingNotice()
+	oldID := oldNotice.ID()
+	c.Check(oldNotice.LastData()["details"], check.Equals, detail)
+	c.Check(oldNotice.LastData()["details-last-changed"], check.Equals, t0.Format(time.RFC3339Nano))
+	c.Check(oldNotice.LastData()["last-shown"], check.Equals, tOldShown.Format(time.RFC3339Nano))
+
+	// Advance past the warning's expiration and recreate it with the same
+	// details. Because the old notice expired, it is treated as a new notice
+	// rather than a repeat.
+	tNew := t0.Add(state.DefaultWarningExpireAfter + time.Hour)
+	restoreNewTime := state.MockTime(tNew)
+	defer restoreNewTime()
+
+	st.AddWarning(key, &state.AddWarningOptions{Details: detail, ShowAgainAfter: showAfter})
+
+	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
+	c.Assert(notices, check.HasLen, 1)
+	newNotice := notices[0]
+	c.Check(newNotice.ID(), check.Not(check.Equals), oldID)
+	c.Check(newNotice.LastData()["details"], check.Equals, detail)
+	c.Check(newNotice.LastData()["details-last-changed"], check.Equals, tNew.Format(time.RFC3339Nano))
+	c.Check(newNotice.LastData()["details-last-changed"], check.Not(check.Equals), t0.Format(time.RFC3339Nano))
+	_, hasLastShown := newNotice.LastData()["last-shown"]
+	c.Check(hasLastShown, check.Equals, false)
+
+	// ShowAgainAfter must use the new details timestamp: a cutoff predating the
+	// recreation cannot acknowledge it.
+	staleCutoff := tNew.Add(-time.Nanosecond)
+	c.Check(st.OkayWarnings(staleCutoff), check.Equals, 0)
+	pending, _ := st.PendingWarnings()
+	c.Assert(pending, check.HasLen, 1)
+	c.Check(pending[0].String(), check.Equals, key+": "+detail)
+
+	// A cutoff at the new occurrence time can acknowledge it.
+	c.Check(st.OkayWarnings(tNew), check.Equals, 1)
+	ws := st.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	lastShown, err := ws[0].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(lastShown.Equal(tNew), check.Equals, true)
+
+	pending, _ = st.PendingWarnings()
+	c.Check(pending, check.HasLen, 0)
+}
+
 func (stateSuite) TestOldRepeatedWarning(c *check.C) {
 	now := time.Now()
 	oldTime := now.UTC().Add(-2 * state.DefaultWarningExpireAfter)
@@ -445,9 +713,20 @@ func (stateSuite) TestWarningWithDetailCheckpointData(c *check.C) {
 
 	const key = "warning-with-detail"
 	const detail = "this warning contains details"
+	const unshownKey = "warning-with-detail-unshown"
+	const unshownDetail = "this warning was never shown"
+
+	t0 := time.Now().UTC()
+	restore := state.MockNextNoticeTimestamp(t0)
 	st.AddWarning(key, &state.AddWarningOptions{Details: detail, ShowAgainAfter: 2 * time.Hour})
+	restore()
 	_, t := st.PendingWarnings()
 	c.Assert(st.OkayWarnings(t), check.Equals, 1)
+
+	t1 := t0.Add(time.Hour)
+	restore = state.MockNextNoticeTimestamp(t1)
+	st.AddWarning(unshownKey, &state.AddWarningOptions{Details: unshownDetail, ShowAgainAfter: 2 * time.Hour})
+	restore()
 	st.Unlock()
 
 	st2, err := state.ReadState(nil, bytes.NewReader(b.checkpoints[0]))
@@ -456,16 +735,37 @@ func (stateSuite) TestWarningWithDetailCheckpointData(c *check.C) {
 	defer st2.Unlock()
 
 	notices := st2.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
-	c.Assert(notices, check.HasLen, 1)
+	c.Assert(notices, check.HasLen, 2)
 	c.Check(notices[0].Key(), check.Equals, key)
 	c.Check(notices[0].LastData()["details"], check.Equals, detail)
+	c.Check(notices[0].LastData()["details-last-changed"], check.Equals, t0.Format(time.RFC3339Nano))
+	c.Check(notices[1].Key(), check.Equals, unshownKey)
+	c.Check(notices[1].LastData()["details"], check.Equals, unshownDetail)
+	c.Check(notices[1].LastData()["details-last-changed"], check.Equals, t1.Format(time.RFC3339Nano))
+	_, hasLastShown := notices[1].LastData()["last-shown"]
+	c.Check(hasLastShown, check.Equals, false)
 
 	ws := st2.AllWarnings()
-	c.Assert(ws, check.HasLen, 1)
+	c.Assert(ws, check.HasLen, 2)
 	c.Check(ws[0].String(), check.Equals, key+": "+detail)
+	c.Check(ws[1].String(), check.Equals, unshownKey+": "+unshownDetail)
 	lastShown, err := ws[0].LastShown()
 	c.Assert(err, check.IsNil)
 	c.Check(lastShown.Equal(t.UTC()), check.Equals, true)
+
+	// The persisted details-last-changed timestamp must still reject a cutoff
+	// predating the details and accept one at the details timestamp or later.
+	staleCutoff := t1.Add(-time.Nanosecond)
+	c.Check(ws[1].ShowAgainAfter(staleCutoff), check.Equals, false)
+	c.Check(ws[1].ShowAgainAfter(t1), check.Equals, true)
+	c.Check(st2.OkayWarnings(staleCutoff), check.Equals, 0)
+	c.Check(st2.OkayWarnings(t1), check.Equals, 1)
+
+	ws = st2.AllWarnings()
+	c.Assert(ws, check.HasLen, 2)
+	lastShown, err = ws[1].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(lastShown.Equal(t1), check.Equals, true)
 }
 
 func (stateSuite) TestWarningsSummaryReturnsLastLastAdded(c *check.C) {

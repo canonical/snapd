@@ -371,7 +371,10 @@ func (s *noticesSuite) TestUnflattenNoticesSkips(c *C) {
 			 "last-data": {"show-again-after": "16h", "last-shown": %[1]q}},
 			{"id": "8", "type": "warning", "key": "expired-notice", "last-repeated": %[1]q,
 			 "first-occurred": %[1]q, "last-occurred": %[1]q, "expire-after": "9h0m0s",
-			 "last-data": {"show-again-after": "16h", "last-shown": %[1]q}}
+			 "last-data": {"show-again-after": "16h", "last-shown": %[1]q}},
+			{"id": "9", "type": "warning", "key": "bad-details-last-changed", "last-repeated": %[1]q,
+			 "first-occurred": %[1]q, "last-occurred": %[1]q, "expire-after": "672h0m0s",
+			 "last-data": {"details": "detail", "details-last-changed": "0"}}
 		],
 		"last-change-id": 0, "last-task-id": 0, "last-lane-id": 0, "last-notice-id": 0
 	}`, ts)
@@ -396,6 +399,7 @@ func (s *noticesSuite) TestUnflattenNoticesSkips(c *C) {
 	c.Check(logs, Matches, `(?s).*Notice 5 \(public:warning:bad-last-shown\) skipped due to invalid option: invalid last-shown time.*`)
 	c.Check(logs, Matches, `(?s).*Notice 6 \(public:warning:bad-show-again-after\) skipped due to invalid option: invalid show-again-after duration.*`)
 	c.Check(logs, Matches, `(?s).*Notice 7 \(public:warning:no-expire-after\) skipped due to invalid option: empty expire-after duration.*`)
+	c.Check(logs, Matches, `(?s).*Notice 9 \(public:warning:bad-details-last-changed\) skipped due to invalid option: invalid details-last-changed time.*`)
 }
 
 func (s *noticesSuite) TestString(c *C) {
@@ -1346,12 +1350,21 @@ func (s *noticesSuite) TestValidateNotice(c *C) {
 	c.Check(err, ErrorMatches, "cannot add warning notice with invalid last-shown time: .* cannot parse .*")
 
 	err = state.ValidateNotice(state.WarningNotice, "danger", &state.AddNoticeOptions{
+		Data: map[string]string{"details-last-changed": "2000"},
+	})
+	c.Check(err, ErrorMatches, "cannot add warning notice with invalid details-last-changed time: .* cannot parse .*")
+
+	err = state.ValidateNotice(state.WarningNotice, "danger", &state.AddNoticeOptions{
 		ExpireAfter: 0,
 	})
 	c.Check(err, ErrorMatches, "cannot add warning notice with empty expire-after duration")
 
 	err = state.ValidateNotice(state.WarningNotice, "danger", &state.AddNoticeOptions{
-		Data:        map[string]string{"last-shown": "2000-01-01T15:00:00Z", "show-again-after": "1h"},
+		Data: map[string]string{
+			"last-shown":           "2000-01-01T15:00:00Z",
+			"show-again-after":     "1h",
+			"details-last-changed": "2000-01-01T15:00:00Z",
+		},
 		ExpireAfter: time.Hour,
 	})
 	c.Check(err, IsNil)

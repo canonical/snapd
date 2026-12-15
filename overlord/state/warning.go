@@ -208,6 +208,20 @@ func (w *Warning) lastShown() (time.Time, error) {
 	return t, nil
 }
 
+// detailsLastChanged returns the time the current details were established.
+func (w *Warning) detailsLastChanged() (time.Time, error) {
+	var t time.Time
+	lastChangedStr, ok := w.notice.lastData["details-last-changed"]
+	if !ok || lastChangedStr == "" {
+		return t, nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, lastChangedStr)
+	if err != nil {
+		return t, fmt.Errorf("cannot parse details-last-changed timestamp from string: %w", err)
+	}
+	return t, nil
+}
+
 func (w *Warning) expireAfter() time.Duration {
 	return w.notice.expireAfter
 }
@@ -219,7 +233,16 @@ func (w *Warning) Expired(now time.Time) bool {
 func (w *Warning) ShowAgainAfter(t time.Time) bool {
 	lastShown, err := w.lastShown()
 	if err != nil || lastShown.IsZero() {
-		// warning was never shown before; was it added after the cutoff?
+		// The warning has never been shown, or its last-shown value was
+		// cleared because its details changed. Use the time the current
+		// details were established so that an acknowledgement predating
+		// a details change does not cover the new details.
+		changed, err := w.detailsLastChanged()
+		if err == nil && !changed.IsZero() {
+			return !changed.After(t)
+		}
+		// No details change has been recorded (or the recorded timestamp is
+		// malformed); fall back to when the warning was first added.
 		return !w.firstAdded().After(t)
 	}
 	// Treat invalid "show-again-after" as the same as showAgainAfter of 0
@@ -265,6 +288,9 @@ type AddWarningOptions struct {
 	// Details gives a more detailed message which will be shown suffixed after
 	// the more generic warning message which can be common across warnings of a
 	// given type.
+	//
+	// Callers are expected to replace Details with another non-empty value when
+	// updating it. Clearing Details after it has been set is not supported.
 	Details string
 }
 
@@ -285,8 +311,18 @@ func (s *State) AddWarning(message string, options *AddWarningOptions) {
 	s.noticesMu.Lock()
 	defer s.noticesMu.Unlock()
 
+	sameDetails := func(oldData map[string]string) bool {
+		return oldData["details"] == options.Details
+	}
+
 	addNoticeOptions := &AddNoticeOptions{
 		Data: map[string]string{},
+		// Preserve last-shown and details-last-changed if the
+		// detail field has not changed.
+		PreserveDataKeysIf: map[string]func(map[string]string) bool{
+			"last-shown":           sameDetails,
+			"details-last-changed": sameDetails,
+		},
 		// Always repeat warning notices. The ShowAgainAfter field in the warning
 		// options is really about when a warning should be re-shown to a user,
 		// and is unrelated to notice RepeatAfter. We always want to repeat the
@@ -294,19 +330,6 @@ func (s *State) AddWarning(message string, options *AddWarningOptions) {
 		RepeatAfter: 0,
 		ExpireAfter: defaultWarningExpireAfter,
 	}
-	preserveLastShown := true
-	if existing, ok := s.notices[warningNoticeKey(message)]; ok {
-		if existing.lastData["details"] != options.Details {
-			preserveLastShown = false
-		}
-	}
-	if preserveLastShown {
-		// The details have not changed; preserve the last-shown value.
-		addNoticeOptions.PreserveDataKeysIf = map[string]func(oldData map[string]string) bool{
-			"last-shown": func(map[string]string) bool { return true },
-		}
-	}
-
 	if options.Details != "" {
 		addNoticeOptions.Data["details"] = options.Details
 	}
@@ -319,10 +342,25 @@ func (s *State) AddWarning(message string, options *AddWarningOptions) {
 		addNoticeOptions.Data = nil
 	}
 
-	_, err := s.doAddNotice(nil, WarningNotice, message, addNoticeOptions)
+	notice, err := s.doAddNotice(nil, WarningNotice, message, addNoticeOptions)
 	if err != nil {
 		// warning notice failed validation.
 		logger.Panicf("internal error: %v", err)
+	}
+	if options.Details != "" {
+		// Details are expected to be replaced with another non-empty value,
+		// not removed, so details must always have a timestamp when present.
+		if _, ok := notice.lastData["details-last-changed"]; !ok {
+			// Record when the current details were established. This
+			// timestamp is preserved on identical repeats and used to
+			// reject acknowledgements that predate the details change.
+			//
+			// "details-last-changed" is not present if it is a new
+			// warning notice or "details" changed on a repeat (as a result
+			// the value from the previous occurrence was not preserved). It
+			// is present if "details" was identical to the previous occurrences.
+			notice.lastData["details-last-changed"] = notice.lastRepeated.UTC().Format(time.RFC3339Nano)
+		}
 	}
 }
 
