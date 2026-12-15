@@ -70,6 +70,9 @@ jobs:
         with:
           app-id: ${{ vars.LATEST_SECBOOT_APP_ID }}
           private-key: ${{ secrets.LATEST_SECBOOT_APP_PRIVATE_KEY }}
+          # The commit changes go.mod and go.sum only. Listing one
+          # permission stops the token inheriting the rest of the installation.
+          permission-contents: write
 
       - name: Checkout code
         uses: actions/checkout@v6
@@ -114,12 +117,18 @@ jobs:
           /snap/bin/go get "github.com/snapcore/secboot@${secboot_version}"
           /snap/bin/go mod tidy
 
-          # Go 1.18 vendors this file only when it still says "go 1.18" and has no
-          # toolchain line. Refuse before the push, so the package job never
-          # sees a go.mod it cannot vendor.
-          if grep -q '^toolchain ' go.mod || ! grep -qx 'go 1.18' go.mod; then
+          # The package job vendors with Go 1.18. That rejects a toolchain
+          # line, and this job also requires the go line to be exactly 1.18.
+          # Refuse before the push.
+          if grep -q '^toolchain ' go.mod; then
+            reason="go.mod contains a toolchain line, which Go 1.18 cannot vendor."
+          elif ! grep -qx 'go 1.18' go.mod; then
             go_line=$(awk '/^go / { print $2; exit }' go.mod)
-            reason="Go 1.18 cannot vendor the resulting go.mod (go line: ${go_line:-missing})."
+            reason="package builds require go 1.18 (go line: ${go_line:-missing})."
+          else
+            reason=""
+          fi
+          if [ -n "$reason" ]; then
             echo "::error::${reason}"
             outcome "$reason" "Package builds vendor with Go 1.18, so the test workflow was not started."
             exit 1
