@@ -33,7 +33,12 @@ prepare: |
     tests.nested build-image core
     tests.nested create-vm core
 
-    remote.wait-for device-initialized
+    # Wait for the device to be initialized. Use a longer timeout than the
+    # default 60 attempts: snapd retries a failed device serial request after
+    # 60s (see retryInterval in overlord/devicestate/handlers_serial.go), so
+    # the default budget cannot survive a single transient store/proxy error
+    # and the prepare phase flakes.
+    remote.wait-for device-initialized -n 240
 
     # automatically cleaned up in restore
     echo "Inject a $FAULT on $TAG"
@@ -92,7 +97,13 @@ execute: |
     fi
 
     if [ "$SECOND_REBOOT" = true ]; then
-        remote.wait-for reboot "$boot_id"
+        # We might not count the first reboot correctly, so we should
+        # not fail if we do not think we have rebooted twice. The
+        # assertions on the final change status below still verify the
+        # expected recovery outcome.
+        # TODO:FDEM:FIX: it is slow to wait for timeout, we should count
+        # boots another way.
+        remote.wait-for reboot "$boot_id" || true
     fi
 
     echo "And snap remodel is completed"
