@@ -40,6 +40,7 @@ type uboot struct {
 	basedir string
 
 	ubootEnvFileName string
+	role             Role
 }
 
 func (u *uboot) setDefaults() {
@@ -49,6 +50,7 @@ func (u *uboot) setDefaults() {
 
 func (u *uboot) processBlOpts(blOpts *Options) {
 	if blOpts != nil {
+		u.role = blOpts.Role
 		switch {
 		case blOpts.Role == RoleRecovery || blOpts.NoSlashBoot:
 			// RoleRecovery or NoSlashBoot imply we use
@@ -62,6 +64,8 @@ func (u *uboot) processBlOpts(blOpts *Options) {
 			// expect to find /boot/uboot/boot.sel
 			u.ubootEnvFileName = "boot.sel"
 		}
+	} else {
+		u.role = RoleSole
 	}
 }
 
@@ -101,7 +105,7 @@ func (u *uboot) useHeaderFlagByte(gadgetDir string) bool {
 	return true
 }
 
-func (u *uboot) InstallBootConfig(gadgetDir string, blOpts *Options) error {
+func (u *uboot) InstallBootConfig(gadgetDir string) error {
 	gadgetFile := filepath.Join(gadgetDir, u.Name()+".conf")
 	// if the gadget file is empty, then we don't install anything
 	// this is because there are some gadgets, namely the 20 pi gadget right
@@ -115,11 +119,6 @@ func (u *uboot) InstallBootConfig(gadgetDir string, blOpts *Options) error {
 		return err
 	}
 	if st.Size() == 0 {
-		// we have an empty uboot.conf, and hence a uboot bootloader in the
-		// gadget, but nothing to copy in this case and instead just install our
-		// own boot.sel file
-		u.processBlOpts(blOpts)
-
 		err := os.MkdirAll(filepath.Dir(u.envFile()), 0755)
 		if err != nil {
 			return err
@@ -142,7 +141,7 @@ func (u *uboot) InstallBootConfig(gadgetDir string, blOpts *Options) error {
 	// so we need to apply the defaults here
 	u.setDefaults()
 
-	if blOpts != nil && blOpts.Role == RoleRecovery {
+	if u.role == RoleRecovery {
 		// not supported yet, this is traditional uboot.env from gadget
 		// TODO:UC20: support this use-case
 		return fmt.Errorf("non-empty uboot.env not supported on UC20+ yet")
