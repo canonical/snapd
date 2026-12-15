@@ -391,6 +391,10 @@ func (t *Transaction) Commit(st *state.State, schema confdb.DatabagSchema) error
 		return err
 	}
 
+	if err := validateDatabagSize(data); err != nil {
+		return err
+	}
+
 	if err := schema.Validate(data); err != nil {
 		return err
 	}

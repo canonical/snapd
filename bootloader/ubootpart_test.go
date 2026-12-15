@@ -152,7 +152,7 @@ func (s *ubootpartTestSuite) TestUbootPartPresentAfterInstall(c *C) {
 	c.Assert(present, Equals, false)
 
 	// Install creates the env file in rootdir
-	err = u.InstallBootConfig(gadgetDir, opts)
+	err = u.InstallBootConfig(gadgetDir)
 	c.Assert(err, IsNil)
 
 	// Now present via the env file, even though the marker is not in rootdir
@@ -171,7 +171,7 @@ func (s *ubootpartTestSuite) TestUbootPartInstallBootConfig(c *C) {
 	c.Assert(os.WriteFile(filepath.Join(yamlDir, "gadget.yaml"),
 		[]byte(uboopartGadget), 0644), IsNil)
 
-	err := u.InstallBootConfig(gadgetDir, opts)
+	err := u.InstallBootConfig(gadgetDir)
 	c.Assert(err, IsNil)
 
 	// Verify the environment file was created
@@ -204,7 +204,7 @@ func (s *ubootpartTestSuite) TestUbootPartInstallBootConfigRejectsMismatchedSize
 	err = ref.Save()
 	c.Assert(err, IsNil)
 
-	err = u.InstallBootConfig(gadgetDir, opts)
+	err = u.InstallBootConfig(gadgetDir)
 	c.Assert(err, ErrorMatches, `gadget ubootpart.sel has env size 16384, expected 8192`)
 }
 
@@ -227,7 +227,7 @@ func (s *ubootpartTestSuite) TestUbootPartInstallBootConfigMatchingSize(c *C) {
 	err = ref.Save()
 	c.Assert(err, IsNil)
 
-	err = u.InstallBootConfig(gadgetDir, opts)
+	err = u.InstallBootConfig(gadgetDir)
 	c.Assert(err, IsNil)
 
 	// Verify the installed environment uses the default size
@@ -530,7 +530,7 @@ func (s *ubootpartTestSuite) TestUbootPartRuntimeInstallBootConfigEnvDeviceError
 	u := bootloader.NewUbootPart(s.rootdir, opts)
 
 	gadgetDir := c.MkDir()
-	err := u.InstallBootConfig(gadgetDir, opts)
+	err := u.InstallBootConfig(gadgetDir)
 	c.Assert(err, ErrorMatches, "cannot resolve boot state partition:.*")
 }
 
