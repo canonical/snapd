@@ -279,12 +279,28 @@ def table(headers, rows):
     return lines
 
 
+def disabled_arch_package(job):
+    """The Arch package inside package-builds is skipped on purpose.
+
+    include-arch is false. The separate Arch build still counts.
+    """
+    name = (job.get("name") or "").lower()
+    return (
+        conclusion_of(job) == "skipped"
+        and "package-builds" in name
+        and "arch-linux" in name
+    )
+
+
 def job_failed(job):
     """A failed setup job counts, and so does a skipped test job.
 
     Sync test results is skipped on self-hosted runners on purpose. A vendor
     job is not a package row; its failure still counts through the conclusion.
+    The skipped Arch job inside package-builds is not a result.
     """
+    if disabled_arch_package(job):
+        return False
     conclusion = conclusion_of(job)
     if conclusion in (
         "failure",
@@ -303,6 +319,8 @@ def markdown(jobs, tasks):
     grouped = {name: [] for name in GROUPS}
     failed = False
     for job in jobs:
+        if disabled_arch_package(job):
+            continue
         if job_failed(job):
             failed = True
         section = classify(job.get("name") or "")
@@ -508,24 +526,32 @@ def is_schedule_env(env):
 
 
 def schedule_conclusions(runs, this_run_id, env=None):
-    """Completed schedule runs, newest first, plus the previous run id.
+    """Completed schedule runs older than this one, newest first.
 
-    A schedule run has the schedule title and the GitHub App actor. Manual
-    pushes are omitted. An open schedule run stops the walk, so a new day
-    is not counted as consecutive with runs that sit behind it.
+    The list is newest first. Runs newer than this one are ignored, so a
+    re-run of an older day does not treat later days as its past. A manual
+    run is omitted. An open schedule run older than this one stops the walk.
+    This run missing from the list returns no history.
     """
+    this = str(this_run_id)
+    seen = False
     conclusions = []
     previous_id = ""
     for run in runs:
-        if not is_schedule_run(run, env):
+        if str(run.get("id") or "") == this:
+            seen = True
             continue
-        if str(run.get("id") or "") == str(this_run_id):
+        if not seen:
+            continue
+        if not is_schedule_run(run, env):
             continue
         if run.get("status") != "completed":
             break
         if not previous_id:
             previous_id = str(run.get("id") or "")
         conclusions.append(run.get("conclusion") or "")
+    if not seen:
+        return [], ""
     return conclusions, previous_id
 
 
@@ -589,11 +615,12 @@ def rerun_wanted(jobs):
             system in lowered for system in required_packages
         ):
             return True
+        # toolchain: default is not part of the job name. FIPS is, because
+        # that caller job is snap-builds-fips. Pristine has no word test.
         if (
             "snap" in lowered
-            and "default" in lowered
-            and re.search(r"\btest\b", lowered)
             and "fips" not in lowered
+            and re.search(r"\btest\b", lowered)
         ):
             return True
     return False

@@ -215,10 +215,10 @@ class ScheduleStreakTests(unittest.TestCase):
 
     def test_manual_runs_are_omitted(self):
         runs = [
+            _schedule(9, "failure"),
             _schedule(5, "failure", title="Latest secboot CI (manual)"),
             _schedule(4, "success"),
             _schedule(2, "success"),
-            _schedule(9, "failure"),
         ]
         conclusions, previous_id = report.schedule_conclusions(runs, "9")
         self.assertEqual(conclusions, ["success", "success"])
@@ -226,39 +226,76 @@ class ScheduleStreakTests(unittest.TestCase):
 
     def test_open_schedule_run_stops_the_streak(self):
         runs = [
+            _schedule(9, "success"),
             _schedule(8, "", status="in_progress"),
             _schedule(7, "success"),
             _schedule(6, "success"),
         ]
-        conclusions, previous_id = report.schedule_conclusions(runs, "99")
+        conclusions, previous_id = report.schedule_conclusions(runs, "9")
         self.assertEqual(conclusions, [])
         self.assertEqual(previous_id, "")
 
     def test_open_run_hides_older_results(self):
         runs = [
+            _schedule(9, "failure"),
             _schedule(8, "success"),
             _schedule(7, "", status="in_progress"),
             _schedule(6, "success"),
         ]
-        conclusions, previous_id = report.schedule_conclusions(runs, "99")
+        conclusions, previous_id = report.schedule_conclusions(runs, "9")
         self.assertEqual(conclusions, ["success"])
         self.assertEqual(previous_id, "8")
 
+    def test_newer_completed_run_is_not_history(self):
+        runs = [
+            _schedule(10, "failure"),
+            _schedule(9, "success"),
+            _schedule(8, "success"),
+            _schedule(7, "success"),
+        ]
+        conclusions, previous_id = report.schedule_conclusions(runs, "9")
+        self.assertEqual(conclusions, ["success", "success"])
+        self.assertEqual(previous_id, "8")
+
+    def test_newer_open_run_does_not_hide_older_history(self):
+        runs = [
+            _schedule(10, "", status="in_progress"),
+            _schedule(9, "failure"),
+            _schedule(8, "success"),
+            _schedule(7, "success"),
+        ]
+        conclusions, previous_id = report.schedule_conclusions(runs, "9")
+        self.assertEqual(conclusions, ["success", "success"])
+        self.assertEqual(previous_id, "8")
+
+    def test_missing_current_run_has_no_history(self):
+        runs = [
+            _schedule(8, "success"),
+            _schedule(7, "success"),
+        ]
+        conclusions, previous_id = report.schedule_conclusions(runs, "99")
+        self.assertEqual(conclusions, [])
+        self.assertEqual(previous_id, "")
+
     def test_human_schedule_title_is_ignored(self):
         runs = [
+            _schedule(9, "failure"),
             _schedule(4, "success", actor="octocat"),
             _schedule(3, "success"),
         ]
-        conclusions, previous_id = report.schedule_conclusions(runs, "99")
+        conclusions, previous_id = report.schedule_conclusions(runs, "9")
         self.assertEqual(conclusions, ["success"])
         self.assertEqual(previous_id, "3")
 
     def test_passed_env_chooses_the_actor(self):
         os.environ[report.ACTOR_ENV] = "someone-else[bot]"
-        runs = [_schedule(3, "success", actor=APP_ACTOR)]
+        runs = [
+            _schedule(9, "failure"),
+            _schedule(3, "success", actor=APP_ACTOR),
+        ]
         conclusions, previous_id = report.schedule_conclusions(
             runs,
-            "99",
+            "9",
             {report.ACTOR_ENV: APP_ACTOR},
         )
         self.assertEqual(conclusions, ["success"])
@@ -266,8 +303,11 @@ class ScheduleStreakTests(unittest.TestCase):
 
     def test_empty_actor_counts_nothing(self):
         os.environ[report.ACTOR_ENV] = ""
-        runs = [_schedule(3, "success")]
-        conclusions, previous_id = report.schedule_conclusions(runs, "99")
+        runs = [
+            _schedule(9, "failure"),
+            _schedule(3, "success"),
+        ]
+        conclusions, previous_id = report.schedule_conclusions(runs, "9")
         self.assertEqual(conclusions, [])
         self.assertEqual(previous_id, "")
 
@@ -311,6 +351,33 @@ class NotifyAllowedTests(unittest.TestCase):
         ]
         self.assertFalse(report.rerun_wanted(jobs))
         self.assertTrue(report.notify_allowed(self._env("1"), "failure", jobs))
+
+    def test_default_test_snap_without_default_token_is_rerun(self):
+        jobs = [
+            {
+                "name": ('snap-builds (["ubuntu-26.04"], test) / snap-builds'),
+                "conclusion": "failure",
+            }
+        ]
+        self.assertTrue(report.rerun_wanted(jobs))
+
+    def test_fips_and_pristine_snaps_are_final(self):
+        fips = [
+            {
+                "name": "snap-builds-fips (test) / snap-builds",
+                "conclusion": "failure",
+            }
+        ]
+        pristine = [
+            {
+                "name": (
+                    'snap-builds (["ubuntu-26.04"], pristine)' " / snap-builds"
+                ),
+                "conclusion": "failure",
+            }
+        ]
+        self.assertFalse(report.rerun_wanted(fips))
+        self.assertFalse(report.rerun_wanted(pristine))
 
     def test_spread_failure_is_rerun(self):
         jobs = [
@@ -385,6 +452,36 @@ class ReportTableTests(unittest.TestCase):
         self.assertTrue(failed)
         self.assertIn("**Result:** failed", text)
         self.assertNotIn("## Packages", text)
+
+    def test_skipped_arch_inside_package_builds_is_ignored(self):
+        text, failed = report.markdown(
+            [
+                {
+                    "name": "package-builds / Package arch-linux-64",
+                    "conclusion": "skipped",
+                },
+                {
+                    "name": "Package arch-linux-64 / build-arch",
+                    "conclusion": "success",
+                },
+            ],
+            [],
+        )
+        self.assertFalse(failed)
+        self.assertIn("**Result:** passed", text)
+        self.assertEqual(text.count("arch-linux-64"), 1)
+
+    def test_skipped_separate_arch_fails(self):
+        _, failed = report.markdown(
+            [
+                {
+                    "name": "Package arch-linux-64 / build-arch",
+                    "conclusion": "skipped",
+                }
+            ],
+            [],
+        )
+        self.assertTrue(failed)
 
     def test_skipped_spread_fails(self):
         _, failed = report.markdown(
