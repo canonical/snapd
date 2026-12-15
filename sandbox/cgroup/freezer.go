@@ -135,14 +135,19 @@ var thawSnapProcessesImplV1 = func(snapName string) error {
 	return nil
 }
 
-// walkSnapGroups calls found for each cgroup of the given snap.
-func walkSnapGroups(snapName string, found func(groupName string) error, skipError func(err error) bool) error {
+// applyToSnap calls action for each cgroup of the given snap.
+func applyToSnap(snapName string, action func(groupName string) error, skipError func(err error) bool) error {
+	if action == nil {
+		return fmt.Errorf("internal error: action is nil")
+	}
+	if skipError == nil {
+		return fmt.Errorf("internal error: skip error is nil")
+	}
 	canary := fmt.Sprintf("snap.%s.", snapName)
 	cgroupRoot := filepath.Join(dirs.GlobalRootDir, cgroupMountPoint)
 	if _, dir, _ := osutil.DirExists(cgroupRoot); !dir {
 		return nil
 	}
-	// WalkDir avoids an lstat() of every cgroup control file
 	return filepath.WalkDir(cgroupRoot, func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if skipError(err) {
@@ -164,21 +169,11 @@ func walkSnapGroups(snapName string, found func(groupName string) error, skipErr
 			return nil
 		}
 		// found a group
-		if err := found(name); err != nil && !skipError(err) {
+		if err := action(name); err != nil && !skipError(err) {
 			return err
 		}
 		return filepath.SkipDir
 	})
-}
-
-func applyToSnap(snapName string, action func(groupName string) error, skipError func(err error) bool) error {
-	if action == nil {
-		return fmt.Errorf("internal error: action is nil")
-	}
-	if skipError == nil {
-		return fmt.Errorf("internal error: skip error is nil")
-	}
-	return walkSnapGroups(snapName, action, skipError)
 }
 
 // findSnapGroups returns all cgroups of the given snap.
@@ -188,7 +183,7 @@ func findSnapGroups(snapName string, skipError func(err error) bool) ([]string, 
 		groups = append(groups, name)
 		return nil
 	}
-	if err := walkSnapGroups(snapName, collect, skipError); err != nil {
+	if err := applyToSnap(snapName, collect, skipError); err != nil {
 		return nil, err
 	}
 	return groups, nil
