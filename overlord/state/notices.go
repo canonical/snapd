@@ -137,14 +137,21 @@ func NewNotice(id string, userID *uint32, nType NoticeType, key string, timestam
 // Returns whether the notice was repeated. It is the caller's responsibility
 // to replace the receiver with the new notice in the notice backend from
 // whence it came.
-func (n *Notice) Reoccur(now time.Time, data map[string]string, preserveDataKeys []string, repeatAfter time.Duration) (newNotice *Notice, repeated bool) {
-	newData := make(map[string]string, len(data)+len(preserveDataKeys))
+func (n *Notice) Reoccur(now time.Time,
+	data map[string]string,
+	preserveDataKeysIf map[string]func(oldData map[string]string) bool,
+	repeatAfter time.Duration,
+) (newNotice *Notice, repeated bool) {
+	newData := make(map[string]string, len(data)+len(preserveDataKeysIf))
 	if data != nil {
 		for k, v := range data {
 			newData[k] = v
 		}
 	}
-	for _, k := range preserveDataKeys {
+	for k, check := range preserveDataKeysIf {
+		if check != nil && !check(n.lastData) {
+			continue
+		}
 		if v, ok := n.lastData[k]; ok {
 			newData[k] = v
 		}
@@ -419,10 +426,13 @@ type AddNoticeOptions struct {
 	// Data is the optional key-value data for this occurrence.
 	Data map[string]string
 
-	// PreserveDataKeys lists keys to retain from the previous occurrence's data
-	// when this notice reoccurs. Preserved values take precedence over values for
-	// the same key in Data. It has no effect on a notice's first occurrence.
-	PreserveDataKeys []string
+	// PreserveDataKeysIf maps keys to predicates deciding whether the previous
+	// occurrence's value should be retained. Predicates are called on repeat with
+	// the previous occurrence's last-data.
+	//
+	// Preserved values take precedence over values for the same key in Data.
+	// It has no effect on a notice's first occurrence.
+	PreserveDataKeysIf map[string]func(oldData map[string]string) bool
 
 	// RepeatAfter defines how long after this notice was last repeated we
 	// should allow it to repeat. Zero means always repeat.
@@ -489,7 +499,7 @@ func (s *State) doAddNotice(userID *uint32, noticeType NoticeType, key string, o
 		newOrRepeated = true
 	} else {
 		// Additional occurrence, update existing notice
-		notice, newOrRepeated = notice.Reoccur(now, options.Data, options.PreserveDataKeys, options.RepeatAfter)
+		notice, newOrRepeated = notice.Reoccur(now, options.Data, options.PreserveDataKeysIf, options.RepeatAfter)
 		s.notices[uniqueKey] = notice
 	}
 	if newOrRepeated {

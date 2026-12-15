@@ -113,7 +113,11 @@ func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 		if w.LastShown != nil {
 			addNoticeOptions.Data["last-shown"] = w.LastShown.Format(time.RFC3339Nano)
 		} else {
-			addNoticeOptions.PreserveDataKeys = []string{"last-shown"}
+			addNoticeOptions.PreserveDataKeysIf = map[string]func(oldData map[string]string) bool{
+				"last-shown": func(map[string]string) bool {
+					return true
+				},
+			}
 		}
 		// Migrated refresh-inhibition warnings used the message as the key and
 		// embedded the snap list in it. Convert them to the stable key and
@@ -297,9 +301,10 @@ func (s *State) AddWarning(message string, options *AddWarningOptions) {
 		}
 	}
 	if preserveLastShown {
-		// If the warning is not expired and the details have not changed,
-		// preserve the last-shown value.
-		addNoticeOptions.PreserveDataKeys = []string{"last-shown"}
+		// The details have not changed; preserve the last-shown value.
+		addNoticeOptions.PreserveDataKeysIf = map[string]func(oldData map[string]string) bool{
+			"last-shown": func(map[string]string) bool { return true },
+		}
 	}
 
 	if options.Details != "" {
