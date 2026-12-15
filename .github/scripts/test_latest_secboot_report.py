@@ -115,7 +115,7 @@ class NotifyGateTests(unittest.TestCase):
             "v1.2.3",
             lambda url, message: calls.append((url, message)),
         )
-        self.assertIsNone(note)
+        self.assertEqual(note, report.SENT_NOTE)
         self.assertEqual(calls[0][0], "https://hooks.example/hook")
         self.assertIn("four successive successful runs", calls[0][1])
         self.assertIn(
@@ -172,6 +172,9 @@ class NotifyGateTests(unittest.TestCase):
             report.notice_due("success", previous, "posted fine")
         )
         self.assertIsNone(report.notice_due("success", previous, None))
+        self.assertIsNone(
+            report.notice_due("failure", ["failure"] * 4, report.SENT_NOTE)
+        )
 
     def test_retry_posts_when_the_previous_report_failed(self):
         calls = []
@@ -183,8 +186,36 @@ class NotifyGateTests(unittest.TestCase):
             lambda url, message: calls.append((url, message)),
             "Mattermost post failed: HTTP 500",
         )
-        self.assertIsNone(note)
+        self.assertEqual(note, report.SENT_NOTE)
         self.assertEqual(len(calls), 1)
+
+    def test_sent_marker_suppresses_another_post(self):
+        calls = []
+        env = {
+            NOTIFY_ENV: "true",
+            WEBHOOK_ENV: "https://hooks.example/hook",
+            report.TRIGGER_ENV: "schedule",
+            report.ACTOR_ENV: APP_ACTOR,
+            "GITHUB_ACTOR": APP_ACTOR,
+            "GITHUB_RUN_ATTEMPT": "2",
+        }
+        note = report.choose_note(
+            env,
+            "failure",
+            [
+                {
+                    "name": "spread nested-ubuntu-26.04 / run-spread",
+                    "conclusion": "failure",
+                }
+            ],
+            ["failure", "failure", "failure", "failure"],
+            lambda url, message: calls.append(message),
+            report.DEFERRED_NOTE,
+            report.SENT_NOTE,
+            "v1",
+        )
+        self.assertIsNone(note)
+        self.assertEqual(calls, [])
 
 
 APP_ACTOR = "latest-secboot[bot]"
@@ -438,7 +469,7 @@ class NotifyAllowedTests(unittest.TestCase):
             lambda url, message: calls.append(message),
             report.DEFERRED_NOTE,
         )
-        self.assertIsNone(posted)
+        self.assertEqual(posted, report.SENT_NOTE)
         self.assertEqual(len(calls), 1)
         self.assertIn("four successive failed runs", calls[0])
 

@@ -671,6 +671,8 @@ jobs:
         name: "spread-logs-${{ inputs.group }}-${{ inputs.systems }}"
         path: "spread-logs/*.log"
         if-no-files-found: ignore
+        # A re-run uploads this name again. The downloaders use the same name.
+        overwrite: true
   
     - name: Upload spread results file
       if: always()

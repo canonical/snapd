@@ -29,9 +29,10 @@ jobs:
       - name: Rerun failed jobs
         env:
           GH_TOKEN: ${{ github.token }}
-          # fetch_jobs reads the CI run, not this rerun workflow.
-          GITHUB_RUN_ID: ${{ github.event.workflow_run.id }}
-          GITHUB_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          # GitHub ignores assignments to GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT.
+          # These names are the completed CI run, not this workflow.
+          LATEST_SECBOOT_RUN_ID: ${{ github.event.workflow_run.id }}
+          LATEST_SECBOOT_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           # 1 selects the re-run decision and does not post.
           LATEST_SECBOOT_RERUN_CHECK: "1"
         run: |
@@ -42,7 +43,7 @@ jobs:
           # 0 re-runs. 2 leaves a final result alone. Anything else is an
           # uncertain check and fails this job without starting another attempt.
           if [ "$status" -eq 0 ]; then
-            gh run rerun "$GITHUB_RUN_ID" --failed
+            gh run rerun "$LATEST_SECBOOT_RUN_ID" --failed
           elif [ "$status" -eq 2 ]; then
             echo "result is final"
           else

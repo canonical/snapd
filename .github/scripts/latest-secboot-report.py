@@ -16,9 +16,12 @@ NOTIFY_ENV = "LATEST_SECBOOT_NOTIFY"
 WEBHOOK_ENV = "MATTERMOST_LATEST_SECBOOT_WEBHOOK_URL"
 TRIGGER_ENV = "LATEST_SECBOOT_TRIGGER"
 ACTOR_ENV = "LATEST_SECBOOT_ACTOR"
+RUN_ID_ENV = "LATEST_SECBOOT_RUN_ID"
+RUN_ATTEMPT_ENV = "LATEST_SECBOOT_RUN_ATTEMPT"
 PREVIEW_BLOCKER = "[](mailto:advisory-tracker)"
 SCHEDULE_TITLE = "Latest secboot CI (schedule)"
 DEFERRED_NOTE = "Mattermost post deferred: re-run pending"
+SENT_NOTE = "Mattermost post sent"
 # Auto-rerun stops once the attempt reaches this value.
 FINAL_ATTEMPT = 5
 # Scheduled days with the same final result, not attempts. One push is one
@@ -198,9 +201,23 @@ def _spread_attempt(path):
     return int(match.group(1))
 
 
+def _run_id():
+    """The CI run. The re-run workflow cannot override GITHUB_RUN_ID."""
+    return os.environ.get(RUN_ID_ENV) or os.environ["GITHUB_RUN_ID"]
+
+
+def _run_attempt():
+    """The CI attempt. A re-run cannot override GITHUB_RUN_ATTEMPT."""
+    return (
+        os.environ.get(RUN_ATTEMPT_ENV)
+        or os.environ.get("GITHUB_RUN_ATTEMPT")
+        or "1"
+    )
+
+
 def fetch_attempt_jobs(attempt):
     repo = os.environ["GITHUB_REPOSITORY"]
-    run_id = os.environ["GITHUB_RUN_ID"]
+    run_id = _run_id()
     raw = subprocess.check_output(
         [
             "gh",
@@ -222,7 +239,7 @@ def fetch_jobs():
     The re-run check uses this. The report uses merge_jobs so a job
     that passed on an earlier attempt is not dropped.
     """
-    return fetch_attempt_jobs(os.environ["GITHUB_RUN_ATTEMPT"])
+    return fetch_attempt_jobs(_run_attempt())
 
 
 def merge_jobs(attempts):
@@ -239,7 +256,10 @@ def merge_jobs(attempts):
 
 
 def fetch_jobs_for_report():
-    attempt = int(os.environ.get("GITHUB_RUN_ATTEMPT") or "1")
+    try:
+        attempt = int(_run_attempt())
+    except ValueError:
+        attempt = 1
     return merge_jobs(
         [fetch_attempt_jobs(number) for number in range(1, attempt + 1)]
     )
@@ -764,8 +784,16 @@ def deferred_notice(env, current, jobs, previous):
     return DEFERRED_NOTE
 
 
+def already_sent(text):
+    return SENT_NOTE in (text or "")
+
+
 def notify_note(env, current, previous, version, post, previous_report=None):
-    """Return a summary note when a post is skipped or fails. None if quiet."""
+    """Return SENT_NOTE after a post. A skip or failure is its own note.
+
+    None means this attempt stays quiet. Mattermost post sent is not a
+    lost-post marker, so the next day does not send it again.
+    """
     if not is_true(env.get(NOTIFY_ENV)):
         return None
     kind = notice_due(current, previous, previous_report)
@@ -779,7 +807,41 @@ def notify_note(env, current, previous, version, post, previous_report=None):
         post(url, message)
     except NotifyError as exc:
         return f"Mattermost post failed: {exc}"
-    return None
+    return SENT_NOTE
+
+
+def choose_note(
+    env,
+    current,
+    jobs,
+    conclusions,
+    post,
+    previous_report,
+    own_report,
+    version,
+):
+    """The Mattermost line for this attempt, or None when staying quiet.
+
+    A later attempt of a run that already posted does not post again.
+    A failed webhook has no sent marker, so a later attempt retries it.
+    """
+    if already_sent(own_report):
+        return None
+    recover = (
+        not notify_allowed(env, current, jobs)
+        and same_streak(current, conclusions) > STREAK
+        and notice_due(current, conclusions, previous_report) is not None
+    )
+    if notify_allowed(env, current, jobs) or recover:
+        return notify_note(
+            env,
+            current,
+            conclusions,
+            version,
+            post,
+            previous_report,
+        )
+    return deferred_notice(env, current, jobs, conclusions)
 
 
 def main():
@@ -810,28 +872,23 @@ def main():
             previous_report = None
             if same_streak(current, conclusions) > STREAK:
                 previous_report = fetch_previous_report(previous_id)
-            recover = (
-                not notify_allowed(os.environ, current, jobs)
-                and same_streak(current, conclusions) > STREAK
-                and notice_due(current, conclusions, previous_report)
-                is not None
+            own_report = None
+            try:
+                attempt = int(_run_attempt())
+            except ValueError:
+                attempt = 1
+            if attempt > 1:
+                own_report = fetch_previous_report(_run_id())
+            note = choose_note(
+                os.environ,
+                current,
+                jobs,
+                conclusions,
+                post_mattermost,
+                previous_report,
+                own_report,
+                secboot_version(),
             )
-            if notify_allowed(os.environ, current, jobs) or recover:
-                note = notify_note(
-                    os.environ,
-                    current,
-                    conclusions,
-                    secboot_version(),
-                    post_mattermost,
-                    previous_report,
-                )
-            else:
-                note = deferred_notice(
-                    os.environ,
-                    current,
-                    jobs,
-                    conclusions,
-                )
         except subprocess.CalledProcessError as exc:
             note = f"Mattermost post skipped: cannot list earlier runs: {exc}"
     if note:
