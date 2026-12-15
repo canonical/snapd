@@ -111,7 +111,11 @@ func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 		if w.LastShown != nil {
 			addNoticeOptions.Data["last-shown"] = w.LastShown.Format(time.RFC3339Nano)
 		} else {
-			addNoticeOptions.PreserveDataKeys = []string{"last-shown"}
+			addNoticeOptions.PreserveDataKeysIf = map[string]func(oldData map[string]string) bool{
+				"last-shown": func(map[string]string) bool {
+					return true
+				},
+			}
 		}
 		if len(addNoticeOptions.Data) == 0 {
 			addNoticeOptions.Data = nil
@@ -257,14 +261,17 @@ func (s *State) AddWarning(message string, options *AddWarningOptions) {
 
 	addNoticeOptions := &AddNoticeOptions{
 		Data: map[string]string{},
-		// If the warning is not expired, preserve the last-shown value.
-		PreserveDataKeys: []string{"last-shown"},
 		// Always repeat warning notices. The ShowAgainAfter field in the warning
 		// options is really about when a warning should be re-shown to a user,
 		// and is unrelated to notice RepeatAfter. We always want to repeat the
 		// notice so that the warning data is up to date.
 		RepeatAfter: 0,
 		ExpireAfter: defaultWarningExpireAfter,
+	}
+	alwaysPreserve := func(map[string]string) bool { return true }
+	// If the warning is not expired, preserve the last-shown value.
+	addNoticeOptions.PreserveDataKeysIf = map[string]func(oldData map[string]string) bool{
+		"last-shown": alwaysPreserve,
 	}
 
 	if options.ShowAgainAfter != 0 {

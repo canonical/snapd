@@ -158,8 +158,13 @@ func (s *noticesSuite) TestReoccur(c *C) {
 	c.Check(n["repeat-after"], IsNil)
 	c.Check(n["last-data"], DeepEquals, map[string]any{"fizz": "buzz"})
 
-	// Reoccur preserves data keys if explicitly listed
-	newerNotice, repeated := newNotice.Reoccur(newTimestamp, data, []string{"something"}, repeatAfter)
+	// Reoccur preserves data keys when their condition is satisfied
+	preserveSomethingIf := map[string]func(map[string]string) bool{
+		"something": func(oldData map[string]string) bool {
+			return oldData["something"] == "changed"
+		},
+	}
+	newerNotice, repeated := newNotice.Reoccur(newTimestamp, data, preserveSomethingIf, repeatAfter)
 	c.Check(repeated, Equals, true)
 	newN = noticeToMap(c, newerNotice)
 	c.Check(newN["occurrences"], Equals, 8.0)
@@ -168,12 +173,25 @@ func (s *noticesSuite) TestReoccur(c *C) {
 
 	// Preserved data has precedence over new data
 	data = map[string]string{"something": "new"}
-	newerNotice, repeated = newerNotice.Reoccur(newTimestamp, data, []string{"something"}, repeatAfter)
+	newerNotice, repeated = newerNotice.Reoccur(newTimestamp, data, preserveSomethingIf, repeatAfter)
 	c.Check(repeated, Equals, true)
 	newN = noticeToMap(c, newerNotice)
 	c.Check(newN["occurrences"], Equals, 9.0)
 	c.Check(newN["repeat-after"], IsNil)
 	c.Check(newN["last-data"], DeepEquals, map[string]any{"something": "changed"})
+
+	// A false predicate does not preserve the previous data
+	data = map[string]string{"something": "latest", "fizz": "buzz"}
+	newerNotice, repeated = newerNotice.Reoccur(newTimestamp, data, map[string]func(map[string]string) bool{
+		"something": func(oldData map[string]string) bool {
+			return oldData["something"] == "different"
+		},
+	}, repeatAfter)
+	c.Check(repeated, Equals, true)
+	newN = noticeToMap(c, newerNotice)
+	c.Check(newN["occurrences"], Equals, 10.0)
+	c.Check(newN["repeat-after"], IsNil)
+	c.Check(newN["last-data"], DeepEquals, map[string]any{"something": "latest", "fizz": "buzz"})
 }
 
 func (s *noticesSuite) TestDeepCopy(c *C) {
@@ -464,74 +482,152 @@ func (s *noticesSuite) TestOccurrences(c *C) {
 	c.Check(n["occurrences"], Equals, 1.0)
 }
 
-func (s *noticesSuite) TestRepeatWithPreservedDataKeys(c *C) {
+func (s *noticesSuite) TestRepeatWithPreservedDataKeysIf(c *C) {
 	st := state.New(nil)
 	st.Lock()
 	defer st.Unlock()
 
+	predicateCalls := 0
+
+	// Predicates are not called for a notice's first occurrence.
 	id1, err := st.AddNotice(nil, state.ChangeUpdateNotice, "foo", &state.AddNoticeOptions{
-		Data: map[string]string{"key": "val"},
+		Data: map[string]string{"key": "val", "other": "old"},
+		PreserveDataKeysIf: map[string]func(map[string]string) bool{
+			"key": func(oldData map[string]string) bool {
+				predicateCalls++
+				return true
+			},
+		},
 	})
 	c.Assert(err, IsNil)
+	c.Check(predicateCalls, Equals, 0)
 	notice1 := st.Notice(id1)
 	c.Assert(notice1, NotNil)
 	n1 := noticeToMap(c, notice1)
-	c.Check(n1["last-data"], DeepEquals, map[string]any{"key": "val"})
+	c.Check(n1["last-data"], DeepEquals, map[string]any{"key": "val", "other": "old"})
 
-	// Key specified in PreserveDataKeys is preserved when notice reoccurs
+	// A true predicate preserves the previous value, taking precedence over
+	// value provided by the new occurrence. The predicate receives previous
+	// occurrence's last-data.
 	id2, err := st.AddNotice(nil, state.ChangeUpdateNotice, "foo", &state.AddNoticeOptions{
-		Data:             map[string]string{"other": "value"},
-		PreserveDataKeys: []string{"key"},
+		Data: map[string]string{"key": "new val", "other": "new"},
+		PreserveDataKeysIf: map[string]func(map[string]string) bool{
+			"key": func(oldData map[string]string) bool {
+				predicateCalls++
+				c.Check(oldData["key"], Equals, "val")
+				c.Check(oldData["other"], Equals, "old")
+				return oldData["key"] == "val"
+			},
+		},
 	})
 	c.Assert(err, IsNil)
+	c.Check(predicateCalls, Equals, 1)
 	notice2 := st.Notice(id2)
 	c.Assert(notice2, NotNil)
 	n2 := noticeToMap(c, notice2)
-	c.Check(n2["last-data"], DeepEquals, map[string]any{"key": "val", "other": "value"})
+	c.Check(n2["last-data"], DeepEquals, map[string]any{"key": "val", "other": "new"})
 
-	// Retained data has precedence over new data
+	// A false predicate does not preserve the previous value.
 	id3, err := st.AddNotice(nil, state.ChangeUpdateNotice, "foo", &state.AddNoticeOptions{
-		Data:             map[string]string{"key": "new val"},
-		PreserveDataKeys: []string{"key"},
+		Data: map[string]string{"key": "newer val", "other": "newer"},
+		PreserveDataKeysIf: map[string]func(map[string]string) bool{
+			"key": func(oldData map[string]string) bool {
+				predicateCalls++
+				c.Check(oldData["key"], Equals, "val")
+				return false
+			},
+		},
 	})
 	c.Assert(err, IsNil)
+	c.Check(predicateCalls, Equals, 2)
 	notice3 := st.Notice(id3)
 	c.Assert(notice3, NotNil)
 	n3 := noticeToMap(c, notice3)
-	c.Check(n3["last-data"], DeepEquals, map[string]any{"key": "val"})
+	c.Check(n3["last-data"], DeepEquals, map[string]any{"key": "newer val", "other": "newer"})
 
-	// Keys in PreserveDataKeys that are absent from the previous data do not
-	// suppress the value provided by the new data, while present keys are
-	// still retained
+	// Keys that are absent from the previous data do not suppress the value
+	// provided by the new data, even if the predicate returns true.
 	id4, err := st.AddNotice(nil, state.ChangeUpdateNotice, "foo", &state.AddNoticeOptions{
-		Data:             map[string]string{"missing": "new value"},
-		PreserveDataKeys: []string{"missing", "key"},
+		Data: map[string]string{"missing": "new value"},
+		PreserveDataKeysIf: map[string]func(map[string]string) bool{
+			"missing": func(oldData map[string]string) bool {
+				return true
+			},
+		},
 	})
 	c.Assert(err, IsNil)
 	notice4 := st.Notice(id4)
 	c.Assert(notice4, NotNil)
 	n4 := noticeToMap(c, notice4)
-	c.Check(n4["last-data"], DeepEquals, map[string]any{"missing": "new value", "key": "val"})
+	c.Check(n4["last-data"], DeepEquals, map[string]any{"missing": "new value"})
 
-	// Preserved keys are retained even when the new occurrence has no data
+	// Preserved keys are retained even when the new occurrence has no data.
 	id5, err := st.AddNotice(nil, state.ChangeUpdateNotice, "foo", &state.AddNoticeOptions{
-		PreserveDataKeys: []string{"key"},
+		PreserveDataKeysIf: map[string]func(map[string]string) bool{
+			"missing": func(oldData map[string]string) bool {
+				return true
+			},
+		},
 	})
 	c.Assert(err, IsNil)
 	notice5 := st.Notice(id5)
 	c.Assert(notice5, NotNil)
 	n5 := noticeToMap(c, notice5)
-	c.Check(n5["last-data"], DeepEquals, map[string]any{"key": "val"})
+	c.Check(n5["last-data"], DeepEquals, map[string]any{"missing": "new value"})
 
-	// Preserving keys that do not exist anywhere leaves lastData empty
+	// Preserving missing keys with true predicates and no new data leaves
+	// lastData empty.
 	id6, err := st.AddNotice(nil, state.ChangeUpdateNotice, "foo", &state.AddNoticeOptions{
-		PreserveDataKeys: []string{"nonexistent"},
+		PreserveDataKeysIf: map[string]func(map[string]string) bool{
+			"nonexistent": func(oldData map[string]string) bool {
+				return true
+			},
+		},
 	})
 	c.Assert(err, IsNil)
 	notice6 := st.Notice(id6)
 	c.Assert(notice6, NotNil)
 	n6 := noticeToMap(c, notice6)
 	c.Check(n6["last-data"], IsNil)
+}
+
+func (s *noticesSuite) TestPreserveDataKeysIfNotCalledForExpiredNotice(c *C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	predicateCalls := 0
+	id1, err := st.AddNotice(nil, state.ChangeUpdateNotice, "foo", &state.AddNoticeOptions{
+		Data:        map[string]string{"key": "old"},
+		ExpireAfter: time.Millisecond,
+		PreserveDataKeysIf: map[string]func(map[string]string) bool{
+			"key": func(oldData map[string]string) bool {
+				predicateCalls++
+				return true
+			},
+		},
+	})
+	c.Assert(err, IsNil)
+	c.Check(predicateCalls, Equals, 0)
+
+	time.Sleep(5 * time.Millisecond)
+
+	id2, err := st.AddNotice(nil, state.ChangeUpdateNotice, "foo", &state.AddNoticeOptions{
+		Data: map[string]string{"other": "new"},
+		PreserveDataKeysIf: map[string]func(map[string]string) bool{
+			"key": func(oldData map[string]string) bool {
+				predicateCalls++
+				return true
+			},
+		},
+	})
+	c.Assert(err, IsNil)
+	c.Check(predicateCalls, Equals, 0)
+	c.Check(id1, Not(Equals), id2)
+	notice2 := st.Notice(id2)
+	c.Assert(notice2, NotNil)
+	n2 := noticeToMap(c, notice2)
+	c.Check(n2["last-data"], DeepEquals, map[string]any{"other": "new"})
 }
 
 func (s *noticesSuite) TestRepeatAfterFirst(c *C) {
