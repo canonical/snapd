@@ -177,6 +177,60 @@ func (s *storeTestSuite) TestDetailsEndpointWithAssertions(c *C) {
 	})
 }
 
+func (s *storeTestSuite) TestSnapEssentialInfoCachesDigest(c *C) {
+	snapFn := s.makeTestSnap(c, "name: foo\nversion: 1")
+
+	bs, err := s.store.collectAssertions()
+	c.Assert(err, IsNil)
+
+	info1, err := s.store.snapEssentialInfo(snapFn, "", bs)
+	c.Assert(err, IsNil)
+	c.Check(info1.Name, Equals, "foo")
+
+	st, err := os.Stat(snapFn)
+	c.Assert(err, IsNil)
+
+	// replace the file with different content of the same size and
+	// restore the modification time; the file must not be re-hashed
+	// and the cached digest must be served
+	err = os.WriteFile(snapFn, bytes.Repeat([]byte("x"), int(st.Size())), 0644)
+	c.Assert(err, IsNil)
+	err = os.Chtimes(snapFn, st.ModTime(), st.ModTime())
+	c.Assert(err, IsNil)
+
+	info2, err := s.store.snapEssentialInfo(snapFn, "", bs)
+	c.Assert(err, IsNil)
+	c.Check(info2.Digest, Equals, info1.Digest)
+	c.Check(info2.Size, Equals, info1.Size)
+}
+
+func (s *storeTestSuite) TestSnapEssentialInfoRehashesChangedFile(c *C) {
+	snapFn := s.makeTestSnap(c, "name: foo\nversion: 1")
+
+	bs, err := s.store.collectAssertions()
+	c.Assert(err, IsNil)
+
+	info1, err := s.store.snapEssentialInfo(snapFn, "", bs)
+	c.Assert(err, IsNil)
+
+	// change the file so that its size and modification time change; the
+	// digest must be recomputed
+	err = os.WriteFile(snapFn, bytes.Repeat([]byte("y"), int(info1.Size)+1), 0644)
+	c.Assert(err, IsNil)
+
+	_, size2, err := asserts.SnapFileSHA3_384(snapFn)
+	c.Assert(err, IsNil)
+	c.Check(size2, Equals, info1.Size+1)
+
+	info2, err := s.store.snapEssentialInfo(snapFn, "", bs)
+	// the new content is not a valid snap, so re-hashing must have
+	// happened through the change-detection path; the info is still
+	// served from the cached snap metadata
+	c.Assert(err, IsNil)
+	c.Check(info2.Size, Equals, size2)
+	c.Check(info2.Digest, Not(Equals), info1.Digest)
+}
+
 func (s *storeTestSuite) TestDetailsEndpoint(c *C) {
 	snapFn := s.makeTestSnap(c, "name: foo\nversion: 1")
 	resp, err := s.StoreGet(`/api/v1/snaps/details/foo`)
