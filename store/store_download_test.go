@@ -80,6 +80,12 @@ func (s *storeDownloadSuite) SetUpTest(c *C) {
 	s.mockXDelta = testutil.MockCommand(c, "xdelta3", "")
 	s.AddCleanup(s.mockXDelta.Restore)
 
+	// keep delta format selection unrestricted by default, individual
+	// tests can mock this to simulate low-memory systems
+	s.AddCleanup(store.MockAvailableMemory(func() (uint64, error) {
+		return 4 << 30, nil
+	}))
+
 	store.MockDownloadRetryStrategy(&s.BaseTest, retry.LimitCount(5, retry.LimitTime(1*time.Second,
 		retry.Exponential{
 			Initial: 1 * time.Millisecond,
@@ -707,10 +713,6 @@ func (s *storeDownloadSuite) TestDownloadDeltaSourceUnavailable(c *C) {
 }
 
 func (s *storeDownloadSuite) TestDownloadDelta(c *C) {
-	origUseDeltas := os.Getenv("SNAPD_USE_DELTAS_EXPERIMENTAL")
-	defer os.Setenv("SNAPD_USE_DELTAS_EXPERIMENTAL", origUseDeltas)
-	c.Assert(os.Setenv("SNAPD_USE_DELTAS_EXPERIMENTAL", "1"), IsNil)
-
 	dauthCtx := &testDauthContext{c: c}
 	sto := store.New(nil, dauthCtx)
 
@@ -778,6 +780,118 @@ func (s *storeDownloadSuite) TestDownloadDelta(c *C) {
 		} else {
 			c.Assert(err, IsNil)
 			c.Assert(path, testutil.FileEquals, "snap content via delta")
+		}
+	}
+}
+
+func (s *storeDownloadSuite) TestDownloadDeltaLowMemory(c *C) {
+	dauthCtx := &testDauthContext{c: c}
+	sto := store.New(nil, dauthCtx)
+
+	currentSnapPath := filepath.Join(dirs.SnapBlobDir, "snapname_24.snap")
+	c.Assert(os.MkdirAll(filepath.Dir(currentSnapPath), 0755), IsNil)
+	c.Assert(os.WriteFile(currentSnapPath, nil, 0644), IsNil)
+
+	snapAndXdelta3Deltas := []snap.DeltaInfo{
+		{DownloadURL: "snap-delta-url", Format: "snap-1-1-xdelta3", FromRevision: 24, ToRevision: 26},
+		{DownloadURL: "xdelta3-delta-url", Format: "xdelta3", FromRevision: 24, ToRevision: 26},
+	}
+
+	for i, testCase := range []struct {
+		availableMemory  uint64
+		memoryErr        error
+		supportedFormats []string
+		deltas           []snap.DeltaInfo
+		expectedURL      string
+		expectedFormat   string
+	}{
+		{
+			// Low memory: xdelta3 is preferred over snap-1-1-xdelta3 even
+			// though the latter is first in the supported formats.
+			availableMemory:  1 << 30,
+			supportedFormats: []string{"snap-1-1-xdelta3", "xdelta3"},
+			deltas:           snapAndXdelta3Deltas,
+			expectedURL:      "xdelta3-delta-url",
+			expectedFormat:   "xdelta3",
+		}, {
+			// Enough memory: the most preferred format is used.
+			availableMemory:  4 << 30,
+			supportedFormats: []string{"snap-1-1-xdelta3", "xdelta3"},
+			deltas:           snapAndXdelta3Deltas,
+			expectedURL:      "snap-delta-url",
+			expectedFormat:   "snap-1-1-xdelta3",
+		}, {
+			// Low memory and the store offers no xdelta3 delta: fall back
+			// to the full snap download.
+			availableMemory:  1 << 30,
+			supportedFormats: []string{"snap-1-1-xdelta3", "xdelta3"},
+			deltas:           snapAndXdelta3Deltas[:1],
+			expectedURL:      "full-snap-url",
+		}, {
+			// Low memory and xdelta3 is not amongst the locally supported
+			// formats: fall back to the full snap download.
+			availableMemory:  1 << 30,
+			supportedFormats: []string{"snap-1-1-xdelta3"},
+			deltas:           snapAndXdelta3Deltas,
+			expectedURL:      "full-snap-url",
+		}, {
+			// If the available memory cannot be determined, delta format
+			// selection is left unrestricted.
+			memoryErr:        errors.New("cannot read meminfo"),
+			supportedFormats: []string{"snap-1-1-xdelta3", "xdelta3"},
+			deltas:           snapAndXdelta3Deltas,
+			expectedURL:      "snap-delta-url",
+			expectedFormat:   "snap-1-1-xdelta3",
+		},
+	} {
+		c.Log("tc:", i)
+		restoreMem := store.MockAvailableMemory(func() (uint64, error) {
+			return testCase.availableMemory, testCase.memoryErr
+		})
+		dauthCtx.deltaFormats = testCase.supportedFormats
+
+		path := filepath.Join(dirs.GlobalRootDir, fmt.Sprintf("downloaded-lowmem-%d", i))
+		defer os.Remove(path)
+
+		restoreDownload := store.MockDownload(
+			func(_ context.Context, name, _, url string, _ *auth.UserState,
+				_ *store.Store, w io.ReadWriteSeeker, _ int64, _ progress.Meter,
+				_ *store.DownloadOptions,
+			) error {
+				c.Check(url, Equals, testCase.expectedURL)
+				if testCase.expectedFormat == "" {
+					c.Check(name, Equals, "snapname")
+					_, err := w.Write([]byte("full snap"))
+					return err
+				}
+				c.Check(name, Equals, "snapname (delta)")
+				_, err := w.Write([]byte("delta content"))
+				return err
+			})
+		restoreApply := store.MockApplyDelta(
+			func(_ context.Context, _ *store.Store, _ string, deltaPath string,
+				deltaInfo *snap.DeltaInfo, targetPath string, _ string,
+			) error {
+				c.Check(deltaInfo.Format, Equals, testCase.expectedFormat)
+				c.Check(deltaPath, testutil.FileEquals, "delta content")
+				return os.WriteFile(targetPath, []byte("snap content via delta"), 0644)
+			})
+
+		err := sto.Download(context.Background(), "snapname", path, &snap.DownloadInfo{
+			Sha3_384:    "sha3",
+			DownloadURL: "full-snap-url",
+			Deltas:      testCase.deltas,
+		}, nil, nil, nil)
+
+		restoreApply()
+		restoreDownload()
+		restoreMem()
+
+		c.Assert(err, IsNil)
+		if testCase.expectedFormat == "" {
+			c.Check(path, testutil.FileEquals, "full snap")
+		} else {
+			c.Check(path, testutil.FileEquals, "snap content via delta")
 		}
 	}
 }

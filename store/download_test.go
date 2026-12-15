@@ -435,10 +435,6 @@ var deltaTests = []struct {
 }}
 
 func (s *downloadSuite) TestDownloadWithDelta(c *C) {
-	origUseDeltas := os.Getenv("SNAPD_USE_DELTAS_EXPERIMENTAL")
-	defer os.Setenv("SNAPD_USE_DELTAS_EXPERIMENTAL", origUseDeltas)
-	c.Assert(os.Setenv("SNAPD_USE_DELTAS_EXPERIMENTAL", "1"), IsNil)
-
 	dirs.SetRootDir(c.MkDir())
 	defer dirs.SetRootDir("")
 	c.Assert(os.MkdirAll(dirs.SnapBlobDir, 0755), IsNil)

@@ -81,6 +81,12 @@ const (
 	snapDeltaFormatXdelta3 = "snap-1-1-xdelta3"
 )
 
+// Xdelta3Format is the store identifier of the original delta format, a
+// plain xdelta3 diff on the compressed snaps. Applying it has modest memory
+// requirements compared to newer formats, so it is the preferred fallback
+// on memory-constrained systems.
+const Xdelta3Format = xdelta3Format
+
 const (
 	// xdelta3 header, see https://datatracker.ietf.org/doc/html/rfc3284
 	xdelta3MagicNumber = uint32(0x00c4c3d6)

@@ -77,6 +77,44 @@ func TotalUsableMemory() (totalMem uint64, err error) {
 	return memTotal - cmaTotal, nil
 }
 
+// AvailableMemory returns the estimated amount of memory available for
+// starting new applications, without swapping, in bytes.
+//
+// It corresponds to the MemAvailable field of /proc/meminfo.
+func AvailableMemory() (uint64, error) {
+	f, err := os.Open(procMeminfo)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	s := bufio.NewScanner(f)
+
+	var memAvailable uint64
+	for s.Scan() {
+		l := strings.TrimSpace(s.Text())
+		if !strings.HasPrefix(l, "MemAvailable:") {
+			continue
+		}
+		// The kernel always emits MemAvailable in kB.
+		fields := strings.Fields(l)
+		if len(fields) != 3 || fields[2] != "kB" {
+			return 0, fmt.Errorf("cannot process unexpected meminfo entry %q", l)
+		}
+		v, err := strconv.ParseUint(fields[1], 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("cannot convert memory size value: %v", err)
+		}
+		memAvailable = v * 1024
+	}
+	if err := s.Err(); err != nil {
+		return 0, err
+	}
+	if memAvailable == 0 {
+		return 0, fmt.Errorf("cannot determine the amount of available memory in the system from %s", procMeminfo)
+	}
+	return memAvailable, nil
+}
+
 func MockProcMeminfo(newPath string) (restore func()) {
 	MustBeTestBinary("mocking can only be done from tests")
 	oldProcMeminfo := procMeminfo

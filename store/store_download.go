@@ -836,11 +836,45 @@ func doDownloadReqImpl(ctx context.Context, storeURL *url.URL, cdnHeader string,
 	return s.doRequest(ctx, cli, reqOptions, user)
 }
 
+// deltaLowMemoryLimit is the amount of available system memory below which
+// memory-intensive delta formats (e.g. snap-1-1-xdelta3, which requires
+// recompressing the target snap with mksquashfs) are not used. Below the limit
+// only plain xdelta3 deltas are considered; if the store offers none, the
+// full snap is downloaded instead.
+const deltaLowMemoryLimit = 1536 << 20 // 1.5 GiB
+
+var osutilAvailableMemory = osutil.AvailableMemory
+
+// lowMemoryForDeltas reports whether the available system memory is below
+// deltaLowMemoryLimit. If the available memory cannot be determined, the
+// delta format selection is left unrestricted.
+func lowMemoryForDeltas() bool {
+	avail, err := osutilAvailableMemory()
+	if err != nil {
+		logger.Noticef("cannot determine available memory, not restricting delta formats: %v", err)
+		return false
+	}
+	return avail < deltaLowMemoryLimit
+}
+
 // selectDelta selects the preferred supported delta with a locally available
 // source revision amongst the options in downloadInfo.
 func (s *Store) selectDelta(name string, downloadInfo *snap.DownloadInfo) (*snap.DeltaInfo, error) {
 	var deltaInfo snap.DeltaInfo
 	deltaFormats := s.supportedDeltaFormats()
+	if lowMemoryForDeltas() {
+		var xdelta3Only []string
+		for _, format := range deltaFormats {
+			if format == squashfs.Xdelta3Format {
+				xdelta3Only = append(xdelta3Only, format)
+			}
+		}
+		if len(xdelta3Only) == 0 {
+			return nil, fmt.Errorf("not enough free memory to apply the delta formats supported for %q", name)
+		}
+		logger.Debugf("Less than 1.5GB of free RAM, restricting delta formats for %q to %v", name, xdelta3Only)
+		deltaFormats = xdelta3Only
+	}
 	idx := len(deltaFormats)
 	for _, info := range downloadInfo.Deltas {
 		// Priority is determined by the order returned by

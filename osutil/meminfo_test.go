@@ -163,6 +163,64 @@ MemFree:         3478104 kB
 	c.Check(mem, Equals, uint64(929956-131072)*1024)
 }
 
+func (s *meminfoSuite) TestAvailableMemoryHappy(c *C) {
+	p := filepath.Join(c.MkDir(), "meminfo")
+	restore := osutil.MockProcMeminfo(p)
+	defer restore()
+
+	c.Assert(os.WriteFile(p, []byte(meminfoExampleFromLiveSystem), 0644), IsNil)
+
+	mem, err := osutil.AvailableMemory()
+	c.Assert(err, IsNil)
+	c.Check(mem, Equals, uint64(20527364)*1024)
+
+	c.Assert(os.WriteFile(p, []byte(meminfoExampleFromPi3), 0644), IsNil)
+
+	mem, err = osutil.AvailableMemory()
+	c.Assert(err, IsNil)
+	c.Check(mem, Equals, uint64(676936)*1024)
+}
+
+func (s *meminfoSuite) TestAvailableMemoryFromHost(c *C) {
+	mem, err := osutil.AvailableMemory()
+	c.Assert(err, IsNil)
+	c.Check(mem > uint64(0), Equals, true)
+}
+
+func (s *meminfoSuite) TestAvailableMemoryUnhappy(c *C) {
+	p := filepath.Join(c.MkDir(), "meminfo")
+	restore := osutil.MockProcMeminfo(p)
+	defer restore()
+
+	const noMemAvailable = `MemTotal:       32876680 kB
+MemFree:         3478104 kB
+`
+	const notkBMemAvailable = `MemAvailable:   20527364 MB
+`
+	const badMemAvailable = `MemAvailable:   abcdef kB
+`
+
+	for _, tc := range []struct {
+		content, err string
+	}{
+		{
+			content: noMemAvailable,
+			err:     `cannot determine the amount of available memory in the system from .*/meminfo`,
+		}, {
+			content: notkBMemAvailable,
+			err:     `cannot process unexpected meminfo entry "MemAvailable:   20527364 MB"`,
+		}, {
+			content: badMemAvailable,
+			err:     `cannot convert memory size value: strconv.ParseUint: parsing "abcdef": invalid syntax`,
+		},
+	} {
+		c.Assert(os.WriteFile(p, []byte(tc.content), 0644), IsNil)
+		mem, err := osutil.AvailableMemory()
+		c.Assert(err, ErrorMatches, tc.err)
+		c.Check(mem, Equals, uint64(0))
+	}
+}
+
 func (s *meminfoSuite) TestMemInfoFromHost(c *C) {
 	mem, err := osutil.TotalUsableMemory()
 	c.Assert(err, IsNil)

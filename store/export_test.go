@@ -170,6 +170,14 @@ func MockDoDownloadReq(f func(ctx context.Context, storeURL *url.URL, cdnHeader 
 	}
 }
 
+func MockAvailableMemory(f func() (uint64, error)) (restore func()) {
+	origAvailableMemory := osutilAvailableMemory
+	osutilAvailableMemory = f
+	return func() {
+		osutilAvailableMemory = origAvailableMemory
+	}
+}
+
 func MockApplyDelta(f func(ctx context.Context, s *Store, name string, deltaPath string, deltaInfo *snap.DeltaInfo, targetPath string, targetSha3_384 string) error) (restore func()) {
 	origApplyDelta := applyDelta
 	applyDelta = f
