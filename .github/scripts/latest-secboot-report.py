@@ -822,11 +822,12 @@ def choose_note(
 ):
     """The Mattermost line for this attempt, or None when staying quiet.
 
-    A later attempt of a run that already posted does not post again.
-    A failed webhook has no sent marker, so a later attempt retries it.
+    A later attempt of a run that already posted returns the sent marker
+    and does not post again, so the replacement report keeps it. A failed
+    webhook has no sent marker, so a later attempt retries it.
     """
     if already_sent(own_report):
-        return None
+        return SENT_NOTE
     recover = (
         not notify_allowed(env, current, jobs)
         and same_streak(current, conclusions) > STREAK

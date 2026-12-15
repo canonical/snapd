@@ -189,7 +189,7 @@ class NotifyGateTests(unittest.TestCase):
         self.assertEqual(note, report.SENT_NOTE)
         self.assertEqual(len(calls), 1)
 
-    def test_sent_marker_suppresses_another_post(self):
+    def test_sent_marker_survives_three_replacements(self):
         calls = []
         env = {
             NOTIFY_ENV: "true",
@@ -199,23 +199,53 @@ class NotifyGateTests(unittest.TestCase):
             "GITHUB_ACTOR": APP_ACTOR,
             "GITHUB_RUN_ATTEMPT": "2",
         }
-        note = report.choose_note(
+        jobs = [
+            {
+                "name": "spread nested-ubuntu-26.04 / run-spread",
+                "conclusion": "failure",
+            }
+        ]
+        previous = ["failure", "failure", "failure", "failure"]
+
+        def post(url, message):
+            calls.append(message)
+
+        first = report.choose_note(
             env,
             "failure",
-            [
-                {
-                    "name": "spread nested-ubuntu-26.04 / run-spread",
-                    "conclusion": "failure",
-                }
-            ],
-            ["failure", "failure", "failure", "failure"],
-            lambda url, message: calls.append(message),
+            jobs,
+            previous,
+            post,
             report.DEFERRED_NOTE,
-            report.SENT_NOTE,
+            None,
             "v1",
         )
-        self.assertIsNone(note)
-        self.assertEqual(calls, [])
+        self.assertEqual(first, report.SENT_NOTE)
+        self.assertEqual(len(calls), 1)
+        # The next replacement must keep the marker without posting.
+        second = report.choose_note(
+            env,
+            "failure",
+            jobs,
+            previous,
+            post,
+            report.DEFERRED_NOTE,
+            first,
+            "v1",
+        )
+        self.assertEqual(second, report.SENT_NOTE)
+        third = report.choose_note(
+            env,
+            "failure",
+            jobs,
+            previous,
+            post,
+            report.DEFERRED_NOTE,
+            second,
+            "v1",
+        )
+        self.assertEqual(third, report.SENT_NOTE)
+        self.assertEqual(len(calls), 1)
 
 
 APP_ACTOR = "latest-secboot[bot]"
