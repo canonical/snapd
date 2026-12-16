@@ -1042,11 +1042,6 @@ func (m *DeviceManager) doForgetSerialAndKey(t *state.Task, _ *tomb.Tomb) error 
 		return fmt.Errorf("internal error: cannot find delete-device-key task %q", deleteKeyTaskID)
 	}
 
-	if deleteKeyTask.Has("old-key-id") {
-		// already forgotten
-		return nil
-	}
-
 	var noRegistrationUntilReboot bool
 	err = t.Get("no-registration-until-reboot", &noRegistrationUntilReboot)
 	if err != nil && !errors.Is(err, state.ErrNoState) {
@@ -1070,6 +1065,7 @@ func (m *DeviceManager) doForgetSerialAndKey(t *state.Task, _ *tomb.Tomb) error 
 		if err != nil && !errors.Is(err, os.ErrExist) {
 			return err
 		}
+		// on os.ErrExist this change does not own the file, so leave it as is
 		if err == nil {
 			createdNoRegister = true
 			err = f.Close()
@@ -1101,6 +1097,7 @@ func (m *DeviceManager) doForgetSerialAndKey(t *state.Task, _ *tomb.Tomb) error 
 	}
 	m.lastBecomeOperationalAttempt = time.Time{}
 	m.becomeOperationalBackoff = 0
+	t.SetStatus(state.DoneStatus)
 
 	return nil
 }

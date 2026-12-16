@@ -3383,50 +3383,6 @@ func (s *deviceMgrSerialSuite) TestUnregisterUndoRemovesCreatedNoRegister(c *C) 
 	}
 }
 
-func (s *deviceMgrSerialSuite) TestDoForgetSerialAndKeyIdempotent(c *C) {
-	restore := release.MockOnClassic(true)
-	defer restore()
-
-	s.setPCModelInState(c)
-
-	s.state.Lock()
-	defer s.state.Unlock()
-
-	s.state.Set("seeded", true)
-	s.addKeyToManagerInState(c)
-	keyID := devKey.PublicKey().ID()
-
-	chg := s.state.NewChange("unregister-device", "...")
-	deleteKey := s.state.NewTask("delete-device-key", "...")
-	first := s.state.NewTask("forget-serial-and-key", "1st")
-	first.Set("no-registration-until-reboot", true)
-	first.Set("delete-key-task", deleteKey.ID())
-	second := s.state.NewTask("forget-serial-and-key", "2nd")
-	second.Set("delete-key-task", deleteKey.ID())
-	second.WaitFor(first)
-	third := s.state.NewTask("forget-serial-and-key", "3rd")
-	third.Set("delete-key-task", deleteKey.ID())
-	third.WaitFor(second)
-	deleteKey.WaitFor(third)
-	chg.AddAll(state.NewTaskSet(first, second, third, deleteKey))
-
-	s.state.Unlock()
-	s.settle(c)
-	s.state.Lock()
-
-	c.Assert(chg.Err(), IsNil)
-	c.Check(chg.Status(), Equals, state.DoneStatus)
-
-	var oldKeyID string
-	c.Assert(deleteKey.Get("old-key-id", &oldKeyID), IsNil)
-	c.Check(oldKeyID, Equals, keyID)
-
-	device, err := devicestatetest.Device(s.state)
-	c.Assert(err, IsNil)
-	c.Check(device.Serial, Equals, "")
-	c.Check(device.KeyID, Equals, "")
-}
-
 func (s *deviceMgrSerialSuite) TestDoDeleteDeviceKeyIdempotent(c *C) {
 	restore := release.MockOnClassic(true)
 	defer restore()
