@@ -3231,14 +3231,14 @@ func (s *deviceMgmtMgrSuite) TestUpdateConfdbControlOK(c *C) {
 				Authentications: []string{"store"},
 				Views:           []string{"account/confdb/view"},
 			},
-			summary: "Delegate confdb views to jane",
+			summary: `Delegate confdb views to "jane"`,
 		},
 		{
 			action: devicemgmtstate.ConfdbControlAction{
 				Action:     "undelegate",
 				OperatorID: "jane",
 			},
-			summary: "Undelegate confdb views from jane",
+			summary: `Undelegate confdb views from "jane"`,
 		},
 	}
 
@@ -3266,6 +3266,20 @@ func (s *deviceMgmtMgrSuite) TestUpdateConfdbControlOK(c *C) {
 
 		st.Unlock()
 	}
+}
+
+func (s *deviceMgmtMgrSuite) TestUpdateConfdbControlUnknownAction(c *C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	chg, err := devicemgmtstate.UpdateConfdbControl(st, devicemgmtstate.ConfdbControlAction{
+		Action:     "invalid",
+		OperatorID: "jane",
+	})
+	c.Check(err, ErrorMatches, `unknown action "invalid"`)
+	c.Check(chg, IsNil)
+	c.Check(st.Changes(), HasLen, 0)
 }
 
 func (s *deviceMgmtMgrSuite) TestUpdateConfdbControlConflict(c *C) {
@@ -3326,11 +3340,11 @@ func (s *deviceMgmtMgrSuite) TestUpdateConfdbControlConflict(c *C) {
 
 		existing := st.NewChange(tc.changeKind, "existing change")
 		updateTask := st.NewTask("update-confdb-control", "update")
-		updateTask.SetStatus(tc.updateStatus)
 		existing.AddTask(updateTask)
 		uploadTask := st.NewTask("upload-confdb-control", "upload")
-		uploadTask.SetStatus(tc.uploadStatus)
 		existing.AddTask(uploadTask)
+		updateTask.SetStatus(tc.updateStatus)
+		uploadTask.SetStatus(tc.uploadStatus)
 
 		chg, err := devicemgmtstate.UpdateConfdbControl(st, action)
 		if tc.expectErr {
@@ -3744,6 +3758,21 @@ func (s *deviceMgmtMgrSuite) TestDoUploadConfdbControlRetriesOnContextCancellati
 	s.st.Lock()
 
 	c.Assert(err, FitsTypeOf, &state.Retry{})
+}
+
+func (s *deviceMgmtMgrSuite) TestUploadConfdbControlBlocked(c *C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	upload1 := st.NewTask("upload-confdb-control", "upload 1")
+	upload2 := st.NewTask("upload-confdb-control", "upload 2")
+	other := st.NewTask("update-confdb-control", "update")
+
+	c.Check(devicemgmtstate.UploadConfdbControlBlocked(other, []*state.Task{upload1}), Equals, false)
+	c.Check(devicemgmtstate.UploadConfdbControlBlocked(upload2, nil), Equals, false)
+	c.Check(devicemgmtstate.UploadConfdbControlBlocked(upload2, []*state.Task{other}), Equals, false)
+	c.Check(devicemgmtstate.UploadConfdbControlBlocked(upload2, []*state.Task{other, upload1}), Equals, true)
 }
 
 func changesOfKind(changes []*state.Change, kind string) []*state.Change {

@@ -58,5 +58,7 @@ post:
       $ref: '../components/responses/BadRequest.yaml'
     401:
       $ref: '../components/responses/AccessDenied.yaml'
+    409:
+      $ref: '../components/responses/Conflict.yaml'
     500:
       $ref: '../components/responses/InternalError.yaml'

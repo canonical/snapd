@@ -1164,14 +1164,19 @@ func checkConfdbControlUpdateConflict(st *state.State) error {
 // assertion and upload it to the Store. It returns a *snapstate.ChangeConflictError
 // if another confdb-control update task is already in progress.
 func UpdateConfdbControl(st *state.State, action ConfdbControlAction) (*state.Change, error) {
+	var summary string
+	switch action.Action {
+	case "delegate":
+		summary = fmt.Sprintf("Delegate confdb views to %q", action.OperatorID)
+	case "undelegate":
+		summary = fmt.Sprintf("Undelegate confdb views from %q", action.OperatorID)
+	default:
+		return nil, fmt.Errorf("unknown action %q", action.Action)
+	}
+
 	err := checkConfdbControlUpdateConflict(st)
 	if err != nil {
 		return nil, err
-	}
-
-	summary := fmt.Sprintf("Delegate confdb views to %s", action.OperatorID)
-	if action.Action == "undelegate" {
-		summary = fmt.Sprintf("Undelegate confdb views from %s", action.OperatorID)
 	}
 
 	chg := st.NewChange(updateConfdbControlChangeKind, summary)
