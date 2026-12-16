@@ -198,8 +198,52 @@ func HoldRefreshesBySystem(st *state.State, level HoldLevel, holdTime string, ho
 	for _, holdSnap := range holdSnaps {
 		affectingSnaps = append(affectingSnaps, holdSnap.String())
 	}
-	_, err = HoldRefresh(st, level, "system", holdDuration, affectingSnaps...)
-	return err
+	if _, err := HoldRefresh(st, level, "system", holdDuration, affectingSnaps...); err != nil {
+		return err
+	}
+
+	return clearRefreshInhibition(st, snaps, holdSnaps)
+}
+
+// clearRefreshInhibition clears the inhibited auto-refresh state of the given
+// snaps that are effectively held, so that clients are no longer told that the
+// snaps will be refreshed once closed. Monitoring of the snaps is left running,
+// as it checks for holds once the snaps close.
+func clearRefreshInhibition(st *state.State, snaps map[naming.InstanceName]*SnapState, snapNames []naming.InstanceName) error {
+	var held map[string][]string
+	for _, instanceName := range snapNames {
+		snapst := snaps[instanceName]
+		if snapst.RefreshInhibitedTime == nil {
+			continue
+		}
+
+		if held == nil {
+			var err error
+			if held, err = HeldSnaps(st, HoldAutoRefresh); err != nil {
+				return err
+			}
+		}
+		if _, ok := held[instanceName.String()]; !ok {
+			// the hold isn't effective (e.g. its deadline is in the past)
+			continue
+		}
+
+		snapst.RefreshInhibitedTime = nil
+		Set(st, instanceName, snapst)
+	}
+
+	return maybeAddRefreshInhibitNotice(st)
+}
+
+// isHeldForAutoRefresh returns whether the snap is currently held at a level
+// that prevents it from being auto-refreshed.
+func isHeldForAutoRefresh(st *state.State, snapName string) (bool, error) {
+	held, err := HeldSnaps(st, HoldAutoRefresh)
+	if err != nil {
+		return false, err
+	}
+	_, ok := held[snapName]
+	return ok, nil
 }
 
 // HoldRefresh marks affectingSnaps as held for refresh for up to holdTime.
