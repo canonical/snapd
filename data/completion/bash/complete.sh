@@ -96,7 +96,13 @@ _complete_from_snap() {
             COMPREPLY+=(compgen -A "$bounced" -- "${COMP_WORDS[$COMP_CWORD]}")
         fi
     } < <(
-        snap run --command=complete "$1" "$COMP_TYPE" "$COMP_KEY" "$COMP_POINT" "$COMP_CWORD" "$COMP_WORDBREAKS" "$COMP_LINE" "${COMP_WORDS[@]}" 2>/dev/null || return 1
+        # NOTE: do not use "return" here, not even as "... || return 1":
+        # this process substitution runs in a forked child of the interactive
+        # shell, and on old bash (e.g. 4.3 on xenial) a "return" in such a
+        # child does not terminate it; the child instead resumes the
+        # interactive read loop, racing the parent for terminal input and
+        # keeping the terminal open forever.
+        snap run --command=complete "$1" "$COMP_TYPE" "$COMP_KEY" "$COMP_POINT" "$COMP_CWORD" "$COMP_WORDBREAKS" "$COMP_LINE" "${COMP_WORDS[@]}" 2>/dev/null || true
     )
 
 }
