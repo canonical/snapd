@@ -1,0 +1,48 @@
+summary: snap-confine helper reliably checks that its parent is alive
+
+details: |
+    When snap-confine starts an application it forks a helper process that
+    captures the mount namespace. The helper checks that its parent is alive
+    after arranging to be notified of its death. On cgroup v1 systems the
+    parent temporarily switches to root to join the freezer cgroup. The
+    helper runs as the calling user without CAP_KILL, so probing the parent
+    with kill(2) during that window failed with EPERM, and snap-confine died
+    with "cannot confirm that parent process is alive".
+
+    The helper is usually scheduled before the parent reaches that window.
+    The test pins the application and a few busy loops to a single CPU so
+    that the helper runs late, and then starts the application as a non-root
+    user many times.
+
+environment:
+    ITERATIONS: 100
+    HOGS: 3
+
+prepare: |
+    "$TESTSTOOLS"/snaps-state install-local test-snapd-sh
+    # Run once to create and preserve the mount namespace, so that the
+    # remaining iterations use the fast path in which the helper can run late.
+    su -l -c "snap run test-snapd-sh.sh -c true" test
+
+restore: |
+    if [ -f hogs.pid ]; then
+        # shellcheck disable=SC2046
+        kill $(cat hogs.pid) || true
+        rm -f hogs.pid
+    fi
+
+execute: |
+    for _ in $(seq "$HOGS"); do
+        taskset -c 0 sh -c 'while :; do :; done' >/dev/null 2>&1 &
+        echo "$!" >> hogs.pid
+    done
+
+    # Without the fix, snap-confine fails here with "cannot confirm that
+    # parent process is alive: Operation not permitted".
+    for _ in $(seq "$ITERATIONS"); do
+        su -l -c "taskset -c 0 snap run test-snapd-sh.sh -c true" test
+    done
+
+    # shellcheck disable=SC2046
+    kill $(cat hogs.pid)
+    rm -f hogs.pid
