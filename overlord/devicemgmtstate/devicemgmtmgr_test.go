@@ -3175,10 +3175,12 @@ func (s *deviceMgmtMgrSuite) TestRequestConfdbControlUploadOK(c *C) {
 	s.st.Lock()
 	defer s.st.Unlock()
 
-	devicemgmtstate.RequestConfdbControlUpload(s.st)
+	chg := devicemgmtstate.RequestConfdbControlUpload(s.st)
+	c.Assert(chg, NotNil)
 
 	changes := changesOfKind(s.st.Changes(), "upload-confdb-control")
 	c.Assert(changes, HasLen, 1)
+	c.Check(chg.ID(), Equals, changes[0].ID())
 
 	tasks := changes[0].Tasks()
 	c.Assert(tasks, HasLen, 1)
@@ -3188,12 +3190,13 @@ func (s *deviceMgmtMgrSuite) TestRequestConfdbControlUploadOK(c *C) {
 
 func (s *deviceMgmtMgrSuite) TestRequestConfdbControlUploadExistingChange(c *C) {
 	tcs := []struct {
-		name       string
-		kind       string
-		taskStatus state.Status
-		expected   int // upload changes after the call
+		name          string
+		kind          string
+		taskStatus    state.Status
+		expected      int // upload changes after the call
+		reuseExisting bool
 	}{
-		{name: "upload waiting to run", kind: "upload-confdb-control", taskStatus: state.DoStatus, expected: 1},
+		{name: "upload waiting to run", kind: "upload-confdb-control", taskStatus: state.DoStatus, expected: 1, reuseExisting: true},
 		{name: "upload running", kind: "upload-confdb-control", taskStatus: state.DoingStatus, expected: 2},
 		{name: "upload done", kind: "upload-confdb-control", taskStatus: state.DoneStatus, expected: 2},
 		{name: "other change waiting", kind: "device-management-exchange", taskStatus: state.DoStatus, expected: 1},
@@ -3208,7 +3211,13 @@ func (s *deviceMgmtMgrSuite) TestRequestConfdbControlUploadExistingChange(c *C) 
 		t.SetStatus(tc.taskStatus)
 		chg.AddTask(t)
 
-		devicemgmtstate.RequestConfdbControlUpload(st)
+		got := devicemgmtstate.RequestConfdbControlUpload(st)
+		c.Assert(got, NotNil, Commentf("%s", tc.name))
+		if tc.reuseExisting {
+			c.Check(got.ID(), Equals, chg.ID(), Commentf("%s", tc.name))
+		} else {
+			c.Check(got.ID(), Not(Equals), chg.ID(), Commentf("%s", tc.name))
+		}
 
 		changes := changesOfKind(st.Changes(), "upload-confdb-control")
 		c.Check(changes, HasLen, tc.expected, Commentf("%s", tc.name))

@@ -277,8 +277,8 @@ func handleConfdbControlAction(c *Command, r *http.Request, user *auth.UserState
 		return InternalError(err.Error())
 	}
 
-	// No ensureStateSoon, to batch quick successive delegation changes together.
-	devicemgmtstate.RequestConfdbControlUpload(st)
+	chg := devicemgmtstate.RequestConfdbControlUpload(st)
+	ensureStateSoon(st)
 
-	return SyncResponse(nil)
+	return AsyncResponse(nil, chg.ID())
 }

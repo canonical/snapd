@@ -800,9 +800,10 @@ func (s *confdbSuite) TestWriteAccessTimeout(c *C) {
 type confdbControlSuite struct {
 	apiBaseSuite
 
-	st     *state.State
-	brands *assertstest.SigningAccounts
-	serial *asserts.Serial
+	st               *state.State
+	brands           *assertstest.SigningAccounts
+	serial           *asserts.Serial
+	ensureSoonCalled int
 }
 
 var _ = Suite(&confdbControlSuite{})
@@ -832,6 +833,12 @@ func (s *confdbControlSuite) SetUpTest(c *C) {
 
 	storeStack := assertstest.NewStoreStack("can0nical", nil)
 	s.brands = assertstest.NewSigningAccounts(storeStack)
+
+	s.ensureSoonCalled = 0
+	_, restore := daemon.MockEnsureStateSoon(func(st *state.State) {
+		s.ensureSoonCalled++
+	})
+	s.AddCleanup(restore)
 }
 
 func (s *confdbControlSuite) setFeatureFlag(c *C, confName string) {
@@ -938,9 +945,9 @@ func (s *confdbControlSuite) TestConfdbControlActionOK(c *C) {
 	c.Assert(err, IsNil)
 	s.asUserAuth(c, req)
 
-	rsp := s.syncReq(c, req, nil, actionIsExpected)
-	c.Assert(rsp.Status, Equals, 200)
-	c.Check(rsp.Result, DeepEquals, nil)
+	rsp := s.asyncReq(c, req, nil, actionIsExpected)
+	c.Assert(rsp.Status, Equals, 202)
+	c.Check(rsp.Result, IsNil)
 
 	s.st.Lock()
 	a, err := assertstate.DB(s.st).Find(
@@ -954,10 +961,12 @@ func (s *confdbControlSuite) TestConfdbControlActionOK(c *C) {
 
 	chgs := s.uploadChanges()
 	c.Assert(chgs, HasLen, 1)
+	c.Check(rsp.Change, Equals, chgs[0].ID())
 	tasks := chgs[0].Tasks()
 	c.Assert(tasks, HasLen, 1)
 	c.Check(tasks[0].Kind(), Equals, "upload-confdb-control")
 	c.Check(tasks[0].Status(), Equals, state.DoStatus)
+	c.Check(s.ensureSoonCalled, Equals, 1)
 	s.st.Unlock()
 }
 
@@ -976,6 +985,7 @@ func (s *confdbControlSuite) TestConfdbControlActionSigningErr(c *C) {
 	s.st.Lock()
 	defer s.st.Unlock()
 	c.Check(s.uploadChanges(), HasLen, 0)
+	c.Check(s.ensureSoonCalled, Equals, 0)
 }
 
 func (s *confdbControlSuite) TestConfdbControlActionAckErr(c *C) {
@@ -1026,6 +1036,7 @@ func (s *confdbControlSuite) TestConfdbControlActionAckErr(c *C) {
 	s.st.Lock()
 	defer s.st.Unlock()
 	c.Check(s.uploadChanges(), HasLen, 0)
+	c.Check(s.ensureSoonCalled, Equals, 0)
 }
 
 func (s *confdbControlSuite) TestConfdbControlActionInvalidRequest(c *C) {
@@ -1061,6 +1072,7 @@ func (s *confdbControlSuite) TestConfdbControlActionInvalidRequest(c *C) {
 
 		s.st.Lock()
 		c.Check(s.uploadChanges(), HasLen, 0)
+		c.Check(s.ensureSoonCalled, Equals, 0)
 		s.st.Unlock()
 	}
 }

@@ -1129,8 +1129,8 @@ func findChangeByMgmtMessageKey(st *state.State, msgKey string) *state.Change {
 }
 
 // RequestConfdbControlUpload requests an upload of the latest confdb-control
-// assertion.
-func RequestConfdbControlUpload(st *state.State) {
+// assertion and returns the change that will perform it.
+func RequestConfdbControlUpload(st *state.State) *state.Change {
 	for _, chg := range st.Changes() {
 		if chg.Kind() != uploadConfdbControlChangeKind || chg.Status().Ready() {
 			continue
@@ -1138,13 +1138,14 @@ func RequestConfdbControlUpload(st *state.State) {
 
 		for _, t := range chg.Tasks() {
 			if t.Status() == state.DoStatus {
-				return
+				return chg
 			}
 		}
 	}
 
 	chg := st.NewChange(uploadConfdbControlChangeKind, "Upload confdb-control assertion to the Store")
 	chg.AddTask(st.NewTask(uploadConfdbControlTaskKind, "Upload confdb-control assertion"))
+	return chg
 }
 
 // doUploadConfdbControl uploads the latest confdb-control assertion.
