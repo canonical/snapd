@@ -10,8 +10,9 @@ details: |
 
     A snap declaring a plug on this interface must be able to create and destroy
     a domain. The test uses a snap that carries a unikernel built to be run on
-    top of qemu, boot and respond to ping. Once the domain is created, the test
-    checks connectivity to the unikernel.
+    top of qemu, boot and respond to ping. Libvirt passes the preconfigured TAP
+    device to QEMU. Once the domain is created, the test checks connectivity to
+    the unikernel.
 
 systems: [ubuntu-2*]
 
@@ -22,10 +23,6 @@ skip:
 prepare: |
     # Given test user is added to the libvirt group
     adduser test libvirt
-
-    echo "And libvirt is configured to manage /dev/net/tun"
-    systemctl stop libvirtd.service || true
-    echo 'cgroup_device_acl = ["/dev/net/tun", "/dev/random", "/dev/urandom"]' | tee -a /etc/libvirt/qemu.conf
 
     echo "And the required services up"
     systemctl start libvirtd.service
