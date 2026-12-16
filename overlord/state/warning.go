@@ -123,19 +123,26 @@ func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 			}
 			sort.Strings(snaps)
 			addNoticeOptions.Data["details"] = fmt.Sprintf("(%s); close running apps to continue refresh.", strutil.Quoted(snaps))
+			addNoticeOptions.Data["details-last-changed"] = w.FirstAdded.UTC().Format(time.RFC3339Nano)
 			w.Message = "cannot refresh snaps due to running apps"
+		}
+		// Preserve existing timestamp and last-shown only if the details
+		// match; otherwise the migrated warning may contain unseen changes.
+		details := addNoticeOptions.Data["details"]
+		sameDetails := func(oldData map[string]string) bool {
+			return oldData["details"] == details
+		}
+		preserve := map[string]func(oldData map[string]string) bool{}
+		if details != "" {
+			preserve["details-last-changed"] = sameDetails
 		}
 		if w.LastShown != nil {
 			addNoticeOptions.Data["last-shown"] = w.LastShown.Format(time.RFC3339Nano)
 		} else {
-			// Preserve last-shown only if the details match; otherwise the
-			// migrated warning may contain unseen changes.
-			details := addNoticeOptions.Data["details"]
-			addNoticeOptions.PreserveDataKeysIf = map[string]func(oldData map[string]string) bool{
-				"last-shown": func(oldData map[string]string) bool {
-					return oldData["details"] == details
-				},
-			}
+			preserve["last-shown"] = sameDetails
+		}
+		if len(preserve) > 0 {
+			addNoticeOptions.PreserveDataKeysIf = preserve
 		}
 
 		if len(addNoticeOptions.Data) == 0 {
