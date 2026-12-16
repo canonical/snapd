@@ -8,14 +8,14 @@ if {$::env(_COMPLETE_SH)} {
     send "source $::env(SPREAD_PATH)/data/completion/bash/complete.sh\n"
     next
 }
-chat "$::env(CMD) \t\t" $::env(_OUT0)
+chatr "$::env(CMD) \t\t" $::env(_OUT0)
 cancel
 # completion when the cursor is not at the end of the line:
 set back1 [string repeat "\b" [string length $::env(_KEY1)]]
-chat "$::env(CMD) $::env(_KEY1)$back1\t\t" $::env(_OUT0)
+chatr "$::env(CMD) $::env(_KEY1)$back1\t\t" $::env(_OUT0)
 cancel
-chat "$::env(CMD) $::env(_KEY1)\t" $::env(_OUT1)
+chatr "$::env(CMD) $::env(_KEY1)\t" $::env(_OUT1)
 cancel
-chat "$::env(CMD) $::env(_KEY2)\t\t" $::env(_OUT2)
+chatr "$::env(CMD) $::env(_KEY2)\t\t" $::env(_OUT2)
 cancel
 brexit

@@ -7,15 +7,19 @@ proc delay {} {
     sleep 0.5
 }
 
-# chat sends outstr and then waits for instr in the reply. Completing a snap
-# command goes through "snap run --command=complete", which can fail
-# transiently on a busy system, for example while snapd is replacing security
-# profiles. Such a failure produces an empty completion (a terminal bell)
-# instead of the expected candidates, and without a retry it fails the whole
-# test. Retry a bounded number of times so that a transient failure of the
-# completion machinery does not fail the test; a persistent failure still
-# fails as before.
-proc chat {outstr instr {keep false}} {
+# chat sends outstr and then waits for instr in the reply.
+#
+# If may_retry is true, a missing reply is retried a bounded number of times:
+# the current, possibly incomplete, command line is cancelled and outstr is
+# sent again after a fresh prompt. This is only safe for chats whose outstr is
+# a complete, self-contained command line; chats that continue or execute an
+# existing line must not enable it. Completing a snap command goes through
+# "snap run --command=complete", which can fail transiently on a busy system,
+# for example while snapd is replacing security profiles; such a failure
+# produces an empty completion (a terminal bell) instead of the expected
+# candidates, and without a retry it fails the whole test. A persistent
+# failure still fails as before.
+proc chat {outstr instr {keep false} {may_retry false}} {
     set attempts 3
     while true {
         send -s $outstr
@@ -35,6 +39,10 @@ proc chat {outstr instr {keep false}} {
         if {!$expired} {
             return
         }
+        if {!$may_retry} {
+            puts "timeout"
+            exit 1
+        }
         incr attempts -1
         if {$attempts == 0} {
             puts "timeout"
@@ -45,6 +53,12 @@ proc chat {outstr instr {keep false}} {
         # a fresh prompt before retrying.
         cancel
     }
+}
+
+# chatr is chat with retries on transient failures of the completion
+# machinery; use it only for complete, self-contained command lines.
+proc chatr {outstr instr} {
+    chat $outstr $instr false true
 }
 
 proc rechat {outstr inre {keep false}} {
@@ -91,8 +105,8 @@ proc brexit {} {
     set attempts 6
     while {$attempts > 0} {
         if {$attempts == 4 || $attempts == 2} {
-            # kill sibling shells competing for the terminal
-            send -s "\u0015for p in \$(pidof -o \$\$ bash); do kill -9 \"\$p\"; done\r"
+            # kill children of the spawned shell competing for the terminal
+            send -s "\u0015for p in \$(ps -o pid= --ppid \$\$); do kill -9 \"\$p\" 2>/dev/null; done\r"
             sleep 1
         }
         # discard any partial input line, then exit
