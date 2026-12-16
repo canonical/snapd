@@ -577,6 +577,36 @@ static bool is_base_transition(const sc_invocation *inv) {
     return !sc_streq(inv->orig_base_snap_name, base_snap_name);
 }
 
+// sc_confirm_parent_alive checks that the parent process is still alive using
+// kill(parent, 0), but tolerates transient EPERM errors.
+//
+// On cgroup v1 systems the parent process briefly runs with root credentials
+// while it joins the freezer cgroup (see sc_cgroup_freezer_join() in
+// snap-confine.c). The helper process runs without CAP_KILL, so a kill(2)
+// ping that lands in that window fails with EPERM even though the parent
+// process is very much alive. Retry for a bounded time so that window is not
+// mistaken for a dead parent. A persistent EPERM, e.g. when the now-dead
+// parent PID was recycled for a process owned by another user, is still
+// reported as a failure.
+static int sc_confirm_parent_alive(pid_t parent) {
+    int saved_errno = 0;
+    for (int attempt = 0; attempt < 100; attempt++) {
+        if (kill(parent, 0) == 0) {
+            return 0;
+        }
+        saved_errno = errno;
+        if (saved_errno != EPERM) {
+            break;
+        }
+        if (attempt == 0) {
+            debug("cannot confirm that parent process is alive, retrying");
+        }
+        usleep(1000);
+    }
+    errno = saved_errno;
+    return -1;
+}
+
 static bool sc_is_mount_ns_in_use(const char *snap_instance);
 
 // The namespace may be stale. To check this we must actually switch into it
@@ -630,7 +660,7 @@ static int sc_inspect_and_maybe_discard_stale_ns(int mnt_fd, const sc_invocation
         // us up from eventfd_read() below. In the rare case that the PID
         // numbers overflow and the now-dead parent PID is recycled we will
         // still hang forever on the read from eventfd below.
-        if (kill(parent, 0) < 0) {
+        if (sc_confirm_parent_alive(parent) < 0) {
             switch (errno) {
                 case ESRCH:
                     debug("parent process has terminated");
@@ -878,7 +908,7 @@ static void helper_main(struct sc_mount_ns *group, struct sc_apparmor *apparmor,
     // from read(2) below. In the rare case that the PID numbers overflow and
     // the now-dead parent PID is recycled we will still hang forever on the
     // read from the pipe below.
-    if (kill(parent, 0) < 0) {
+    if (sc_confirm_parent_alive(parent) < 0) {
         switch (errno) {
             case ESRCH:
                 // When snap-confine executes it will fork a helper process. That
