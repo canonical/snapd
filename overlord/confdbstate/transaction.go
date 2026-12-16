@@ -346,9 +346,9 @@ func (t *Transaction) Get(path []confdb.Accessor, cstrs map[string]any) (any, er
 	return t.modified.Get(path, cstrs)
 }
 
-// Resolve returns the concrete paths selected by path and constraints,
+// ResolveRemoval returns the concrete removal targets selected by path and constraints,
 // including changes already recorded in the transaction.
-func (t *Transaction) Resolve(path []confdb.Accessor, cstrs map[string]any) ([][]confdb.Accessor, error) {
+func (t *Transaction) ResolveRemoval(path []confdb.Accessor, cstrs map[string]any) ([][]confdb.Accessor, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
@@ -357,14 +357,35 @@ func (t *Transaction) Resolve(path []confdb.Accessor, cstrs map[string]any) ([][
 	}
 
 	if len(t.operations) == 0 {
-		return t.pristine.Resolve(path, cstrs)
+		return t.pristine.ResolveRemoval(path, cstrs)
 	}
 
 	if err := t.applyChanges(); err != nil {
 		return nil, err
 	}
 
-	return t.modified.Resolve(path, cstrs)
+	return t.modified.ResolveRemoval(path, cstrs)
+}
+
+// ResolveWrite returns the concrete write destinations selected by path and constraints,
+// including changes already recorded in the transaction.
+func (t *Transaction) ResolveWrite(path []confdb.Accessor, cstrs map[string]any) ([][]confdb.Accessor, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.aborted() {
+		return nil, errors.New("cannot read from aborted transaction")
+	}
+
+	if len(t.operations) == 0 {
+		return t.pristine.ResolveWrite(path, cstrs)
+	}
+
+	if err := t.applyChanges(); err != nil {
+		return nil, err
+	}
+
+	return t.modified.ResolveWrite(path, cstrs)
 }
 
 // Commit applies the previous writes and validates the final databag. If any
