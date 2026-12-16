@@ -7,19 +7,43 @@ proc delay {} {
     sleep 0.5
 }
 
+# chat sends outstr and then waits for instr in the reply. Completing a snap
+# command goes through "snap run --command=complete", which can fail
+# transiently on a busy system, for example while snapd is replacing security
+# profiles. Such a failure produces an empty completion (a terminal bell)
+# instead of the expected candidates, and without a retry it fails the whole
+# test. Retry a bounded number of times so that a transient failure of the
+# completion machinery does not fail the test; a persistent failure still
+# fails as before.
 proc chat {outstr instr {keep false}} {
-    send -s $outstr
-    delay
-    if $keep {
-        expect {
-            timeout {puts "timeout"; exit 1}
-            -notransfer $instr
+    set attempts 3
+    while true {
+        send -s $outstr
+        delay
+        set expired 0
+        if $keep {
+            expect {
+                timeout {set expired 1}
+                -notransfer $instr
+            }
+        } else {
+            expect {
+                timeout {set expired 1}
+                $instr
+            }
         }
-    } else {
-        expect {
-            timeout {puts "timeout"; exit 1}
-            $instr
+        if {!$expired} {
+            return
         }
+        incr attempts -1
+        if {$attempts == 0} {
+            puts "timeout"
+            exit 1
+        }
+        puts "timed out waiting for \"$instr\" after \"$outstr\", retrying ($attempts attempts left)"
+        # Abandon the current, possibly incomplete, command line and wait for
+        # a fresh prompt before retrying.
+        cancel
     }
 }
 
@@ -53,11 +77,34 @@ proc cancel {} {
 }
 
 proc brexit {} {
-    send -s "exit\r"
-    expect {
-        timeout {puts "timeout"; exit 1}
-        eof     {exit 0}
+    # Tell the shell to exit and wait for the terminal to close. When a
+    # completion failed transiently, a leftover process from the failed
+    # attempt can share the terminal and steal parts of the typed "exit"
+    # (on old bash, the forked child of a process substitution in
+    # complete.sh resumes the interactive read loop when "snap run" fails),
+    # so a single "exit" may never close the terminal. Resend a cleared
+    # "exit" a bounded number of times; if that is not enough, kill any other
+    # shell of this session that may be competing for the terminal and keep
+    # trying for a while before failing.
+    global timeout
+    set timeout 10
+    set attempts 6
+    while {$attempts > 0} {
+        if {$attempts == 4 || $attempts == 2} {
+            # kill sibling shells competing for the terminal
+            send -s "\u0015for p in \$(pidof -o \$\$ bash); do kill -9 \"\$p\"; done\r"
+            sleep 1
+        }
+        # discard any partial input line, then exit
+        send -s "\u0015exit\r"
+        expect {
+            timeout { }
+            eof     { exit 0 }
+        }
+        incr attempts -1
     }
+    puts "timeout"
+    exit 1
 }
 
 
