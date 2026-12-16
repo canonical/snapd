@@ -90,6 +90,18 @@ func (s *SnapSuite) TestChangeSimpleRebooting(c *check.C) {
 	c.Check(s.Stderr(), check.Equals, "WARNING: snapd is about to reboot the system\n")
 }
 
+// withMaintenance returns the given sync response fixture with the
+// "maintenance" field set to an error of the given kind and message.
+func withMaintenance(c *check.C, rspJSON string, kind client.ErrorKind, msg string) string {
+	var rsp map[string]any
+	c.Assert(json.Unmarshal([]byte(rspJSON), &rsp), check.IsNil)
+	c.Assert(rsp["type"], check.Equals, "sync")
+	rsp["maintenance"] = map[string]any{"kind": kind, "message": msg}
+	b, err := json.Marshal(rsp)
+	c.Assert(err, check.IsNil)
+	return string(b)
+}
+
 func (s *SnapSuite) TestTasksDaemonStandby(c *check.C) {
 	// snapd answers requests that race with it going into socket-activated
 	// standby, or restarting, with the result and a daemon-restart
@@ -99,12 +111,12 @@ func (s *SnapSuite) TestTasksDaemonStandby(c *check.C) {
 		"daemon is restarting",
 	} {
 		s.ResetStdStreams()
-		maint := fmt.Sprintf(`{"kind": "daemon-restart", "message": %q}`, msg)
+		rsp := withMaintenance(c, mockChangeJSON, client.ErrorKindDaemonRestart, msg)
 		n := 0
 		s.RedirectClientToTestServer(func(w http.ResponseWriter, r *http.Request) {
 			c.Check(r.Method, check.Equals, "GET")
 			c.Check(r.URL.Path, check.Equals, "/v2/changes/42")
-			fmt.Fprintln(w, strings.Replace(mockChangeJSON, `"type": "sync"`, `"type": "sync", "maintenance": `+maint, 1))
+			fmt.Fprintln(w, rsp)
 			n++
 		})
 
@@ -117,11 +129,12 @@ func (s *SnapSuite) TestTasksDaemonStandby(c *check.C) {
 }
 
 func (s *SnapSuite) TestChangesDaemonStandby(c *check.C) {
+	rsp := withMaintenance(c, mockChangesJSON, client.ErrorKindDaemonRestart, "daemon is stopping to wait for socket activation")
 	n := 0
 	s.RedirectClientToTestServer(func(w http.ResponseWriter, r *http.Request) {
 		c.Check(r.Method, check.Equals, "GET")
 		c.Check(r.URL.Path, check.Equals, "/v2/changes")
-		fmt.Fprintln(w, strings.Replace(mockChangesJSON, `"type": "sync"`, `"type": "sync", "maintenance": {"kind": "daemon-restart", "message": "daemon is stopping to wait for socket activation"}`, 1))
+		fmt.Fprintln(w, rsp)
 		n++
 	})
 
