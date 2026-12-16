@@ -59,9 +59,11 @@ execute: |
     # A read from /dev/kmsg fails with EPIPE when the record at the reader's
     # position is overwritten in the kernel ring buffer before it is read. On
     # a busy system with a full buffer, this can happen between open and the
-    # first read. The error is only returned after open succeeded and the read
-    # reached the kernel, so it still shows that access was allowed.
-    if ! test-snapd-tools.head -1 /dev/kmsg 2>kmsg.err; then
+    # first read. Each attempt opens the device again, so retry a few times.
+    # If the kernel log stays too busy, accept EPIPE from the last attempt:
+    # it is only returned after open succeeded and the read reached the
+    # kernel, so it still shows that access was allowed.
+    if ! retry -n 5 --wait 1 sh -c 'test-snapd-tools.head -1 /dev/kmsg 2>kmsg.err'; then
         cat kmsg.err
         MATCH "error reading '/dev/kmsg': Broken pipe" < kmsg.err
     fi
