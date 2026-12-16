@@ -127,33 +127,26 @@ func CrossCheck(instanceName, snapSHA3_384, provenance string, snapSize uint64, 
 		return nil, fmt.Errorf("snap %q file does not have expected size according to signatures (download is broken or tampered): %d != %d", instanceName, snapSize, snapRev.SnapSize())
 	}
 
-	if err := CheckRevisionIdentity(instanceName, si, snapRev, model, db); err != nil {
-		return nil, err
-	}
-	return snapRev, nil
-}
-
-// CheckRevisionIdentity checks that a verified revision matches the expected
-// snap identity and that its signer is authorized for the model. It uses only
-// assertions, not the contents of the snap.
-func CheckRevisionIdentity(instanceName string, si *snap.SideInfo, snapRev *asserts.SnapRevision, model *asserts.Model, db Finder) error {
 	snapID := si.SnapID
 
 	if snapRev.SnapID() != snapID || snapRev.SnapRevision() != si.Revision.N {
-		return fmt.Errorf("snap %q does not have expected ID or revision according to assertions (metadata is broken or tampered): %s / %s != %d / %s", instanceName, si.Revision, snapID, snapRev.SnapRevision(), snapRev.SnapID())
+		return nil, fmt.Errorf("snap %q does not have expected ID or revision according to assertions (metadata is broken or tampered): %s / %s != %d / %s", instanceName, si.Revision, snapID, snapRev.SnapRevision(), snapRev.SnapID())
 	}
 
 	snapDecl, err := findSnapDeclaration(snapID, instanceName, db)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	if snapDecl.SnapName().String() != snap.InstanceSnap(instanceName) {
-		return fmt.Errorf("cannot install %q, snap %q is undergoing a rename to %q", instanceName, snap.InstanceSnap(instanceName), snapDecl.SnapName())
+		return nil, fmt.Errorf("cannot install %q, snap %q is undergoing a rename to %q", instanceName, snap.InstanceSnap(instanceName), snapDecl.SnapName())
 	}
 
-	_, err = CrossCheckProvenance(instanceName, snapRev, snapDecl, model, db)
-	return err
+	if _, err := CrossCheckProvenance(instanceName, snapRev, snapDecl, model, db); err != nil {
+		return nil, err
+	}
+
+	return snapRev, nil
 }
 
 // CrossCheckResource tries to cross check the name, hash digest, size,
