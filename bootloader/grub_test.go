@@ -1469,3 +1469,24 @@ func (s *grubTestSuite) TestRevocationTriggeringAssetsRun(c *C) {
 	c.Assert(err, IsNil)
 	c.Check(assets, IsNil)
 }
+
+func (s *grubTestSuite) TestGrubSourceAssetName(c *C) {
+	// test each of the combinations
+	for _, tc := range []struct {
+		role           bootloader.Role
+		hybrid         bool
+		expectedSource string
+	}{
+		{role: bootloader.RoleRecovery, hybrid: false, expectedSource: "grub-recovery.cfg"},
+		{role: bootloader.RoleRecovery, hybrid: true, expectedSource: "grub-recovery-hybrid.cfg"},
+		{role: bootloader.RoleRunMode, hybrid: false, expectedSource: "grub.cfg"},
+		{role: bootloader.RoleRunMode, hybrid: true, expectedSource: "grub.cfg"},
+	} {
+		opts := &bootloader.Options{
+			Role:         tc.role,
+			HybridSystem: tc.hybrid,
+		}
+		g := bootloader.NewGrub(s.rootdir, opts)
+		c.Assert(bootloader.GrubSourceAssetName(g), Equals, tc.expectedSource)
+	}
+}

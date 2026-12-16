@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -356,6 +357,106 @@ func (s *confdbTestSuite) TestSetView(c *C) {
 	val, err := bag.Get(parsePath(c, "wifi.ssid"), nil)
 	c.Assert(err, IsNil)
 	c.Assert(val, DeepEquals, "foo")
+}
+
+func batchTestView(c *C) *confdb.View {
+	schema, err := confdb.NewSchema("acc", "foo", map[string]any{
+		"view": map[string]any{
+			"rules": []any{
+				map[string]any{"request": "a", "storage": "a"},
+				map[string]any{"request": "b", "storage": "b"},
+				map[string]any{"request": "c", "storage": "c"},
+			},
+		},
+	}, confdb.NewJSONSchema())
+	c.Assert(err, IsNil)
+
+	return schema.View("view")
+}
+
+func (s *confdbTestSuite) TestSetViaViewBatchChecksFinalDatabagSize(c *C) {
+	const testMaxDatabagSize = 1024
+	restore := confdbstate.MockMaxDatabagSize(testMaxDatabagSize)
+	defer restore()
+
+	view := batchTestView(c)
+	bag := confdb.NewJSONDatabag()
+
+	large := strings.Repeat("a", 600)
+	for _, key := range []string{"a", "b", "c"} {
+		c.Assert(bag.Set(parsePath(c, key), large), IsNil)
+	}
+
+	// Clearing either "a" or "b" first leaves the databag over the limit. The
+	// write is only valid once both have been applied.
+	err := confdbstate.SetViaView(bag, view, map[string]any{
+		"a": "",
+		"b": "",
+	})
+	c.Assert(err, IsNil)
+
+	data, err := bag.Data()
+	c.Assert(err, IsNil)
+	c.Assert(len(data) <= testMaxDatabagSize, Equals, true)
+}
+
+func (s *confdbTestSuite) TestSetViaViewBatchCanReplaceLargeValues(c *C) {
+	const testMaxDatabagSize = 1024
+	restore := confdbstate.MockMaxDatabagSize(testMaxDatabagSize)
+	defer restore()
+
+	view := batchTestView(c)
+	bag := confdb.NewJSONDatabag()
+
+	large := strings.Repeat("a", 600)
+	c.Assert(bag.Set(parsePath(c, "a"), large), IsNil)
+
+	replacement := strings.Repeat("b", 600)
+	err := confdbstate.SetViaView(bag, view, map[string]any{
+		"a": nil,
+		"b": replacement,
+	})
+	c.Assert(err, IsNil)
+
+	val, err := bag.Get(parsePath(c, "b"), nil)
+	c.Assert(err, IsNil)
+	c.Assert(val, Equals, replacement)
+
+	data, err := bag.Data()
+	c.Assert(err, IsNil)
+	c.Assert(len(data) <= testMaxDatabagSize, Equals, true)
+}
+
+func (s *confdbTestSuite) TestSetViaViewBatchRejectsOversizedDatabag(c *C) {
+	const testMaxDatabagSize = 1024
+	restore := confdbstate.MockMaxDatabagSize(testMaxDatabagSize)
+	defer restore()
+
+	view := batchTestView(c)
+	bag := confdb.NewJSONDatabag()
+
+	large := strings.Repeat("a", 600)
+	err := confdbstate.SetViaView(bag, view, map[string]any{
+		"a": large,
+		"b": large,
+	})
+	c.Assert(err, testutil.ErrorIs, &confdbstate.DatabagSizeError{})
+	c.Assert(err, ErrorMatches, fmt.Sprintf(`databag size \d+ exceeds maximum size %d bytes`, testMaxDatabagSize))
+}
+
+func (s *confdbTestSuite) TestSetViaViewSingleWriteRejectsOversizedDatabag(c *C) {
+	const testMaxDatabagSize = 1024
+	restore := confdbstate.MockMaxDatabagSize(testMaxDatabagSize)
+	defer restore()
+
+	view := batchTestView(c)
+	bag := confdb.NewJSONDatabag()
+
+	err := confdbstate.SetViaView(bag, view, map[string]any{
+		"a": strings.Repeat("a", testMaxDatabagSize),
+	})
+	c.Assert(err, testutil.ErrorIs, &confdbstate.DatabagSizeError{})
+	c.Assert(err, ErrorMatches, fmt.Sprintf(`databag size \d+ exceeds maximum size %d bytes`, testMaxDatabagSize))
 }
 
 func (s *confdbTestSuite) TestSetViewDoesNotEraseOtherSchemaUnderSameAccount(c *C) {

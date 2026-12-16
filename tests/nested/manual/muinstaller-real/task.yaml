@@ -251,9 +251,10 @@ execute: |
 
       boot_id=$(tests.nested boot-id)
 
-      # TODO as in the end we had to do install instead of refreshing from the
-      # fakestore (due to issues connecting from the nested VM), we might want
-      # to not use it at all.
+      # TODO this installs from a file instead of refreshing from the fake
+      # store, because snapd in the VM was not pointed at the fake store.
+      # Consider refreshing from it, the same way the core refresh below
+      # does, or not using the fake store here at all.
       REMOTE_CHG_ID=$(remote.exec "sudo snap install --no-wait ${snap_name}.snap")
       # Wait until we stall in the connection of interface as we wait for a reboot
       retry --wait 1 -n 120 sh -c "remote.exec \"snap change $REMOTE_CHG_ID | grep -E 'Task set to wait until a system restart allows to continue'\""
@@ -272,14 +273,6 @@ execute: |
   }
   # ensure update-notifier-common is installed so that reboot notification works
   remote.exec "sudo apt install -y update-notifier-common"
-
-  # make the fake store available inside the nested vm
-  export NESTED_FAKESTORE_BLOB_DIR="$STORE_DIR"
-  export NESTED_UBUNTU_IMAGE_SNAPPY_FORCE_SAS_URL="$SNAPPY_FORCE_SAS_URL"
-
-  # nested vm needs to restart for fake-store
-  tests.nested vm stop
-  tests.nested create-vm core --keep-firmware-state
 
   # test gadget/kernel refresh
 
@@ -334,7 +327,24 @@ execute: |
   fakestore make-refreshable --dir "$STORE_DIR" --snap-orig-blob "core${version}.snap.orig" --snap-blob "./core${version}" "core${version}"
   rm -rf "core${version}"
 
+  # the revision installed from the seed, checked against the seed below
+  seeded_core_rev=$(remote.exec "snap list core${version}" | awk 'NR != 1 { print $3 }')
+
+  # Point snapd in the VM at the fake store on the host (10.0.2.2 with QEMU
+  # user networking) just for this refresh, as the fake store only serves the
+  # snaps in its blob dir and later steps install snaps from the real store.
+  # The drop-in sorts after the pkgproxy one, so its SNAPPY_FORCE_API_URL wins.
+  remote.exec "sudo mkdir -p /etc/systemd/system/snapd.service.d"
+  remote.exec "printf '[Service]\nEnvironment=SNAPPY_FORCE_API_URL=http://10.0.2.2:${STORE_ADDR##*:}\n' | sudo tee /etc/systemd/system/snapd.service.d/store.conf"
+  remote.exec "sudo systemctl daemon-reload"
+  remote.exec "sudo systemctl restart snapd.service"
   remote.exec sudo snap refresh --amend --channel="edge" "core${version}"
+  remote.exec "sudo rm /etc/systemd/system/snapd.service.d/store.conf"
+  remote.exec "sudo systemctl daemon-reload"
+  remote.exec "sudo systemctl restart snapd.service"
+
+  # the modified core from the fake store is installed
+  remote.exec snap list "core${version}" | MATCH "^core${version} +[^ ]+\+fake1 "
   remote.exec snap list "core${version}" > "core${version}".before-boot
   boot_id=$(tests.nested boot-id)
   remote.exec sudo reboot || true
@@ -440,9 +450,9 @@ execute: |
   done
   remote.exec "test -f /run/mnt/ubuntu-seed/systems/classic/snaps/pc-kernel_${original_pc_kernel_version}.snap"
 
-  # check for asserted snaps
-  core_rev=$(remote.exec "snap list core${version}" | awk 'NR != 1 { print $3 }')
-  remote.exec "test -f /run/mnt/ubuntu-seed/snaps/core${version}_${core_rev}.snap"
+  # check for asserted snaps, core was refreshed after install so look for
+  # the seeded revision
+  remote.exec "test -f /run/mnt/ubuntu-seed/snaps/core${version}_${seeded_core_rev}.snap"
 
   # model in the seed should match the one that was installed on the system
   remote.exec "diff <(snap model --assertion) /run/mnt/ubuntu-seed/systems/classic/model"
