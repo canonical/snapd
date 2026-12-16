@@ -12,7 +12,8 @@ details: |
     verifies that a snap without the plug connected is still denied.
 
 # ubuntu-core: excluded because there is no gcc there
-systems: [-ubuntu-core-*]
+# ubuntu-14.04: excluded because the fake store is started with systemd-run
+systems: [-ubuntu-core-*, -ubuntu-14.04*]
 
 environment:
     BLOB_DIR: $(pwd)/fake-store-blobdir
