@@ -93,7 +93,10 @@ execute: |
 
         echo "Push snapd into container"
         lxd.lxc file push --quiet prep-snapd-in-lxd.sh "$cont_name/root/"
-        lxd.lxc file push --quiet "$GOHOME"/snapd_*.deb "$cont_name/root/"
+        # Push the deb to /tmp, not /root. When the deb has the same version as the
+        # one in the archive, apt fetches it from the archive first and falls back to
+        # the local file as the _apt user, which cannot read /root.
+        lxd.lxc file push --quiet "$GOHOME"/snapd_*.deb "$cont_name/tmp/"
 
         echo "Install snapd in container"
         lxd.lxc exec $cont_name -- /root/prep-snapd-in-lxd.sh
@@ -144,7 +147,7 @@ execute: |
     # There isn't an official image for noble yet, let's use the community one
     REMOTE="$("$TESTSTOOLS"/lxd-state default-remote)"
     IMAGE="$("$TESTSTOOLS"/lxd-state default-image)"
-    lxd.lxc exec my-nesting-ubuntu -- lxd.lxc launch --quiet "$REMOTE:$IMAGE" my-inner-ubuntu --config=user.user-data="$(cat lxd_proxy.yaml)"
+    lxd.lxc exec my-nesting-ubuntu -- lxd.lxc launch --quiet "$REMOTE:$IMAGE" my-inner-ubuntu --config=user.user-data="$(cat lxd_default_proxy.yaml)"
     lxd.lxc exec my-nesting-ubuntu -- lxd.lxc exec my-inner-ubuntu -- echo "from-the-INSIDE-inside" | MATCH from-the-INSIDE-inside
 
     echo "Install lxd-demo server to exercise the lxd interface"
