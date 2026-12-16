@@ -60,43 +60,74 @@ oneOf:
       `auth-mode` is `passphrase`. Requires `passphrase`. `kdf-type` is
       optional. `pin` is not allowed.
     required:
+      - auth-mode
       - passphrase
     properties:
       auth-mode:
+        type: string
         enum:
           - passphrase
+      passphrase:
+        $ref: '#/properties/passphrase'
+      kdf-type:
+        $ref: '#/properties/kdf-type'
     not:
+      description: '`pin` must not be present.'
       required:
         - pin
+      properties:
+        pin: {}
   - title: PIN authentication
     description: |-
       `auth-mode` is `pin`. Requires `pin`. `passphrase` and `kdf-type` are
       not allowed.
     required:
+      - auth-mode
       - pin
     properties:
       auth-mode:
+        type: string
         enum:
           - pin
+      pin:
+        $ref: '#/properties/pin'
     not:
       anyOf:
-        - required:
+        - description: '`passphrase` must not be present.'
+          required:
             - passphrase
-        - required:
+          properties:
+            passphrase: {}
+        - description: '`kdf-type` must not be present.'
+          required:
             - kdf-type
+          properties:
+            kdf-type: {}
   - title: No authentication
     description: |-
       `auth-mode` is `none`. `pin`, `passphrase` and `kdf-type` are not
       allowed.
+    required:
+      - auth-mode
     properties:
       auth-mode:
+        type: string
         enum:
           - none
     not:
       anyOf:
-        - required:
+        - description: '`pin` must not be present.'
+          required:
             - pin
-        - required:
+          properties:
+            pin: {}
+        - description: '`passphrase` must not be present.'
+          required:
             - passphrase
-        - required:
+          properties:
+            passphrase: {}
+        - description: '`kdf-type` must not be present.'
+          required:
             - kdf-type
+          properties:
+            kdf-type: {}
