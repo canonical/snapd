@@ -41,8 +41,6 @@ skip:
             }
 
 prepare: |
-    python3 "$TESTSLIB/enable-audit.py"
-
     if ! systemctl is-active systemd-journald-audit.socket; then
         touch audit-socket-was-inactive
     fi
@@ -59,6 +57,10 @@ prepare: |
     systemctl stop systemd-journald.service systemd-journald-audit.socket
     systemctl start systemd-journald-audit.socket
     systemctl restart systemd-journald.service
+    # Enable auditing only once journald runs. journald applies its Audit=
+    # setting when it starts, and on some systems (Debian 12) that turns
+    # kernel auditing off, which drops snapd's audit records.
+    python3 "$TESTSLIB/enable-audit.py"
 
     cp "$OVERRIDES_FILE" "$OVERRIDES_FILE.bak"
     sed -i 's/Environment=/Environment=SNAPD_STANDBY_WAIT=1s /' "$OVERRIDES_FILE"
