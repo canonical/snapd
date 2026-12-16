@@ -90,6 +90,48 @@ func (s *SnapSuite) TestChangeSimpleRebooting(c *check.C) {
 	c.Check(s.Stderr(), check.Equals, "WARNING: snapd is about to reboot the system\n")
 }
 
+func (s *SnapSuite) TestChangeSimpleDaemonStandby(c *check.C) {
+	// snapd answers requests that race with it going into socket-activated
+	// standby, or restarting, with the result and a daemon-restart
+	// maintenance; this is not an error
+	for _, msg := range []string{
+		"daemon is stopping to wait for socket activation",
+		"daemon is restarting",
+	} {
+		s.ResetStdStreams()
+		maint := fmt.Sprintf(`{"kind": "daemon-restart", "message": %q}`, msg)
+		n := 0
+		s.RedirectClientToTestServer(func(w http.ResponseWriter, r *http.Request) {
+			c.Check(r.Method, check.Equals, "GET")
+			c.Check(r.URL.Path, check.Equals, "/v2/changes/42")
+			fmt.Fprintln(w, strings.Replace(mockChangeJSON, `"type": "sync"`, `"type": "sync", "maintenance": `+maint, 1))
+			n++
+		})
+
+		_, err := snap.Parser(snap.Client()).ParseArgs([]string{"tasks", "42"})
+		c.Assert(err, check.IsNil)
+		c.Check(n, check.Equals, 1)
+		c.Check(s.Stdout(), check.Matches, `(?ms)^Status +Spawn +Ready +Summary$.*`)
+		c.Check(s.Stderr(), check.Equals, "WARNING: "+msg+"\n")
+	}
+}
+
+func (s *SnapSuite) TestChangesDaemonStandby(c *check.C) {
+	n := 0
+	s.RedirectClientToTestServer(func(w http.ResponseWriter, r *http.Request) {
+		c.Check(r.Method, check.Equals, "GET")
+		c.Check(r.URL.Path, check.Equals, "/v2/changes")
+		fmt.Fprintln(w, strings.Replace(mockChangesJSON, `"type": "sync"`, `"type": "sync", "maintenance": {"kind": "daemon-restart", "message": "daemon is stopping to wait for socket activation"}`, 1))
+		n++
+	})
+
+	_, err := snap.Parser(snap.Client()).ParseArgs([]string{"changes"})
+	c.Assert(err, check.IsNil)
+	c.Check(n, check.Equals, 1)
+	c.Check(s.Stdout(), check.Matches, `(?ms)^ID +Status +Spawn +Ready +Summary$.*`)
+	c.Check(s.Stderr(), check.Equals, "WARNING: daemon is stopping to wait for socket activation\n")
+}
+
 var mockChangesJSON = `{"type": "sync", "result": [
   {
     "id":   "four",
