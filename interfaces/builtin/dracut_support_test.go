@@ -43,12 +43,20 @@ var _ = Suite(&dracutSupportInterfaceSuite{
 	iface: builtin.MustInterface("dracut-support"),
 })
 
+// Only the "app" app and the "install" hook plug dracut-support, the
+// "other" app and the "configure" hook do not.
 const dracutSupportPlugSnapYaml = `name: consumer
 version: 0
 apps:
   app:
     command: foo
     plugs: [dracut-support]
+  other:
+    command: bar
+hooks:
+  install:
+    plugs: [dracut-support]
+  configure:
 `
 
 const dracutSupportCoreYaml = `name: core
@@ -86,19 +94,35 @@ func (s *dracutSupportInterfaceSuite) TestAppArmorSpec(c *C) {
 func (s *dracutSupportInterfaceSuite) TestSecCompSpec(c *C) {
 	appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
 	c.Assert(err, IsNil)
+	// the plug is bound only to the "app" app and the "install" hook
+	tags, err := appSet.SecurityTagsForConnectedPlug(s.plug)
+	c.Assert(err, IsNil)
+	c.Assert(tags, DeepEquals, []string{"snap.consumer.app", "snap.consumer.hook.install"})
+
 	spec := seccomp.NewSpecification(appSet)
+	for _, tag := range []string{"snap.consumer.app", "snap.consumer.other", "snap.consumer.hook.install", "snap.consumer.hook.configure"} {
+		c.Check(spec.SuppressSuidCreationDeny(tag), Equals, false, Commentf("tag %s", tag))
+	}
 	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.slot), IsNil)
-	// no snippets are added, but the default setuid/setgid file creation
-	// deny rules are suppressed for the security tags that have the plug
+	// no snippets are added
 	c.Assert(spec.SecurityTags(), HasLen, 0)
-	c.Assert(spec.SuppressSuidCreationDeny("snap.consumer.app"), Equals, true)
+	// but the default setuid/setgid file creation deny rules are suppressed
+	// for exactly the security tags that have the plug
+	c.Check(spec.SuppressSuidCreationDeny("snap.consumer.app"), Equals, true)
+	c.Check(spec.SuppressSuidCreationDeny("snap.consumer.hook.install"), Equals, true)
+	c.Check(spec.SuppressSuidCreationDeny("snap.consumer.other"), Equals, false)
+	c.Check(spec.SuppressSuidCreationDeny("snap.consumer.hook.configure"), Equals, false)
 }
 
 func (s *dracutSupportInterfaceSuite) TestSecCompSpecUnconnected(c *C) {
 	appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
 	c.Assert(err, IsNil)
 	spec := seccomp.NewSpecification(appSet)
-	c.Assert(spec.SuppressSuidCreationDeny("snap.consumer.app"), Equals, false)
+	c.Assert(spec.AddPermanentPlug(s.iface, s.plugInfo), IsNil)
+	c.Assert(spec.SecurityTags(), HasLen, 0)
+	for _, tag := range []string{"snap.consumer.app", "snap.consumer.other", "snap.consumer.hook.install", "snap.consumer.hook.configure"} {
+		c.Check(spec.SuppressSuidCreationDeny(tag), Equals, false, Commentf("tag %s", tag))
+	}
 }
 
 func (s *dracutSupportInterfaceSuite) TestInterfaces(c *C) {
