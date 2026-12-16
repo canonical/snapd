@@ -90,7 +90,7 @@ func (s *SnapSuite) TestChangeSimpleRebooting(c *check.C) {
 	c.Check(s.Stderr(), check.Equals, "WARNING: snapd is about to reboot the system\n")
 }
 
-func (s *SnapSuite) TestChangeSimpleDaemonStandby(c *check.C) {
+func (s *SnapSuite) TestTasksDaemonStandby(c *check.C) {
 	// snapd answers requests that race with it going into socket-activated
 	// standby, or restarting, with the result and a daemon-restart
 	// maintenance; this is not an error
