@@ -3094,6 +3094,10 @@ func (s *deviceMgrSerialSuite) TestUnregisterOK(c *C) {
 	c.Check(tasks[0].Kind(), Equals, "forget-serial-and-key")
 	c.Check(tasks[1].Kind(), Equals, "delete-device-key")
 	c.Check(tasks[1].WaitTasks(), DeepEquals, []*state.Task{tasks[0]})
+
+	var deleteKeyTaskID string
+	c.Assert(tasks[0].Get("delete-key-task", &deleteKeyTaskID), IsNil)
+	c.Check(deleteKeyTaskID, Equals, tasks[1].ID())
 }
 
 func (s *deviceMgrSerialSuite) TestUnregisterAllowed(c *C) {
@@ -3281,6 +3285,7 @@ func (s *deviceMgrSerialSuite) TestUnregisterAbortedWhileDeletingKey(c *C) {
 	c.Assert(err, IsNil)
 	c.Check(device.Serial, Equals, "")
 	c.Check(device.KeyID, Equals, "")
+	c.Check(filepath.Join(dirs.SnapRunDir, "noregister"), testutil.FilePresent)
 }
 
 func (s *deviceMgrSerialSuite) TestUnregisterDeleteKeyFailureRestoresIdentity(c *C) {
@@ -3329,6 +3334,55 @@ func (s *deviceMgrSerialSuite) TestUnregisterDeleteKeyFailureRestoresIdentity(c 
 	c.Check(err, IsNil)
 }
 
+func (s *deviceMgrSerialSuite) TestUnregisterUndoRemovesCreatedNoRegister(c *C) {
+	restore := release.MockOnClassic(true)
+	defer restore()
+
+	s.setPCModelInState(c)
+
+	s.state.Lock()
+	defer s.state.Unlock()
+
+	s.state.Set("seeded", true)
+	s.addKeyToManagerInState(c)
+
+	noregister := filepath.Join(dirs.SnapRunDir, "noregister")
+	for _, preexisting := range []bool{false, true} {
+		if preexisting {
+			c.Assert(os.MkdirAll(dirs.SnapRunDir, 0755), IsNil)
+			c.Assert(os.WriteFile(noregister, nil, 0644), IsNil)
+		}
+
+		var sawNoRegister bool
+		s.state.AddTaskStatusChangedHandler(func(t *state.Task, _, new state.Status) (remove bool) {
+			if t.Kind() == "forget-serial-and-key" && new == state.DoneStatus {
+				sawNoRegister = osutil.FileExists(noregister)
+				t.Change().Abort()
+				s.state.EnsureBefore(0)
+				return true
+			}
+
+			return false
+		})
+
+		opts := &devicestate.UnregisterOptions{NoRegistrationUntilReboot: true}
+		chg, err := devicestate.Unregister(s.state, opts)
+		c.Assert(err, IsNil)
+
+		s.state.Unlock()
+		s.settle(c)
+		s.state.Lock()
+
+		c.Check(sawNoRegister, Equals, true)
+		c.Check(chg.Tasks()[0].Status(), Equals, state.UndoneStatus)
+		if preexisting {
+			c.Check(noregister, testutil.FilePresent)
+		} else {
+			c.Check(noregister, testutil.FileAbsent)
+		}
+	}
+}
+
 func (s *deviceMgrSerialSuite) TestDoForgetSerialAndKeyIdempotent(c *C) {
 	restore := release.MockOnClassic(true)
 	defer restore()
@@ -3343,13 +3397,18 @@ func (s *deviceMgrSerialSuite) TestDoForgetSerialAndKeyIdempotent(c *C) {
 	keyID := devKey.PublicKey().ID()
 
 	chg := s.state.NewChange("unregister-device", "...")
+	deleteKey := s.state.NewTask("delete-device-key", "...")
 	first := s.state.NewTask("forget-serial-and-key", "1st")
 	first.Set("no-registration-until-reboot", true)
+	first.Set("delete-key-task", deleteKey.ID())
 	second := s.state.NewTask("forget-serial-and-key", "2nd")
+	second.Set("delete-key-task", deleteKey.ID())
 	second.WaitFor(first)
 	third := s.state.NewTask("forget-serial-and-key", "3rd")
+	third.Set("delete-key-task", deleteKey.ID())
 	third.WaitFor(second)
-	chg.AddAll(state.NewTaskSet(first, second, third))
+	deleteKey.WaitFor(third)
+	chg.AddAll(state.NewTaskSet(first, second, third, deleteKey))
 
 	s.state.Unlock()
 	s.settle(c)
@@ -3359,7 +3418,7 @@ func (s *deviceMgrSerialSuite) TestDoForgetSerialAndKeyIdempotent(c *C) {
 	c.Check(chg.Status(), Equals, state.DoneStatus)
 
 	var oldKeyID string
-	c.Assert(chg.Get("old-key-id", &oldKeyID), IsNil)
+	c.Assert(deleteKey.Get("old-key-id", &oldKeyID), IsNil)
 	c.Check(oldKeyID, Equals, keyID)
 
 	device, err := devicestatetest.Device(s.state)
@@ -3382,11 +3441,13 @@ func (s *deviceMgrSerialSuite) TestDoDeleteDeviceKeyIdempotent(c *C) {
 	keyID := devKey.PublicKey().ID()
 
 	chg := s.state.NewChange("unregister-device", "...")
-	chg.Set("old-key-id", keyID)
 	first := s.state.NewTask("delete-device-key", "...")
+	first.Set("old-key-id", keyID)
 	second := s.state.NewTask("delete-device-key", "...")
+	second.Set("old-key-id", keyID)
 	second.WaitFor(first)
 	third := s.state.NewTask("delete-device-key", "...")
+	third.Set("old-key-id", keyID)
 	third.WaitFor(second)
 	chg.AddAll(state.NewTaskSet(first, second, third))
 

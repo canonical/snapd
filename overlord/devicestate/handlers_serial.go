@@ -1,6 +1,6 @@
 // -*- Mode: Go; indent-tabs-mode: t -*-
 /*
- * Copyright (C) 2016-2020 Canonical Ltd
+ * Copyright (C) 2016-2026 Canonical Ltd
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -1032,13 +1032,23 @@ func (m *DeviceManager) doForgetSerialAndKey(t *state.Task, _ *tomb.Tomb) error 
 	st.Lock()
 	defer st.Unlock()
 
-	if t.Change().Has("old-key-id") {
+	var deleteKeyTaskID string
+	err := t.Get("delete-key-task", &deleteKeyTaskID)
+	if err != nil {
+		return fmt.Errorf("internal error: cannot find delete-device-key task id: %v", err)
+	}
+	deleteKeyTask := st.Task(deleteKeyTaskID)
+	if deleteKeyTask == nil {
+		return fmt.Errorf("internal error: cannot find delete-device-key task %q", deleteKeyTaskID)
+	}
+
+	if deleteKeyTask.Has("old-key-id") {
 		// already forgotten
 		return nil
 	}
 
 	var noRegistrationUntilReboot bool
-	err := t.Get("no-registration-until-reboot", &noRegistrationUntilReboot)
+	err = t.Get("no-registration-until-reboot", &noRegistrationUntilReboot)
 	if err != nil && !errors.Is(err, state.ErrNoState) {
 		return err
 	}
@@ -1048,29 +1058,46 @@ func (m *DeviceManager) doForgetSerialAndKey(t *state.Task, _ *tomb.Tomb) error 
 		return err
 	}
 
+	noregisterPath := filepath.Join(dirs.SnapRunDir, "noregister")
+	var createdNoRegister bool
 	if noRegistrationUntilReboot {
 		err := os.MkdirAll(dirs.SnapRunDir, 0755)
 		if err != nil {
 			return err
 		}
 
-		err = os.WriteFile(filepath.Join(dirs.SnapRunDir, "noregister"), nil, 0644)
-		if err != nil {
+		f, err := os.OpenFile(noregisterPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+		if err != nil && !errors.Is(err, os.ErrExist) {
 			return err
+		}
+		if err == nil {
+			createdNoRegister = true
+			err = f.Close()
+			if err != nil {
+				os.Remove(noregisterPath)
+				return err
+			}
 		}
 	}
 
 	prev := *device
 	prev.SessionMacaroon = ""
-	t.Set("previous-device", prev)
-	t.Change().Set("old-key-id", prev.KeyID)
 
 	device.Serial = ""
 	device.KeyID = ""
 	device.SessionMacaroon = ""
 	err = m.setDevice(device)
 	if err != nil {
+		if createdNoRegister {
+			os.Remove(noregisterPath)
+		}
 		return err
+	}
+
+	t.Set("previous-device", prev)
+	deleteKeyTask.Set("old-key-id", prev.KeyID)
+	if createdNoRegister {
+		t.Set("created-noregister", true)
 	}
 	m.lastBecomeOperationalAttempt = time.Time{}
 	m.becomeOperationalBackoff = 0
@@ -1107,13 +1134,31 @@ func (m *DeviceManager) undoForgetSerialAndKey(t *state.Task, _ *tomb.Tomb) erro
 		}
 	}
 
+	var createdNoRegister bool
+	err = t.Get("created-noregister", &createdNoRegister)
+	if err != nil && !errors.Is(err, state.ErrNoState) {
+		return err
+	}
+
 	device, err := m.device()
 	if err != nil {
 		return err
 	}
 	device.Serial = prev.Serial
 	device.KeyID = prev.KeyID
-	return m.setDevice(device)
+	err = m.setDevice(device)
+	if err != nil {
+		return err
+	}
+
+	if createdNoRegister {
+		err := os.Remove(filepath.Join(dirs.SnapRunDir, "noregister"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func (m *DeviceManager) doDeleteDeviceKey(t *state.Task, _ *tomb.Tomb) error {
@@ -1122,7 +1167,7 @@ func (m *DeviceManager) doDeleteDeviceKey(t *state.Task, _ *tomb.Tomb) error {
 	defer st.Unlock()
 
 	var oldKeyID string
-	err := t.Change().Get("old-key-id", &oldKeyID)
+	err := t.Get("old-key-id", &oldKeyID)
 	if err != nil {
 		return fmt.Errorf("internal error: cannot find the device key to delete: %v", err)
 	}

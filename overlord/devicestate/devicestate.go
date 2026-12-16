@@ -2985,6 +2985,7 @@ func Unregister(st *state.State, opts *UnregisterOptions) (*state.Change, error)
 
 	deleteDeviceKey := st.NewTask("delete-device-key", i18n.G("Delete device key pair"))
 	deleteDeviceKey.WaitFor(forgetSerialAndKey)
+	forgetSerialAndKey.Set("delete-key-task", deleteDeviceKey.ID())
 
 	chg := st.NewChange(unregisterDeviceChangeKind, i18n.G("Unregister device"))
 	chg.AddAll(state.NewTaskSet(forgetSerialAndKey, deleteDeviceKey))
