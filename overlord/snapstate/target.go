@@ -256,8 +256,8 @@ func (t *target) setups(st *state.State, opts Options) (SnapSetup, []ComponentSe
 			ComponentInstallFlags: ComponentInstallFlags{
 				// if we're removing the snap, then we should remove the
 				// components too
-				RemoveComponentPath:   opts.Flags.RemoveSnapPath,
-				MultiComponentInstall: true,
+				RemoveComponentPath: opts.Flags.RemoveSnapPath,
+				SharedSetup:         true,
 			},
 		})
 		compSideInfos = append(compSideInfos, *comp.CompSideInfo)

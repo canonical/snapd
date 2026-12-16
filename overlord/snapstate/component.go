@@ -159,9 +159,9 @@ func installComponents(st *state.State, snapst *SnapState, info *snap.Info, comp
 	tss := make([]*state.TaskSet, 0, len(compsups))
 	compSetupIDs := make([]string, 0, len(compsups))
 	for _, compsup := range compsups {
-		// since we are installing multiple components, we don't want to setup
-		// the security profiles until the end
-		compsup.MultiComponentInstall = true
+		// Security profiles and kernel-module preparation are shared by all
+		// component chains, even when installing only one component.
+		compsup.SharedSetup = true
 
 		// here we share the setupSecurity and kmodSetup tasks between all of
 		// the component task chains. this results in multiple parallel tasks
@@ -327,8 +327,13 @@ func InstallComponentPaths(st *state.State, components []PathComponent, info *sn
 }
 
 type ComponentInstallFlags struct {
-	RemoveComponentPath   bool `json:"remove-component-path,omitempty"`
-	MultiComponentInstall bool `json:"joint-snap-components-install,omitempty"`
+	RemoveComponentPath bool `json:"remove-component-path,omitempty"`
+
+	// SharedSetup prevents this component's task chain from creating its own
+	// security-profile and kernel-module preparation tasks. Those tasks are
+	// managed by the enclosing snap operation or shared across component installs,
+	// even when only one component is being installed.
+	SharedSetup bool `json:"joint-snap-components-install,omitempty"`
 }
 
 type componentInstallTaskSet struct {
@@ -584,10 +589,10 @@ func (cc *componentInstallChoreographer) BeforeLink(st *state.State, s *taskChai
 		s.Append(unlink)
 	}
 
-	// (MultiComponentInstall && securityTask == nil) results in the absence of
-	// a setup-profiles task. this happens during snap installation, where we
-	// reuse the snap's setup-profiles task
-	if !cc.compsup.MultiComponentInstall && cc.setupSecurityTask == nil {
+	// With shared setup, do not create a per-component setup-profiles task.
+	// During snap installation the enclosing operation supplies the snap's
+	// setup-profiles task without passing it as setupSecurityTask here.
+	if !cc.compsup.SharedSetup && cc.setupSecurityTask == nil {
 		setupSecurity := st.NewTask("setup-profiles", fmt.Sprintf(i18n.G("Setup component %q%s security profiles"), csi.Component, cc.revisionString()))
 		s.Append(setupSecurity)
 	} else if cc.setupSecurityTask != nil {
@@ -611,7 +616,7 @@ func (cc *componentInstallChoreographer) PostHookToBeforeDiscard(st *state.State
 	}
 
 	// kernel-modules preparation when not handled by a shared task
-	if !cc.compsup.MultiComponentInstall && cc.kmodSetupTask == nil && cc.compsup.CompType == snap.KernelModulesComponent {
+	if !cc.compsup.SharedSetup && cc.kmodSetupTask == nil && cc.compsup.CompType == snap.KernelModulesComponent {
 		cc.kmodSetupTask = st.NewTask("prepare-kernel-modules-components",
 			fmt.Sprintf(i18n.G("Prepare kernel-modules component %q%s"), csi.Component, cc.revisionString()))
 		s.Append(cc.kmodSetupTask)

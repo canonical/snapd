@@ -17890,7 +17890,7 @@ func (s *snapmgrTestSuite) testUpdateWithComponentsRunThrough(c *C, opts updateW
 			},
 			CompPath: filepath.Join(dirs.SnapBlobDir, fmt.Sprintf("%s+%s_%s.comp", instanceName, compName, cs.SideInfo.Revision)),
 			ComponentInstallFlags: snapstate.ComponentInstallFlags{
-				MultiComponentInstall: true,
+				SharedSetup: true,
 			},
 		})
 	}
@@ -18379,7 +18379,7 @@ func (s *snapmgrTestSuite) testUpdateWithComponentsRunThroughShareComponents(c *
 				DownloadURL: "http://example.com/" + compName,
 			},
 			ComponentInstallFlags: snapstate.ComponentInstallFlags{
-				MultiComponentInstall: true,
+				SharedSetup: true,
 			},
 
 			// once again note that CompPath is empty. that is because
@@ -19063,8 +19063,8 @@ components:
 			CompType: componentNameToType(c, comp),
 			CompPath: componentPaths[comp],
 			ComponentInstallFlags: snapstate.ComponentInstallFlags{
-				RemoveComponentPath:   true,
-				MultiComponentInstall: true,
+				RemoveComponentPath: true,
+				SharedSetup:         true,
 			},
 			SkipAssertionsDownload: true,
 		})
@@ -19447,7 +19447,7 @@ func (s *snapmgrTestSuite) TestUpdateWithComponentsFromPathBackToInstalledRevisi
 			CompType: componentNameToType(c, comp.SideInfo.Component.ComponentName),
 			CompPath: cpi.MountFile(),
 			ComponentInstallFlags: snapstate.ComponentInstallFlags{
-				MultiComponentInstall: true,
+				SharedSetup: true,
 			},
 			SkipAssertionsDownload: true,
 		})

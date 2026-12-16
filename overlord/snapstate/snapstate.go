@@ -3652,7 +3652,7 @@ func removeInactiveRevision(st *state.State, snapst *SnapState, name, snapID str
 			CompSideInfo: &cinfo.ComponentSideInfo,
 			CompType:     cinfo.Type,
 			ComponentInstallFlags: ComponentInstallFlags{
-				MultiComponentInstall: true,
+				SharedSetup: true,
 			},
 		}
 
@@ -3993,7 +3993,7 @@ func revertToRevisionTaskSet(st *state.State, name string, rev snap.Revision, fl
 			CompSideInfo: comp.SideInfo,
 			CompType:     comp.CompType,
 			ComponentInstallFlags: ComponentInstallFlags{
-				MultiComponentInstall: true,
+				SharedSetup: true,
 			},
 		})
 	}

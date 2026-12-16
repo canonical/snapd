@@ -90,7 +90,7 @@ func expectedDoInstallTasks(typ snap.Type, opts, compOpts, discards int, startTa
 
 	var tasksAfterDownload, tasksBeforePreRefreshHook, tasksAfterLinkSnap, tasksAfterPostOpHook, tasksBeforeDiscard []string
 	for range components {
-		compOpts |= compOptMultiCompInstall
+		compOpts |= compOptSharedSetup
 		if opts&localSnap != 0 {
 			compOpts |= compOptIsLocal
 		}
@@ -7691,7 +7691,7 @@ func (s *snapmgrTestSuite) testInstallComponentsRunThrough(c *C, opts testInstal
 			},
 			CompPath: filepath.Join(dirs.SnapBlobDir, fmt.Sprintf("%s+%s_%d.comp", instanceName, comp, i+1)),
 			ComponentInstallFlags: snapstate.ComponentInstallFlags{
-				MultiComponentInstall: true,
+				SharedSetup: true,
 			},
 		})
 	}
@@ -8091,8 +8091,8 @@ components:
 			CompType: componentNameToType(c, comp),
 			CompPath: compPaths[comp],
 			ComponentInstallFlags: snapstate.ComponentInstallFlags{
-				MultiComponentInstall: true,
-				RemoveComponentPath:   opts.removePaths,
+				SharedSetup:         true,
+				RemoveComponentPath: opts.removePaths,
 			},
 			SkipAssertionsDownload: true,
 		})

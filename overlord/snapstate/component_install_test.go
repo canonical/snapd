@@ -22,6 +22,7 @@ package snapstate_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -61,14 +62,25 @@ const (
 	compTypeIsKernMods
 	// Current component is discarded at the end
 	compCurrentIsDiscarded
-	// Component is being installed with a snap, so skip setup-profiles and
-	// prepare-kernel-modules-components
-	compOptMultiCompInstall
+	// Security profiles and kernel-module preparation are handled outside the
+	// per-component task set, either by shared tasks or by the snap's tasks.
+	compOptSharedSetup
 	// Component is being installed with a snap that is being refreshed
 	compOptDuringSnapRefresh
 	// Component is being installed during a snap revert
 	compOptDuringSnapRevert
 )
+
+func (s *snapmgrTestSuite) TestComponentInstallFlagsSharedSetupJSON(c *C) {
+	const serialized = `{"joint-snap-components-install":true}`
+	var flags snapstate.ComponentInstallFlags
+	c.Assert(json.Unmarshal([]byte(serialized), &flags), IsNil)
+	c.Check(flags.SharedSetup, Equals, true)
+
+	data, err := json.Marshal(snapstate.ComponentInstallFlags{SharedSetup: true})
+	c.Assert(err, IsNil)
+	c.Check(string(data), Equals, serialized)
+}
 
 // opts is a bitset with compOpt* as possible values.
 func expectedComponentInstallTasks(opts int) []string {
@@ -101,7 +113,7 @@ func expectedComponentInstallTasksSplit(opts int) (beforeMount, beforeLink, link
 		beforeLink = append(beforeLink, "unlink-current-component")
 	}
 
-	if opts&compOptMultiCompInstall == 0 {
+	if opts&compOptSharedSetup == 0 {
 		beforeLink = append(beforeLink, "setup-profiles")
 	}
 
@@ -116,7 +128,7 @@ func expectedComponentInstallTasksSplit(opts int) (beforeMount, beforeLink, link
 		postOpHooksAndAfter = []string{"run-hook[post-refresh]"}
 	}
 
-	if opts&compTypeIsKernMods != 0 && opts&compOptMultiCompInstall == 0 {
+	if opts&compTypeIsKernMods != 0 && opts&compOptSharedSetup == 0 {
 		postOpHooksAndAfter = append(postOpHooksAndAfter, "prepare-kernel-modules-components")
 	}
 
@@ -321,7 +333,7 @@ func checkSingleComponentTaskSets(c *C, tss []*state.TaskSet) {
 	c.Assert(err, IsNil)
 	c.Assert(compsups, HasLen, 1)
 	c.Check(compsups[0].RemoveComponentPath, Equals, true)
-	c.Check(compsups[0].MultiComponentInstall, Equals, true)
+	c.Check(compsups[0].SharedSetup, Equals, true)
 }
 
 func (s *snapmgrTestSuite) TestInstallComponentPathsSingleComponent(c *C) {
@@ -440,7 +452,7 @@ func (s *snapmgrTestSuite) TestInstallComponentPathsUnasserted(c *C) {
 		chg.AddAll(ts)
 	}
 	for _, ts := range tss[:2] {
-		verifyComponentInstallTasks(c, compOptIsLocal|compOptIsUnasserted|compOptMultiCompInstall, ts)
+		verifyComponentInstallTasks(c, compOptIsLocal|compOptIsUnasserted|compOptSharedSetup, ts)
 	}
 	snapsup, err := snapstate.TaskSnapSetup(tss[2].Tasks()[0])
 	c.Assert(err, IsNil)
@@ -487,7 +499,7 @@ func (s *snapmgrTestSuite) testInstallComponentPaths(c *C, transaction client.Tr
 		c.Check(compsups[i].CompSideInfo, DeepEquals, components[i].SideInfo)
 		c.Check(compsups[i].CompPath, Equals, components[i].Path)
 		c.Check(compsups[i].RemoveComponentPath, Equals, true)
-		c.Check(compsups[i].MultiComponentInstall, Equals, true)
+		c.Check(compsups[i].SharedSetup, Equals, true)
 		c.Check(tasksWithKind(ts, "setup-profiles"), HasLen, 0)
 		mounts := tasksWithKind(ts, "mount-component")
 		c.Assert(mounts, HasLen, 1)
@@ -605,7 +617,7 @@ func (s *snapmgrTestSuite) testInstallComponentPathsSingleComponent(c *C, opts t
 		compOpts |= compOptIsUnasserted
 	}
 
-	verifyComponentInstallTasks(c, compOpts|compOptMultiCompInstall, ts)
+	verifyComponentInstallTasks(c, compOpts|compOptSharedSetup, ts)
 
 	c.Assert(s.state.TaskCount(), Equals, len(tss[0].Tasks())+len(tss[1].Tasks()))
 	// File is not deleted
@@ -738,7 +750,7 @@ func (s *snapmgrTestSuite) TestInstallComponentPathsSingleComponentForParallelIn
 	checkSingleComponentTaskSets(c, tss)
 	ts := tss[0]
 
-	verifyComponentInstallTasks(c, compOptIsLocal|compOptMultiCompInstall, ts)
+	verifyComponentInstallTasks(c, compOptIsLocal|compOptSharedSetup, ts)
 	c.Assert(s.state.TaskCount(), Equals, len(tss[0].Tasks())+len(tss[1].Tasks()))
 	// File is not deleted
 	c.Assert(osutil.FileExists(compPath), Equals, true)
@@ -797,7 +809,7 @@ func (s *snapmgrTestSuite) TestInstallComponentPathsSingleComponentCompRevisionP
 
 	// note that we don't discard the component here, since the component
 	// revision is the same as the one we install
-	verifyComponentInstallTasks(c, compOptIsLocal|compOptRevisionPresent|compOptIsActive|compOptMultiCompInstall, ts)
+	verifyComponentInstallTasks(c, compOptIsLocal|compOptRevisionPresent|compOptIsActive|compOptSharedSetup, ts)
 	c.Assert(s.state.TaskCount(), Equals, len(tss[0].Tasks())+len(tss[1].Tasks()))
 	// Temporary file is deleted as component file is already in the system
 	c.Assert(osutil.FileExists(compPath), Equals, false)
@@ -841,7 +853,7 @@ func (s *snapmgrTestSuite) TestInstallComponentPathsSingleComponentCompRevisionP
 
 	// In this case there is no unlink-current-component, as the component
 	// is not installed for the active snap revision.
-	verifyComponentInstallTasks(c, compOptIsLocal|compOptRevisionPresent|compOptMultiCompInstall, ts)
+	verifyComponentInstallTasks(c, compOptIsLocal|compOptRevisionPresent|compOptSharedSetup, ts)
 	c.Assert(s.state.TaskCount(), Equals, len(tss[0].Tasks())+len(tss[1].Tasks()))
 	// Temporary file is deleted as component file is already in the system
 	c.Assert(osutil.FileExists(compPath), Equals, false)
@@ -869,7 +881,7 @@ func (s *snapmgrTestSuite) TestInstallComponentPathsSingleComponentCompAlreadyIn
 	checkSingleComponentTaskSets(c, tss)
 	ts := tss[0]
 
-	verifyComponentInstallTasks(c, compOptIsLocal|compOptIsActive|compCurrentIsDiscarded|compOptMultiCompInstall, ts)
+	verifyComponentInstallTasks(c, compOptIsLocal|compOptIsActive|compCurrentIsDiscarded|compOptSharedSetup, ts)
 	c.Assert(s.state.TaskCount(), Equals, len(tss[0].Tasks())+len(tss[1].Tasks()))
 	c.Assert(osutil.FileExists(compPath), Equals, true)
 }
@@ -1190,7 +1202,7 @@ func (s *snapmgrTestSuite) TestInstallKernelModulesComponentPath(c *C) {
 	checkSingleComponentTaskSets(c, tss)
 	ts := tss[0]
 
-	verifyComponentInstallTasks(c, compOptIsLocal|compTypeIsKernMods|compOptMultiCompInstall, ts)
+	verifyComponentInstallTasks(c, compOptIsLocal|compTypeIsKernMods|compOptSharedSetup, ts)
 	c.Check(taskKinds(tss[1].Tasks()), DeepEquals, []string{"setup-profiles", "prepare-kernel-modules-components"})
 	c.Assert(s.state.TaskCount(), Equals, len(tss[0].Tasks())+len(tss[1].Tasks()))
 	// File is not deleted
@@ -1236,7 +1248,7 @@ func (s *snapmgrTestSuite) TestInstallComponentPathsSingleComponentCompRevisionP
 	checkSingleComponentTaskSets(c, tss)
 	ts := tss[0]
 
-	verifyComponentInstallTasks(c, compOptIsLocal|compOptIsActive|compOptMultiCompInstall, ts)
+	verifyComponentInstallTasks(c, compOptIsLocal|compOptIsActive|compOptSharedSetup, ts)
 	c.Assert(s.state.TaskCount(), Equals, len(tss[0].Tasks())+len(tss[1].Tasks()))
 	// File is not deleted
 	c.Assert(osutil.FileExists(compPath), Equals, true)
@@ -1279,7 +1291,7 @@ func (s *snapmgrTestSuite) TestInstallComponentPathsSingleComponentRun(c *C) {
 
 	c.Assert(chg.Err(), IsNil)
 	c.Assert(chg.IsReady(), Equals, true)
-	verifyComponentInstallTasks(c, compOptIsLocal|compOptMultiCompInstall, ts)
+	verifyComponentInstallTasks(c, compOptIsLocal|compOptSharedSetup, ts)
 
 	var snapst snapstate.SnapState
 	c.Assert(snapstate.Get(s.state, snapName, &snapst), IsNil)
@@ -1499,7 +1511,7 @@ func (s *snapmgrTestSuite) testInstallComponents(c *C, opts testInstallComponent
 		c.Assert(filepath.Base(compsup.BlobPath(instanceName.String())), Equals,
 			fmt.Sprintf("%s+%s_3.comp", instanceName, compsup.ComponentName()))
 
-		opts := compOptMultiCompInstall
+		opts := compOptSharedSetup
 		if compNameToType(compsup.ComponentName()) == snap.KernelModulesComponent {
 			opts |= compTypeIsKernMods
 		}
