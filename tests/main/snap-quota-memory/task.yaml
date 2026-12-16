@@ -123,6 +123,25 @@ execute: |
 
   # snap.go-example-webserver.webserver.service is using about 540K and it is not killed
   if not os.query is-fedora; then
+    # The memory quota limits RAM (memory.max) but not swap. When swap is
+    # available, for example the zram swap that core26 enables by default, the
+    # service does not die at once: it thrashes in and out of swap for a few
+    # seconds before the OOM killer kills it. Each start then takes longer than
+    # the default start rate limit window allows, so systemd restarts the
+    # service forever and never marks it as failed. Disable swap for the rest of
+    # the test so that the service is killed as soon as it starts.
+    swapDevices="$(swapon --show=NAME --noheadings)"
+    if [ -n "$swapDevices" ]; then
+      swapoff -a
+      # shellcheck disable=SC2086
+      tests.cleanup defer swapon $swapDevices
+    fi
+
+    # Clear "oom-killer" messages from dmesg or prepare-restore.sh will fail due
+    # to the oom-killer messages from go-example-webserver. Do this before the
+    # service is first killed so that the cleanup also runs if the test fails.
+    tests.cleanup defer dmesg -c
+
     echo "Creating a quota with a very small memory limit results in the service being unable to start"
     snap set-quota too-small --memory=660KB go-example-webserver
 
@@ -133,10 +152,6 @@ execute: |
     # trying to restart it in a loop, but after systemd has hit the limit it will
     # give up and mark the unit as failed
     retry --wait 1 -n 30 sh -c "systemctl show --property=SubState snap.go-example-webserver.webserver.service | MATCH '^SubState=failed$'"
-
-    # clear "oom-killer" messages from dmesg or prepare-restore.sh will fail due
-    # to the oom-killer messages from go-example-webserver
-    tests.cleanup defer dmesg -c
 
     echo "The systemd slice should be active"
     sliceName="snap.$(systemd-escape --path too-small).slice"
