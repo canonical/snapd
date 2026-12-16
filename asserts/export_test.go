@@ -21,6 +21,7 @@ package asserts
 
 import (
 	"io"
+	"sync"
 	"time"
 
 	"github.com/snapcore/snapd/asserts/internal"
@@ -344,6 +345,21 @@ func MockBuiltinAssertions(assertions []Assertion) (restore func()) {
 	builtinAssertions = assertions
 	return func() {
 		builtinAssertions = oldBuiltinAssertions
+	}
+}
+
+func MockLazyBuiltin(inits []func()) (restore func()) {
+	oldInits, oldCalled, oldFinished := lazyBuiltinInits, lazyBuiltinCalled, lazyBuiltinFinished
+	lazyBuiltinInits = inits
+	lazyBuiltinOnce = sync.Once{}
+	lazyBuiltinCalled, lazyBuiltinFinished = false, false
+	return func() {
+		lazyBuiltinInits = oldInits
+		lazyBuiltinOnce = sync.Once{}
+		if oldFinished {
+			lazyBuiltinOnce.Do(func() {})
+		}
+		lazyBuiltinCalled, lazyBuiltinFinished = oldCalled, oldFinished
 	}
 }
 
