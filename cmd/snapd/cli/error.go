@@ -291,13 +291,6 @@ If you understand and want to proceed repeat the command including --classic.
 				}
 			}
 		}
-	case client.ErrorKindDaemonRestart:
-		// snapd only reports this kind as maintenance attached to an
-		// otherwise successful response, while it restarts or goes into
-		// socket-activated standby; it will be back on the next request
-		isError = false
-		usesSnapName = false
-		msg = err.Message
 	case client.ErrorKindInsufficientDiskSpace:
 		// this error carries multiple snap names
 		usesSnapName = false
