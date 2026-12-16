@@ -113,6 +113,54 @@ func (s *grubAssetsTestSuite) TestGrubCmdlineSnippetEditions(c *C) {
 	}
 }
 
+// These per-arch cannot (currently) share a function since the
+// snippets get registered once for the first mocked arch.
+func (s *grubAssetsTestSuite) TestGrubCmdlineSnippetEditionsForAmd64(c *C) {
+	r := archtest.MockArchitecture("amd64")
+	defer r()
+	// Make sure to revert later to the prev arch snippets
+	r = assets.MockCleanState()
+	defer r()
+	assets.RegisterGrubSnippets()
+	for _, tc := range []struct {
+		asset   string
+		edition uint
+		snip    []byte
+	}{
+		{"grub.cfg:static-cmdline", 1, []byte("console=ttyS0 console=tty1 panic=-1")},
+		{"grub.cfg:static-cmdline", 3, []byte("console=ttyS0,115200n8 console=tty1 panic=-1")},
+		{"grub-recovery.cfg:static-cmdline", 1, []byte("console=ttyS0 console=tty1 panic=-1")},
+		{"grub-recovery-hybrid.cfg:static-cmdline", 1, []byte("console=ttyS0 console=tty1 panic=-1")},
+	} {
+		snip := assets.SnippetForEdition(tc.asset, tc.edition)
+		c.Assert(snip, NotNil)
+		c.Check(snip, DeepEquals, tc.snip)
+	}
+}
+
+func (s *grubAssetsTestSuite) TestGrubCmdlineSnippetEditionsFori386(c *C) {
+	r := archtest.MockArchitecture("i386")
+	defer r()
+	// Make sure to revert later to the prev arch snippets
+	r = assets.MockCleanState()
+	defer r()
+	assets.RegisterGrubSnippets()
+	for _, tc := range []struct {
+		asset   string
+		edition uint
+		snip    []byte
+	}{
+		{"grub.cfg:static-cmdline", 1, []byte("console=ttyS0 console=tty1 panic=-1")},
+		{"grub.cfg:static-cmdline", 3, []byte("console=ttyS0,115200n8 console=tty1 panic=-1")},
+		{"grub-recovery.cfg:static-cmdline", 1, []byte("console=ttyS0 console=tty1 panic=-1")},
+		{"grub-recovery-hybrid.cfg:static-cmdline", 1, []byte("console=ttyS0 console=tty1 panic=-1")},
+	} {
+		snip := assets.SnippetForEdition(tc.asset, tc.edition)
+		c.Assert(snip, NotNil)
+		c.Check(snip, DeepEquals, tc.snip)
+	}
+}
+
 func (s *grubAssetsTestSuite) TestGrubCmdlineSnippetEditionsForArm64(c *C) {
 	r := archtest.MockArchitecture("arm64")
 	defer r()
@@ -127,6 +175,7 @@ func (s *grubAssetsTestSuite) TestGrubCmdlineSnippetEditionsForArm64(c *C) {
 	}{
 		{"grub.cfg:static-cmdline", 1, []byte("panic=-1")},
 		{"grub-recovery.cfg:static-cmdline", 1, []byte("panic=-1")},
+		{"grub-recovery-hybrid.cfg:static-cmdline", 1, []byte("panic=-1")},
 	} {
 		snip := assets.SnippetForEdition(tc.asset, tc.edition)
 		c.Assert(snip, NotNil)
