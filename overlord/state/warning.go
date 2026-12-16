@@ -110,15 +110,6 @@ func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 		if showAgainAfter != 0 {
 			addNoticeOptions.Data["show-again-after"] = showAgainAfter.String()
 		}
-		if w.LastShown != nil {
-			addNoticeOptions.Data["last-shown"] = w.LastShown.Format(time.RFC3339Nano)
-		} else {
-			addNoticeOptions.PreserveDataKeysIf = map[string]func(oldData map[string]string) bool{
-				"last-shown": func(map[string]string) bool {
-					return true
-				},
-			}
-		}
 		// Migrated refresh-inhibition warnings used the message as the key and
 		// embedded the snap list in it. Convert them to the stable key and
 		// details format used by the current fallback.
@@ -133,6 +124,18 @@ func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 			sort.Strings(snaps)
 			addNoticeOptions.Data["details"] = fmt.Sprintf("(%s); close running apps to continue refresh.", strutil.Quoted(snaps))
 			w.Message = "cannot refresh snaps due to running apps"
+		}
+		if w.LastShown != nil {
+			addNoticeOptions.Data["last-shown"] = w.LastShown.Format(time.RFC3339Nano)
+		} else {
+			// Preserve last-shown only if the details match; otherwise the
+			// migrated warning may contain unseen changes.
+			details := addNoticeOptions.Data["details"]
+			addNoticeOptions.PreserveDataKeysIf = map[string]func(oldData map[string]string) bool{
+				"last-shown": func(oldData map[string]string) bool {
+					return oldData["details"] == details
+				},
+			}
 		}
 
 		if len(addNoticeOptions.Data) == 0 {

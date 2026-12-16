@@ -1655,6 +1655,65 @@ func (stateSuite) TestMigrateWarningsExistingWarningNoticePreservesLastShown(c *
 	c.Check(notice.LastData()["last-shown"], check.Equals, noticeShown.Format(time.RFC3339Nano))
 }
 
+func (stateSuite) TestMigrateRefreshInhibitWarningDoesNotPreserveMismatchedLastShown(c *check.C) {
+	now := time.Now().UTC().Truncate(time.Second)
+	restore := state.MockTime(now)
+	defer restore()
+
+	const legacyMessage = "cannot refresh (a-snap, b-snap) due running apps; close running apps to continue refresh."
+	const wantKey = "cannot refresh snaps due to running apps"
+	const wantDetails = `("a-snap", "b-snap"); close running apps to continue refresh.`
+	noticeFirst := now.Add(-30 * time.Minute)
+	noticeLast := now.Add(-20 * time.Minute)
+	noticeShown := now.Add(-15 * time.Minute)
+	warningFirst := now.Add(-10 * time.Minute)
+	warningLast := now.Add(-5 * time.Minute)
+	defaultExpireAfter := state.DefaultWarningExpireAfter.String()
+
+	// An existing notice has acknowledged details for only a-snap.
+	existingNotice := map[string]any{
+		"id":             "1",
+		"type":           string(state.WarningNotice),
+		"key":            wantKey,
+		"first-occurred": noticeFirst,
+		"last-occurred":  noticeLast,
+		"last-repeated":  noticeLast,
+		"occurrences":    1,
+		"expire-after":   defaultExpireAfter,
+		"last-data": map[string]string{
+			"show-again-after": "24h0m0s",
+			"details":          `("a-snap"); close running apps to continue refresh.`,
+			"last-shown":       noticeShown.Format(time.RFC3339Nano),
+		},
+	}
+	warnings := []oldWarningJSON{{
+		Message:     legacyMessage,
+		FirstAdded:  warningFirst,
+		LastAdded:   warningLast,
+		ExpireAfter: defaultExpireAfter,
+		RepeatAfter: state.DefaultWarningShowAgainAfter.String(),
+	}}
+
+	st, err := state.ReadState(nil, bytes.NewReader(migrateWarningsState(c, warnings, []any{existingNotice}, 1, noticeLast)))
+	c.Assert(err, check.IsNil)
+	st.Lock()
+	defer st.Unlock()
+
+	notices := st.Notices(&state.NoticeFilter{Types: []state.NoticeType{state.WarningNotice}})
+	c.Assert(notices, check.HasLen, 1)
+	notice := notices[0]
+	c.Check(notice.Key(), check.Equals, wantKey)
+	c.Check(notice.LastData()["details"], check.Equals, wantDetails)
+	_, hasLastShown := notice.LastData()["last-shown"]
+	c.Check(hasLastShown, check.Equals, false)
+
+	ws := st.AllWarnings()
+	c.Assert(ws, check.HasLen, 1)
+	lastShown, err := ws[0].LastShown()
+	c.Assert(err, check.IsNil)
+	c.Check(lastShown.IsZero(), check.Equals, true)
+}
+
 func (stateSuite) TestMigrateWarningsSortsByLastAdded(c *check.C) {
 	now := time.Now().UTC().Truncate(time.Second)
 	restore := state.MockTime(now)
