@@ -1,0 +1,8 @@
+name: test-snapd-remodel-components
+version: '1'
+base: core@VERSION@
+components:
+  one:
+    type: standard
+  two:
+    type: standard

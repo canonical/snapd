@@ -370,7 +370,8 @@ var (
 	IncEnsureOperationalAttempts = incEnsureOperationalAttempts
 	EnsureOperationalAttempts    = ensureOperationalAttempts
 
-	RemodelTasks = remodelTasks
+	RemodelTasks                        = remodelTasks
+	OrderRemodelDownloadsBeforeInstalls = orderRemodelDownloadsBeforeInstalls
 
 	RemodelCtx        = remodelCtx
 	CleanupRemodelCtx = cleanupRemodelCtx
@@ -708,6 +709,7 @@ func CleanUpEncryptionSetupDataInCache(st *state.State, label string) {
 	st.Cache(key, nil)
 }
 
+type RemodelTaskSetGroup = remodelTaskSetGroup
 type UniqueSnapsInRecoverySystem = uniqueSnapsInRecoverySystem
 
 func MockSecbootAddBootstrapKeyOnExistingDisk(f func(node string, newKey keys.EncryptionKey) error) (restore func()) {

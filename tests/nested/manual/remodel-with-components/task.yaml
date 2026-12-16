@@ -5,7 +5,12 @@ details: |
   tests updating the kernel snap to a version that supports the newly required
   component and installing that component.
 
-  validates that the newly created system can be rebooted into.
+  The same remodel installs one store component for one pre-installed application
+  snap and two store components for another, without changing either snap's
+  revision or channel. This exercises single- and multi-component installs,
+  including shared security-profile setup and the recovery-system barrier.
+
+  The test also verifies that the newly created recovery system can boot.
 
 systems:
   - ubuntu-24*
@@ -77,6 +82,44 @@ restore: |
     "${TESTSTOOLS}/store-state" teardown-fake-store "${NESTED_FAKESTORE_BLOB_DIR}"
 
 execute: |
+  VERSION="$(tests.nested show version)"
+
+  # Only the components should change during the remodel.
+  check_app_components() {
+    local status="$1" components
+    remote.exec 'snap list test-snapd-remodel-components' | MATCH 'test-snapd-remodel-components\s+1\s+1\s+latest/stable'
+    components="$(remote.exec 'snap components test-snapd-remodel-components')"
+    MATCH "test-snapd-remodel-components\+one\s+${status}" <<< "$components"
+    MATCH "test-snapd-remodel-components\+two\s+${status}" <<< "$components"
+    remote.exec 'snap list test-snapd-remodel-single-component' | MATCH 'test-snapd-remodel-single-component\s+1\s+1\s+latest/stable'
+    remote.exec 'snap components test-snapd-remodel-single-component' | MATCH "test-snapd-remodel-single-component\+one\s+${status}"
+  }
+
+  app_id='abcdefghijklmnopqrstuvwx12345678'
+  sed "s/@VERSION@/${VERSION}/g" remodel-components/meta/snap.yaml.in > remodel-components/meta/snap.yaml
+  snap pack --filename=remodel-components.snap remodel-components
+  "${TESTSTOOLS}"/store-state make-snap-installable --noack \
+    --revision 1 "${NESTED_FAKESTORE_BLOB_DIR}" ./remodel-components.snap "${app_id}"
+  for comp in one two; do
+    snap pack --filename="remodel-components+${comp}.comp" "component-${comp}"
+    "${TESTSTOOLS}"/store-state make-component-installable --noack \
+      --snap-revision 1 --component-revision 1 --snap-id "${app_id}" \
+      "${NESTED_FAKESTORE_BLOB_DIR}" "./remodel-components+${comp}.comp"
+  done
+  remote.exec 'sudo snap install test-snapd-remodel-components --channel=latest/stable'
+
+  single_app_id='abcdefghijklmnopqrstuvwxyz123456'
+  sed "s/@VERSION@/${VERSION}/g" remodel-single-component/meta/snap.yaml.in > remodel-single-component/meta/snap.yaml
+  snap pack --filename=remodel-single-component.snap remodel-single-component
+  "${TESTSTOOLS}"/store-state make-snap-installable --noack \
+    --revision 1 "${NESTED_FAKESTORE_BLOB_DIR}" ./remodel-single-component.snap "${single_app_id}"
+  snap pack --filename=remodel-single-component+one.comp single-component-one
+  "${TESTSTOOLS}"/store-state make-component-installable --noack \
+    --snap-revision 1 --component-revision 1 --snap-id "${single_app_id}" \
+    "${NESTED_FAKESTORE_BLOB_DIR}" ./remodel-single-component+one.comp
+  remote.exec 'sudo snap install test-snapd-remodel-single-component --channel=latest/stable'
+  check_app_components available
+
   unsquashfs "${NESTED_FAKESTORE_BLOB_DIR}/pc-kernel.snap"
   sed -i -e '/^version/ s/$/-with-comps/' squashfs-root/meta/snap.yaml
   snap pack --filename=pc-kernel-with-comps.snap ./squashfs-root
@@ -86,7 +129,7 @@ execute: |
 
   # include declaration extras for driver slots
   extra_decl_args=""
-  if [ "$(tests.nested show version)" -ge 26 ]; then
+  if [ "$VERSION" -ge 26 ]; then
       extra_decl_args="--extra-decl-json $TESTSLIB/assertions/pc-kernel-snap-decl-extras.json"
   fi
 
@@ -106,8 +149,18 @@ execute: |
     "${NESTED_FAKESTORE_BLOB_DIR}" \
     ./pc-kernel+wifi-comp.comp
 
-  VERSION="$(tests.nested show version)"
-  gendeveloper1 sign-model < "${NEW_MODEL_JSON/VERSION/${VERSION}}" > new-model.assert
+  # $id and $single_id are gojq variables, not shell variables.
+  #shellcheck disable=SC2016
+  gojq --arg id "${app_id}" --arg single_id "${single_app_id}" '.snaps += [{
+    "name": "test-snapd-remodel-components", "id": $id,
+    "type": "app", "default-channel": "latest/stable",
+    "components": {"one": "required", "two": "required"}
+  }, {
+    "name": "test-snapd-remodel-single-component", "id": $single_id,
+    "type": "app", "default-channel": "latest/stable",
+    "components": {"one": "required"}
+  }]' "${NEW_MODEL_JSON/VERSION/${VERSION}}" > new-model.json
+  gendeveloper1 sign-model < new-model.json > new-model.assert
   remote.push new-model.assert
 
   boot_id="$(tests.nested boot-id)"
@@ -120,6 +173,7 @@ execute: |
   remote.wait-for reboot "${boot_id}"
 
   remote.exec "snap watch ${change_id}"
+  check_app_components installed
   remote.exec 'snap list pc-kernel' | awk '$NR != 1 { print $3 }' | MATCH '2'
   remote.exec 'snap components pc-kernel' | sed 1d | MATCH 'pc-kernel\+wifi-comp\s+installed'
 

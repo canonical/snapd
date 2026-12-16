@@ -6943,13 +6943,17 @@ func mockSnapstateInstallComponents(c *C, snaps map[string]expectedSnap) (restor
 			validate.Set("component-setup-task", download.ID())
 			validate.WaitFor(download)
 
-			setupSecurity.WaitFor(validate)
+			// Include local modifications before the shared profiles task,
+			// as the real component installer does for new revisions.
+			mount := st.NewTask("mock-mount-component", "mount component")
+			mount.WaitFor(validate)
+			setupSecurity.WaitFor(mount)
 
 			link := st.NewTask("link-component", "link component")
 			link.Set("component-setup-task", download.ID())
 			link.WaitFor(setupSecurity)
 
-			ts := state.NewTaskSet(download, validate, link)
+			ts := state.NewTaskSet(download, validate, mount, link)
 			ts.MarkEdge(validate, snapstate.LastBeforeLocalModificationsEdge)
 
 			tss = append(tss, ts)
@@ -7488,6 +7492,14 @@ func (s *deviceMgrRemodelSuite) TestRemodelWithComponentsNewComponentSwitchSnap(
 }
 
 func (s *deviceMgrRemodelSuite) TestRemodelWithComponentsToAlreadyInstalledKernelWithComponents(c *C) {
+	s.testRemodelToInstalledKernel(c, true)
+}
+
+func (s *deviceMgrRemodelSuite) TestRemodelInstallsComponentsBeforeSwitchingToInstalledKernel(c *C) {
+	s.testRemodelToInstalledKernel(c, false)
+}
+
+func (s *deviceMgrRemodelSuite) testRemodelToInstalledKernel(c *C, componentInstalled bool) {
 	// since remodeling can leave around old kernels, we need to handle the case
 	// where we're remodeling to a kernel that happens to already be installed.
 	// this case covers that.
@@ -7555,17 +7567,28 @@ func (s *deviceMgrRemodelSuite) TestRemodelWithComponentsToAlreadyInstalledKerne
 			Channel:  "latest/stable",
 		}, snapstatetest.InstallSnapOptions{Required: true})
 
-	var snapst snapstate.SnapState
-	err = snapstate.Get(s.state, "iot-kernel", &snapst)
-	c.Assert(err, IsNil)
+	if componentInstalled {
+		var snapst snapstate.SnapState
+		err = snapstate.Get(s.state, "iot-kernel", &snapst)
+		c.Assert(err, IsNil)
 
-	err = snapst.Sequence.AddComponentForRevision(snapst.Current, sequence.NewComponentState(&snap.ComponentSideInfo{
-		Component: naming.NewComponentRef("iot-kernel", "kmod"),
-		Revision:  snap.R(22),
-	}, snap.KernelModulesComponent))
-	c.Assert(err, IsNil)
-
-	snapstate.Set(s.state, "iot-kernel", &snapst)
+		err = snapst.Sequence.AddComponentForRevision(snapst.Current, sequence.NewComponentState(&snap.ComponentSideInfo{
+			Component: naming.NewComponentRef("iot-kernel", "kmod"),
+			Revision:  snap.R(22),
+		}, snap.KernelModulesComponent))
+		c.Assert(err, IsNil)
+		snapstate.Set(s.state, "iot-kernel", &snapst)
+	} else {
+		restore, _ := mockSnapstateInstallComponents(c, map[string]expectedSnap{
+			"iot-kernel": {
+				name: "iot-kernel", revision: snap.R(2),
+				components: map[string]expectedComponent{
+					"kmod": {name: "kmod", revision: snap.R(22), compType: snap.KernelModulesComponent},
+				},
+			},
+		})
+		defer restore()
+	}
 
 	newModel := s.brands.Model("canonical", "pc-model", map[string]any{
 		"architecture": "amd64",
@@ -7619,6 +7642,21 @@ func (s *deviceMgrRemodelSuite) TestRemodelWithComponentsToAlreadyInstalledKerne
 		devicestate.RemodelOptions{},
 	)
 	c.Assert(err, IsNil)
+
+	if !componentInstalled {
+		// Component, shared profiles, kernel switch, recovery and set-model.
+		c.Assert(tss, HasLen, 5)
+		checkTaskSetKinds(c, tss[2], []string{"prepare-snap", "update-gadget-assets", "link-snap"})
+		linkComponent := tss[0].Tasks()[3]
+		c.Assert(linkComponent.Kind(), Equals, "link-component")
+		c.Check(tss[2].Tasks()[1].WaitTasks(), testutil.DeepContains, linkComponent)
+		chg := s.state.NewChange("remodel", "switch kernel after installing components")
+		for _, ts := range tss {
+			chg.AddAll(ts)
+		}
+		c.Assert(chg.CheckTaskDependencies(), IsNil)
+		return
+	}
 
 	// re-linking already installed kernel and components, create recovery
 	// system, set model
@@ -7971,6 +8009,7 @@ func (s *deviceMgrRemodelSuite) TestRemodelWithComponentsAddComponentsToSnap(c *
 	checkTaskSetKinds(c, installTS, []string{
 		"mock-download-component",
 		"mock-validate-component",
+		"mock-mount-component",
 		"link-component",
 	})
 
@@ -7978,6 +8017,7 @@ func (s *deviceMgrRemodelSuite) TestRemodelWithComponentsAddComponentsToSnap(c *
 	checkTaskSetKinds(c, installTS, []string{
 		"mock-download-component",
 		"mock-validate-component",
+		"mock-mount-component",
 		"link-component",
 	})
 
@@ -7996,6 +8036,18 @@ func (s *deviceMgrRemodelSuite) TestRemodelWithComponentsAddComponentsToSnap(c *
 		installed["pc-kernel+kmod"],
 		installed["pc-kernel+other-kmod"],
 	})
+	chg := s.state.NewChange("remodel", "remodel with components")
+	for _, ts := range tss {
+		chg.AddAll(ts)
+	}
+	c.Assert(chg.CheckTaskDependencies(), IsNil)
+	for _, ts := range tss[:2] {
+		mount := ts.Tasks()[2]
+		for _, recoveryTask := range tss[3].Tasks() {
+			c.Check(mount.WaitTasks(), testutil.DeepContains, recoveryTask)
+		}
+		c.Check(securityTS.Tasks()[0].WaitTasks(), testutil.DeepContains, mount)
+	}
 }
 
 func (s *deviceMgrRemodelSuite) TestRemodelWithComponentsSkipOptionalComponent(c *C) {
@@ -8325,6 +8377,7 @@ func (s *deviceMgrRemodelSuite) testRemodelWithComponentsChangeBecauseOfValidati
 	checkTaskSetKinds(c, installTS, []string{
 		"mock-download-component",
 		"mock-validate-component",
+		"mock-mount-component",
 		"link-component",
 	})
 

@@ -1,0 +1,6 @@
+name: test-snapd-remodel-single-component
+version: '1'
+base: core@VERSION@
+components:
+  one:
+    type: standard

@@ -1,0 +1,3 @@
+component: test-snapd-remodel-single-component+one
+type: standard
+version: '1'

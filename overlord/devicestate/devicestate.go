@@ -399,32 +399,6 @@ func getAllRequiredSnapsForModel(model *asserts.Model) *naming.SnapSet {
 	return naming.NewSnapSet(reqSnaps)
 }
 
-var errNoBeforeLocalModificationsEdge = fmt.Errorf("before-local-modifications edge not found")
-
-// extractBeforeLocalModificationsEdgesTs extracts the first, last download
-// phase and install phase tasks from a TaskSet
-func extractBeforeLocalModificationsEdgesTs(ts *state.TaskSet) (firstDl, lastDl, firstInst, lastInst *state.Task, err error) {
-	edgeTask := ts.MaybeEdge(snapstate.LastBeforeLocalModificationsEdge)
-	if edgeTask == nil {
-		return nil, nil, nil, nil, errNoBeforeLocalModificationsEdge
-	}
-	tasks := ts.Tasks()
-	// we know we always start with downloads (or prepare-snap tasks, in the
-	// case of an offline remodel)
-	firstDl = tasks[0]
-	// and always end with installs
-	lastInst = tasks[len(tasks)-1]
-
-	var edgeTaskIndex int
-	for i, task := range tasks {
-		if task == edgeTask {
-			edgeTaskIndex = i
-			break
-		}
-	}
-	return firstDl, tasks[edgeTaskIndex], tasks[edgeTaskIndex+1], lastInst, nil
-}
-
 func modelSnapChannelFromDefaultOrPinnedTrack(new *asserts.Model, s *asserts.ModelSnap) (string, error) {
 	if new.Grade() == asserts.ModelGradeUnset {
 		if s == nil {
@@ -899,12 +873,21 @@ func (r *remodeler) installComponents(ctx context.Context, st *state.State, info
 	})
 }
 
+// A remodelTaskSetGroup contains the task sets for one remodel operation.
+// Installation is ordered between groups, while branches within a group keep
+// their existing dependencies on shared tasks.
+type remodelTaskSetGroup []*state.TaskSet
+
+// remodelEssentialSnapTasks groups the work needed to make the target essential
+// snap available for boot. When switching to an already-installed snap, any
+// required component batch must finish before the switch, so the two operations
+// are returned as separate groups in installation order.
 func remodelEssentialSnapTasks(
 	ctx context.Context,
 	st *state.State,
 	rm remodeler,
 	ms modelSnapsForRemodel,
-) ([]*state.TaskSet, error) {
+) ([]remodelTaskSetGroup, error) {
 	newModelSnapChannel, err := modelSnapChannelFromDefaultOrPinnedTrack(ms.new, ms.newModelSnap)
 	if err != nil {
 		return nil, err
@@ -926,7 +909,7 @@ func remodelEssentialSnapTasks(
 	// if we're not swapping to a new essential snap, then it should already be
 	// fully available during the remodel.
 	if ms.newSnap == ms.oldSnap {
-		return tss, nil
+		return []remodelTaskSetGroup{tss}, nil
 	}
 
 	// below covers some edge cases for remodeling when the current system
@@ -969,33 +952,35 @@ func remodelEssentialSnapTasks(
 	case remodelUpdateAction, remodelInstallAction:
 		// if we're updating or installing a new essential snap, everything will
 		// already be handled
-		return tss, nil
+		return []remodelTaskSetGroup{tss}, nil
 	case remodelNoAction, remodelAddComponentsAction:
 		ts, err := switchEssentialTasks(ms.newSnap.String(), rm.fromChange)
 		if err != nil {
 			return nil, err
 		}
-		return append(tss, ts), nil
+		// Switching boot participants is a separate operation. It must wait
+		// for the entire component batch, including kernel-module preparation.
+		return []remodelTaskSetGroup{tss, {ts}}, nil
 	case remodelChannelSwitch:
 		ts, err := appendSwitchEssentialTasks(tss)
 		if err != nil {
 			return nil, err
 		}
-		return []*state.TaskSet{ts}, nil
+		return []remodelTaskSetGroup{{ts}}, nil
 	default:
 		return nil, fmt.Errorf("internal error: unhandled remodel action: %d", action)
 	}
 }
 
-// tasksForEssentialSnap returns tasks for essential snaps (actually,
-// except for the snapd snap).
+// tasksForEssentialSnap returns ordered groups of task sets for an essential
+// snap other than snapd. Each group represents one installation operation.
 func tasksForEssentialSnap(
 	ctx context.Context,
 	st *state.State,
 	snapType string,
 	current, new *asserts.Model,
 	rm remodeler,
-) ([]*state.TaskSet, error) {
+) ([]remodelTaskSetGroup, error) {
 	var currentSnap, newSnap string
 	var currentModelSnap, newModelSnap *asserts.ModelSnap
 	switch snapType {
@@ -1111,10 +1096,11 @@ func remodelTasks(ctx context.Context, st *state.State, current, new *asserts.Mo
 	}
 
 	// First handle snapd as a special case
-	tss, err := remodelSnapdSnapTasks(ctx, st, rm)
+	snapdTasks, err := remodelSnapdSnapTasks(ctx, st, rm)
 	if err != nil {
 		return nil, err
 	}
+	taskSetGroups := []remodelTaskSetGroup{snapdTasks}
 
 	// TODO: this order is not correct, and needs to be changed to match the
 	// order that is described in the comment on essentialSnapsRestartOrder in
@@ -1126,11 +1112,11 @@ func remodelTasks(ctx context.Context, st *state.State, current, new *asserts.Mo
 			// Already handled
 			continue
 		}
-		sets, err := tasksForEssentialSnap(ctx, st, modelSnap.SnapType, current, new, rm)
+		groups, err := tasksForEssentialSnap(ctx, st, modelSnap.SnapType, current, new, rm)
 		if err != nil {
 			return nil, err
 		}
-		tss = append(tss, sets...)
+		taskSetGroups = append(taskSetGroups, groups...)
 	}
 
 	// if base is not set, then core will not be returned in the list of snaps
@@ -1170,7 +1156,7 @@ func remodelTasks(ctx context.Context, st *state.State, current, new *asserts.Mo
 		if err != nil {
 			return nil, err
 		}
-		tss = append(tss, sets...)
+		taskSetGroups = append(taskSetGroups, sets)
 	}
 
 	if err := checkRequiredGadgetMatchesModelBase(new, rm.tracker); err != nil {
@@ -1194,80 +1180,13 @@ func remodelTasks(ctx context.Context, st *state.State, current, new *asserts.Mo
 		return nil, errors.New(builder.String())
 	}
 
-	// Ensure all download/check tasks are run *before* the install
-	// tasks. During a remodel the network may not be available so
-	// we need to ensure we have everything local.
-	var lastDownloadInChain, firstInstallInChain *state.Task
-	var prevDownload, prevInstall *state.Task
-	for _, ts := range tss {
-		// make sure all things happen sequentially
-		// Terminology
-		// A <- B means B waits for A
-		// "download,verify" are part of the "Download" phase
-		// "link,start" is part of "Install" phase which introduces
-		// system modifications. The last task of the "Download" phase
-		// is marked with LastBeforeLocalModificationsEdge.
-		//
-		// - all tasks inside ts{Download,Install} already wait for
-		//   each other so the chains look something like this:
-		//     download1 <- verify1 <- install1
-		//     download2 <- verify2 <- install2
-		//     download3 <- verify3 <- install3
-		// - add wait of each first ts{Download,Install} task for
-		//   the last previous ts{Download,Install} task
-		//   Our chains now looks like:
-		//     download1 <- verify1 <- install1 (as before)
-		//     download2 <- verify2 <- install2 (as before)
-		//     download3 <- verify3 <- install3 (as before)
-		//     verify1 <- download2 (added)
-		//     verify2 <- download3 (added)
-		//     install1  <- install2 (added)
-		//     install2  <- install3 (added)
-		downloadStart, downloadLast, installFirst, installLast, err := extractBeforeLocalModificationsEdgesTs(ts)
-		if err != nil {
-			if err == errNoBeforeLocalModificationsEdge {
-				// there is no task in the task set marked with
-				// as being last before system modification
-				// edge, which can happen when there is a simple
-				// channel switch if the snap which is part of
-				// remodel has the same revision in the current
-				// channel and one that will be used after
-				// remodel
-				continue
-			}
-			return nil, fmt.Errorf("cannot remodel: %v", err)
-		}
-		if prevDownload != nil {
-			// XXX: we don't strictly need to serialize the download
-			downloadStart.WaitFor(prevDownload)
-		}
-		if prevInstall != nil {
-			installFirst.WaitFor(prevInstall)
-		}
-		prevDownload = downloadLast
-		prevInstall = installLast
-		// update global state
-		lastDownloadInChain = downloadLast
-		if firstInstallInChain == nil {
-			firstInstallInChain = installFirst
-		}
+	lastDownloadTask, firstInstallTasks, err := orderRemodelDownloadsBeforeInstalls(taskSetGroups)
+	if err != nil {
+		return nil, fmt.Errorf("cannot remodel: %v", err)
 	}
-	// Make sure the first install waits for the recovery system (only in
-	// UC20) which waits for the last download. With this our (simplified)
-	// wait chain looks like this:
-	//
-	// download1
-	//   ^- verify1
-	//        ^- download2
-	//             ^- verify2
-	//                  ^- download3
-	//                       ^- verify3
-	//                            ^- recovery (UC20)
-	//                                 ^- install1
-	//                                      ^- install2
-	//                                           ^- install3
-	if firstInstallInChain != nil && lastDownloadInChain != nil {
-		firstInstallInChain.WaitFor(lastDownloadInChain)
+	var tss []*state.TaskSet
+	for _, group := range taskSetGroups {
+		tss = append(tss, group...)
 	}
 
 	// hybrid core/classic systems might have a system-seed-null; in that case,
@@ -1301,14 +1220,13 @@ func remodelTasks(ctx context.Context, st *state.State, current, new *asserts.Mo
 		if err != nil {
 			return nil, err
 		}
-		if lastDownloadInChain != nil {
-			// wait for all snaps that need to be downloaded
-			createRecoveryTasks.WaitFor(lastDownloadInChain)
+		// Insert recovery-system creation after all downloads/checks and
+		// before any installation, using the boundaries returned above.
+		if lastDownloadTask != nil {
+			createRecoveryTasks.WaitFor(lastDownloadTask)
 		}
-		if firstInstallInChain != nil {
-			// when any snap installations need to happen, they
-			// should also wait for recovery system to be created
-			firstInstallInChain.WaitAll(createRecoveryTasks)
+		if firstInstallTasks != nil {
+			firstInstallTasks.WaitAll(createRecoveryTasks)
 		}
 		tss = append(tss, createRecoveryTasks)
 		recoverySetupTaskID = createRecoveryTasks.Tasks()[0].ID()
@@ -1332,6 +1250,102 @@ func remodelTasks(ctx context.Context, st *state.State, current, new *asserts.Mo
 		return nil, err
 	}
 	return tss, nil
+}
+
+// remodelTaskSetBoundaries returns the first and last tasks of each phase.
+// Empty and channel-only task sets have neither phase. Shared component setup
+// has only an installation phase.
+func remodelTaskSetBoundaries(ts *state.TaskSet) (downloadStart, downloadLast, installFirst, installLast *state.Task, err error) {
+	tasks := ts.Tasks()
+	if len(tasks) == 0 {
+		return nil, nil, nil, nil, nil
+	}
+	installLast = tasks[len(tasks)-1]
+	downloadLast = ts.MaybeEdge(snapstate.LastBeforeLocalModificationsEdge)
+	if downloadLast != nil {
+		for i, task := range tasks {
+			if task == downloadLast && i+1 < len(tasks) {
+				return tasks[0], downloadLast, tasks[i+1], installLast, nil
+			}
+		}
+		return nil, nil, nil, nil, fmt.Errorf("internal error: no installation task after %q", downloadLast.Kind())
+	}
+
+	// If all revisions are already mounted, setup-profiles itself is the
+	// first local modification and must wait for recovery creation.
+	setup := ts.MaybeEdge(snapstate.SnapSetupEdge)
+	if setup == nil {
+		return nil, nil, nil, nil, nil
+	}
+	snapsup, err := snapstate.TaskSnapSetup(setup)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if !snapsup.ComponentExclusiveOperation {
+		return nil, nil, nil, nil, nil
+	}
+	return nil, nil, setup, installLast, nil
+}
+
+// orderRemodelDownloadsBeforeInstalls ensures all download/check tasks run before
+// installation tasks, since the network may become unavailable during a remodel.
+// It chains preparation and installation phases across snap operations, preserving
+// parallel installation branches within each operation, and returns the boundaries
+// used to insert recovery-system creation between the two phases.
+//
+// For single-branch operations, the simplified execution order is:
+//
+//	download1 -> verify1 -> download2 -> verify2 -> install1 -> install2
+//
+// The caller can make recovery-system creation wait for the last download/check
+// task and make the first installation tasks wait for recovery-system creation:
+//
+//	... -> verify2 -> recovery -> install1 -> install2
+func orderRemodelDownloadsBeforeInstalls(groups []remodelTaskSetGroup) (*state.Task, *state.TaskSet, error) {
+	var prevDownloadTask *state.Task
+	var firstInstallTasks, prevInstallTasks *state.TaskSet
+	for _, group := range groups {
+		starts := state.NewTaskSet()
+		ends := state.NewTaskSet()
+		for _, ts := range group {
+			downloadStart, downloadLast, installFirst, installLast, err := remodelTaskSetBoundaries(ts)
+			if err != nil {
+				return nil, nil, err
+			}
+			if installFirst == nil {
+				continue
+			}
+			if downloadLast != nil {
+				// Chain downloads (or offline preparation) across all branches.
+				if prevDownloadTask != nil {
+					downloadStart.WaitFor(prevDownloadTask)
+				}
+				prevDownloadTask = downloadLast
+			}
+			if prevInstallTasks != nil {
+				installFirst.WaitAll(prevInstallTasks)
+			}
+			starts.AddTask(installFirst)
+			ends.AddTask(installLast)
+		}
+		if len(starts.Tasks()) == 0 {
+			// Preserve the treatment of channel-switch-only operations.
+			continue
+		}
+		// Only advance the installation boundary after the whole group (one
+		// snap operation). Component branches in the group can share a profiles
+		// task that waits for every branch's mount task. Making branch B's mount
+		// wait for branch A to finish would create a cycle: A cannot finish
+		// until profiles run, and profiles cannot run until B is mounted.
+		prevInstallTasks = ends
+		if firstInstallTasks == nil {
+			firstInstallTasks = starts
+		}
+	}
+	if firstInstallTasks != nil && prevDownloadTask != nil {
+		firstInstallTasks.WaitFor(prevDownloadTask)
+	}
+	return prevDownloadTask, firstInstallTasks, nil
 }
 
 func checkRequiredGadgetMatchesModelBase(model *asserts.Model, tracker *snap.SelfContainedSetPrereqTracker) error {
