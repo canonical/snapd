@@ -6806,24 +6806,31 @@ func mockSnapstateUpdateOneFromFile(c *C, snaps map[string]expectedSnap) (restor
 	return devicestate.MockSnapstateUpdateOne(mock), updated
 }
 
-func mockSnapstateInstallComponentPath(c *C, snaps map[string]expectedSnap) (restore func(), installed map[string]string) {
+func mockSnapstateInstallComponentPaths(c *C, snaps map[string]expectedSnap) (restore func(), installed map[string]string) {
 	installed = make(map[string]string)
+	called := make(map[string]bool)
 	mock := func(
 		st *state.State,
-		csi *snap.ComponentSideInfo,
+		components []snapstate.PathComponent,
 		info *snap.Info,
-		path string,
 		opts snapstate.Options,
-	) (*state.TaskSet, error) {
+	) ([]*state.TaskSet, error) {
 		sn, ok := snaps[info.InstanceName().String()]
 		c.Assert(ok, Equals, true, Commentf("unexpected component installation for snap: %q", info.InstanceName()))
 		c.Assert(info.Revision, Equals, sn.revision)
+		c.Assert(called[info.InstanceName().String()], Equals, false)
+		called[info.InstanceName().String()] = true
+		c.Assert(components, HasLen, len(sn.components))
+		c.Assert(opts.DeviceCtx.ForRemodeling(), Equals, true)
+		c.Assert(opts.FromChange, Equals, "99")
+		c.Assert(opts.PrereqTracker, NotNil)
+		// sort this for test consistency
+		sort.Slice(components, func(i, j int) bool {
+			return components[i].SideInfo.Component.String() < components[j].SideInfo.Component.String()
+		})
 
-		expected, ok := sn.components[csi.Component.ComponentName]
-		c.Assert(ok, Equals, true, Commentf("unexpected component installation for snap %q: %q", info.InstanceName(), csi.Component.ComponentName))
-
-		prepare := st.NewTask("mock-prepare-component", "prepare component")
-		prepare.Set("snap-setup", snapstate.SnapSetup{
+		setupSecurity := st.NewTask("setup-profiles", "setup profiles")
+		setupSecurity.Set("snap-setup", snapstate.SnapSetup{
 			SideInfo: &snap.SideInfo{
 				RealName: sn.name,
 				SnapID:   fakeSnapID(sn.name),
@@ -6832,35 +6839,58 @@ func mockSnapstateInstallComponentPath(c *C, snaps map[string]expectedSnap) (res
 			Type:                        info.Type(),
 			ComponentExclusiveOperation: true,
 		})
-		prepare.Set("component-setup", &snapstate.ComponentSetup{
-			CompSideInfo: csi,
-			CompPath:     path,
-			CompType:     expected.compType,
-		})
-		prepare.Set("component-setup-tasks", []string{prepare.ID()})
 
-		validate := st.NewTask("mock-validate-component", "validate component")
-		validate.Set("component-setup-task", prepare.ID())
-		validate.WaitFor(prepare)
+		compsupTaskIDs := make([]string, 0, len(components))
+		tss := make([]*state.TaskSet, 0, len(components))
+		for _, comp := range components {
+			csi := comp.SideInfo
+			expected, ok := sn.components[csi.Component.ComponentName]
+			c.Assert(ok, Equals, true, Commentf("unexpected component installation for snap %q: %q", info.InstanceName(), csi.Component.ComponentName))
+			c.Assert(csi.Revision, Equals, expected.revision)
+			c.Assert(comp.Path, Not(Equals), "")
 
-		setupSecurity := st.NewTask("setup-profiles", "setup profiles")
-		setupSecurity.Set("component-setup-task", prepare.ID())
-		setupSecurity.WaitFor(validate)
+			prepare := st.NewTask("mock-prepare-component", "prepare component")
+			prepare.Set("snap-setup-task", setupSecurity.ID())
+			prepare.Set("component-setup", &snapstate.ComponentSetup{
+				CompSideInfo: csi,
+				CompPath:     comp.Path,
+				CompType:     expected.compType,
+			})
+			compsupTaskIDs = append(compsupTaskIDs, prepare.ID())
 
-		link := st.NewTask("link-component", "link component")
-		link.Set("component-setup-task", prepare.ID())
-		link.WaitFor(setupSecurity)
+			validate := st.NewTask("mock-validate-component", "validate component")
+			validate.Set("component-setup-task", prepare.ID())
+			validate.WaitFor(prepare)
 
-		ts := state.NewTaskSet(prepare, validate, setupSecurity, link)
-		ts.MarkEdge(prepare, snapstate.SnapSetupEdge)
-		ts.MarkEdge(validate, snapstate.LastBeforeLocalModificationsEdge)
+			mount := st.NewTask("mount-component", "mount component")
+			mount.Set("component-setup-task", prepare.ID())
+			mount.WaitFor(validate)
 
-		installed[csi.Component.String()] = prepare.ID()
+			// As in the real implementation, shared profiles must wait for
+			// every component to be mounted, not just validated.
+			setupSecurity.WaitFor(mount)
 
-		return ts, nil
+			link := st.NewTask("link-component", "link component")
+			link.Set("component-setup-task", prepare.ID())
+			link.WaitFor(setupSecurity)
+
+			ts := state.NewTaskSet(prepare, validate, mount, link)
+			ts.MarkEdge(validate, snapstate.LastBeforeLocalModificationsEdge)
+
+			tss = append(tss, ts)
+
+			installed[csi.Component.String()] = prepare.ID()
+		}
+
+		setupSecurity.Set("component-setup-tasks", compsupTaskIDs)
+
+		ts := state.NewTaskSet(setupSecurity)
+		ts.MarkEdge(setupSecurity, snapstate.SnapSetupEdge)
+
+		return append(tss, ts), nil
 	}
 
-	return devicestate.MockSnapstateInstallComponentPath(mock), installed
+	return devicestate.MockSnapstateInstallComponentPaths(mock), installed
 }
 
 func mockSnapstateInstallComponents(c *C, snaps map[string]expectedSnap) (restore func(), installed map[string]string) {
@@ -8314,6 +8344,16 @@ func (s *deviceMgrRemodelSuite) testRemodelWithComponentsChangeBecauseOfValidati
 }
 
 func (s *deviceMgrRemodelSuite) TestRemodelWithComponentsOffline(c *C) {
+	const batch = false
+	s.testRemodelWithComponentsOffline(c, batch)
+}
+
+func (s *deviceMgrRemodelSuite) TestRemodelWithComponentsOfflineBatch(c *C) {
+	const batch = true
+	s.testRemodelWithComponentsOffline(c, batch)
+}
+
+func (s *deviceMgrRemodelSuite) testRemodelWithComponentsOffline(c *C, batch bool) {
 	s.state.Lock()
 	defer s.state.Unlock()
 
@@ -8368,7 +8408,14 @@ func (s *deviceMgrRemodelSuite) TestRemodelWithComponentsOffline(c *C) {
 		},
 	}
 
-	restore, installedComps := mockSnapstateInstallComponentPath(c, expectedCompInstalls)
+	if batch {
+		expectedCompInstalls["other-snap"].components["comp-3"] = expectedComponent{
+			name:     "comp-3",
+			revision: snap.R(14),
+			compType: snap.StandardComponent,
+		}
+	}
+	restore, installedComps := mockSnapstateInstallComponentPaths(c, expectedCompInstalls)
 	defer restore()
 
 	currentModel := s.brands.Model("canonical", "pc-model", map[string]any{
@@ -8412,8 +8459,22 @@ func (s *deviceMgrRemodelSuite) TestRemodelWithComponentsOffline(c *C) {
 
 	snapstatetest.InstallEssentialSnaps(c, s.state, "core24", nil, nil)
 
-	otherSnapComps := map[string]snap.ComponentType{
-		"comp-2": snap.StandardComponent,
+	otherCompNames := mapKeys(expectedCompInstalls["other-snap"].components)
+	sort.Strings(otherCompNames)
+	otherSnapComps := make(map[string]snap.ComponentType)
+	otherModelComps := make(map[string]any)
+	var otherLocalComponents []snapstate.PathComponent
+	var expectedInstalled []string
+	for _, name := range otherCompNames {
+		expected := expectedCompInstalls["other-snap"].components[name]
+		otherSnapComps[name] = expected.compType
+		otherModelComps[name] = map[string]any{"presence": "required"}
+		cref := naming.NewComponentRef("other-snap", name)
+		otherLocalComponents = append(otherLocalComponents, snapstate.PathComponent{
+			Path:     snaptest.MakeTestComponent(c, "component: "+cref.String()+"\ntype: standard"),
+			SideInfo: snap.NewComponentSideInfo(cref, expected.revision),
+		})
+		expectedInstalled = append(expectedInstalled, cref.String())
 	}
 
 	// install other-snap so that we can test adding a component to it
@@ -8476,11 +8537,7 @@ func (s *deviceMgrRemodelSuite) TestRemodelWithComponentsOffline(c *C) {
 				"id":              fakeSnapID("other-snap"),
 				"type":            "app",
 				"default-channel": "latest/stable",
-				"components": map[string]any{
-					"comp-2": map[string]any{
-						"presence": "required",
-					},
-				},
+				"components":      otherModelComps,
 			},
 		},
 	})
@@ -8531,7 +8588,7 @@ func (s *deviceMgrRemodelSuite) TestRemodelWithComponentsOffline(c *C) {
 					SideInfo: &someSnapInfo.SideInfo,
 				},
 			},
-			LocalComponents: []snapstate.PathComponent{
+			LocalComponents: append([]snapstate.PathComponent{
 				{
 					Path: snaptest.MakeTestComponent(c, "component: pc-kernel+kmod\ntype: kernel-modules"),
 					SideInfo: &snap.ComponentSideInfo{
@@ -8546,20 +8603,13 @@ func (s *deviceMgrRemodelSuite) TestRemodelWithComponentsOffline(c *C) {
 						Revision:  snap.R(12),
 					},
 				},
-				{
-					Path: snaptest.MakeTestComponent(c, "component: other-snap+comp-2\ntype: standard"),
-					SideInfo: &snap.ComponentSideInfo{
-						Component: naming.NewComponentRef("other-snap", "comp-2"),
-						Revision:  snap.R(13),
-					},
-				},
-			},
+			}, otherLocalComponents...),
 		},
 	)
 	c.Assert(err, IsNil)
 
-	// snap update, snap install, component install, create recovery system, set model
-	c.Assert(tss, HasLen, 5)
+	// snap update, snap install, component install, shared profiles, recovery, set model
+	c.Assert(tss, HasLen, 5+len(otherLocalComponents))
 
 	updateTS := tss[0]
 	checkTaskSetKinds(c, updateTS, []string{
@@ -8581,13 +8631,16 @@ func (s *deviceMgrRemodelSuite) TestRemodelWithComponentsOffline(c *C) {
 		"link-component",
 	})
 
-	componentInstallTS := tss[2]
-	checkTaskSetKinds(c, componentInstallTS, []string{
-		"mock-prepare-component",
-		"mock-validate-component",
-		"setup-profiles",
-		"link-component",
-	})
+	sharedIndex := 2 + len(otherLocalComponents)
+	for _, ts := range tss[2:sharedIndex] {
+		checkTaskSetKinds(c, ts, []string{
+			"mock-prepare-component",
+			"mock-validate-component",
+			"mount-component",
+			"link-component",
+		})
+	}
+	checkTaskSetKinds(c, tss[sharedIndex], []string{"setup-profiles"})
 
 	c.Assert(mapKeys(updated), testutil.DeepUnsortedMatches, []string{
 		"pc-kernel",
@@ -8596,19 +8649,27 @@ func (s *deviceMgrRemodelSuite) TestRemodelWithComponentsOffline(c *C) {
 		"some-snap+comp-1",
 	})
 
-	c.Assert(mapKeys(installedComps), testutil.DeepUnsortedMatches, []string{
-		"other-snap+comp-2",
-	})
+	c.Assert(mapKeys(installedComps), testutil.DeepUnsortedMatches, expectedInstalled)
 
-	createRecoverySystem := tss[3].Tasks()[0]
+	compsupIDs := []any{
+		updated["pc-kernel+kmod"],
+		updated["some-snap+comp-1"],
+	}
+	for _, name := range expectedInstalled {
+		compsupIDs = append(compsupIDs, installedComps[name])
+	}
+	createRecoverySystem := tss[sharedIndex+1].Tasks()[0]
 	checkRecoverySystemSetup(createRecoverySystem, c, now, []any{
 		updated["pc-kernel"],
 		updated["some-snap"],
-	}, []any{
-		updated["pc-kernel+kmod"],
-		updated["some-snap+comp-1"],
-		installedComps["other-snap+comp-2"],
-	})
+	}, compsupIDs)
+
+	// Check the complete graph, including dependencies through shared profiles.
+	chg := s.state.NewChange("remodel", "remodel with local components")
+	for _, ts := range tss {
+		chg.AddAll(ts)
+	}
+	c.Assert(chg.CheckTaskDependencies(), IsNil)
 }
 
 func (s *deviceMgrRemodelSuite) TestRemodelWithComponentsOfflineMissingComponentWithSnapToUpdate(c *C) {

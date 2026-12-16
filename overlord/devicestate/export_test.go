@@ -190,8 +190,8 @@ func MockSnapstateInstallComponents(mock func(ctx context.Context, st *state.Sta
 	return testutil.Mock(&snapstateInstallComponents, mock)
 }
 
-func MockSnapstateInstallComponentPath(mock func(st *state.State, csi *snap.ComponentSideInfo, info *snap.Info, path string, opts snapstate.Options) (*state.TaskSet, error)) (restore func()) {
-	return testutil.Mock(&snapstateInstallComponentPath, mock)
+func MockSnapstateInstallComponentPaths(mock func(st *state.State, components []snapstate.PathComponent, info *snap.Info, opts snapstate.Options) ([]*state.TaskSet, error)) (restore func()) {
+	return testutil.Mock(&snapstateInstallComponentPaths, mock)
 }
 
 func MockSnapstateDownload(f func(ctx context.Context, st *state.State, name string, components []string, blobDirectory string, revOpts snapstate.RevisionOptions, opts snapstate.Options) (*state.TaskSet, *snap.Info, error)) (restore func()) {

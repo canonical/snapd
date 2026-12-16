@@ -63,13 +63,13 @@ import (
 )
 
 var (
-	snapstateDownloadComponents   = snapstate.DownloadComponents
-	snapstateDownload             = snapstate.Download
-	snapstateUpdateOne            = snapstate.UpdateOne
-	snapstateStoreUpdateGoal      = snapstate.StoreUpdateGoal
-	snapstatePathUpdateGoal       = snapstate.PathUpdateGoal
-	snapstateInstallComponents    = snapstate.InstallComponents
-	snapstateInstallComponentPath = snapstate.InstallComponentPath
+	snapstateDownloadComponents    = snapstate.DownloadComponents
+	snapstateDownload              = snapstate.Download
+	snapstateUpdateOne             = snapstate.UpdateOne
+	snapstateStoreUpdateGoal       = snapstate.StoreUpdateGoal
+	snapstatePathUpdateGoal        = snapstate.PathUpdateGoal
+	snapstateInstallComponents     = snapstate.InstallComponents
+	snapstateInstallComponentPaths = snapstate.InstallComponentPaths
 )
 
 var (
@@ -872,7 +872,7 @@ func (r *remodeler) installComponents(ctx context.Context, st *state.State, info
 	r.tracker.Add(info)
 
 	if r.offline {
-		var tss []*state.TaskSet
+		localComponents := make([]snapstate.PathComponent, 0, len(components))
 		for _, c := range components {
 			ref := naming.NewComponentRef(info.SnapName(), c)
 
@@ -881,20 +881,15 @@ func (r *remodeler) installComponents(ctx context.Context, st *state.State, info
 				return nil, fmt.Errorf("cannot find locally provided component: %q", ref)
 			}
 
-			ts, err := snapstateInstallComponentPath(st, lc.SideInfo, info, lc.Path, snapstate.Options{
-				DeviceCtx:       r.deviceCtx,
-				ConflictOptions: snapstate.ConflictOptions{FromChange: r.fromChange},
-				PrereqTracker:   r.tracker,
-			})
-			if err != nil {
-				return nil, err
-			}
-			tss = append(tss, ts)
-
-			// TODO: snapstate for by-path installs doesn't verify validation sets.
-			// decide if we want to manually verify the given rules here or not.
+			localComponents = append(localComponents, lc)
 		}
-		return tss, nil
+		// TODO: snapstate for by-path installs doesn't verify validation sets.
+		// decide if we want to manually verify the given rules here or not.
+		return snapstateInstallComponentPaths(st, localComponents, info, snapstate.Options{
+			DeviceCtx:       r.deviceCtx,
+			ConflictOptions: snapstate.ConflictOptions{FromChange: r.fromChange},
+			PrereqTracker:   r.tracker,
+		})
 	}
 
 	return snapstateInstallComponents(ctx, st, components, info, r.vsets, snapstate.Options{
