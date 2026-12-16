@@ -95,7 +95,7 @@ execute: |
     cat output.txt
 
     # (skipped gracefully on architectures that don't have SYS_chmod, e.g. arm64)
-    if grep -qE 'chmod setuid: skipped' output.txt; then
+    if grep -qE '^chmod setuid: skipped' output.txt; then
         echo "SYS_chmod is not available, all chmod tests should be skipped"
         MATCH '^chmod setuid: skipped' < output.txt
         MATCH '^chmod setgid: skipped' < output.txt
@@ -122,7 +122,7 @@ execute: |
 
     # fchmodat2 setuid/setgid must be allowed
     # (skipped gracefully on kernels that don't have SYS_fchmodat2)
-    if grep -qE 'fchmodat2 setuid: skipped' output.txt; then
+    if grep -qE '^fchmodat2 setuid: skipped' output.txt; then
         MATCH '^fchmodat2 setuid: skipped' < output.txt
         MATCH '^fchmodat2 setgid: skipped' < output.txt
         MATCH '^fchmodat2 sticky: skipped' < output.txt
@@ -140,7 +140,7 @@ execute: |
     echo "Then chmod setuid/setgid is denied again"
     snap run test-snapd-sh-dr.sh -c "\$SNAP_COMMON/test-chmod \$SNAP_COMMON" > output-disconnected.txt
     cat output-disconnected.txt
-    if grep -qE 'chmod setuid: skipped' output-disconnected.txt; then
+    if grep -qE '^chmod setuid: skipped' output-disconnected.txt; then
         MATCH '^chmod setuid: skipped' < output-disconnected.txt
     else
         MATCH '^chmod setuid: EACCES' < output-disconnected.txt
