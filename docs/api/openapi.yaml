@@ -53,6 +53,8 @@ tags:
     description: Interact with the prompting subsystem.
   - name: RootAccess
     description: Allows requests from the root user, provided they were not received on snapd-snap.socket.
+  - name: SnapAccess
+    description: Allows requests without authentication, provided they are received on snapd-snap.socket.
   - name: Snaps
     description: Interact with snaps.
   - name: Store

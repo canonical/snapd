@@ -43,9 +43,8 @@ Retrieved information can also include "factory mode" details: 'factory: true' d
 
 The output is in YAML format. Example output:
     $ snapctl system-mode
-    system-mode: install
+    system-mode: run
     seed-loaded: true
-    factory: true
     storage-encrypted: managed
 `)
 

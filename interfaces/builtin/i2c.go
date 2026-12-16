@@ -22,13 +22,13 @@ package builtin
 import (
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/snapcore/snapd/interfaces"
 	"github.com/snapcore/snapd/interfaces/apparmor"
 	"github.com/snapcore/snapd/interfaces/udev"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/strutil"
 )
 
 const i2cSummary = `allows access to specific I2C controller`
@@ -76,16 +76,16 @@ func (iface *i2cInterface) String() string {
 // Pattern to match allowed i2c device nodes. It is gonna be used to check the
 // validity of the path attributes in case the udev is not used for
 // identification
-var i2cControlDeviceNodePattern = regexp.MustCompile("^/dev/i2c-[0-9]+$")
+var i2cControlDeviceNodePattern = strutil.LazyRegexp("^/dev/i2c-[0-9]+$")
 
 // Pattern to match allowed i2c sysfs names.
-var i2cValidSysfsName = regexp.MustCompile("^[a-zA-Z0-9_-]+$")
+var i2cValidSysfsName = strutil.LazyRegexp("^[a-zA-Z0-9_-]+$")
 
 // Check validity of the defined slot
 func (iface *i2cInterface) BeforePrepareSlot(slot *snap.SlotInfo) error {
 	sysfsName, ok := slot.Attrs["sysfs-name"].(string)
 	if ok {
-		if !i2cValidSysfsName.MatchString(sysfsName) {
+		if !i2cValidSysfsName().MatchString(sysfsName) {
 			return fmt.Errorf("%s sysfs-name attribute must be a valid sysfs-name", iface.Name())
 		}
 		if _, ok := slot.Attrs["path"].(string); ok {
@@ -105,7 +105,7 @@ func (iface *i2cInterface) BeforePrepareSlot(slot *snap.SlotInfo) error {
 	// performs additional verification.
 	path = filepath.Clean(path)
 
-	if !i2cControlDeviceNodePattern.MatchString(path) {
+	if !i2cControlDeviceNodePattern().MatchString(path) {
 		return fmt.Errorf("%s path attribute must be a valid device node", iface.Name())
 	}
 

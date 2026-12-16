@@ -23,24 +23,48 @@ import (
 	"github.com/snapcore/snapd/arch"
 )
 
-var cmdlineForArch = map[string][]ForEditions{
+var cmdlinesForArch = map[string]map[string][]ForEditions{
 	"amd64": {
-		{FirstEdition: 1, Snippet: []byte("console=ttyS0 console=tty1 panic=-1")},
-		{FirstEdition: 3, Snippet: []byte("console=ttyS0,115200n8 console=tty1 panic=-1")},
+		"grub-recovery.cfg:static-cmdline": {
+			{FirstEdition: 1, Snippet: []byte("console=ttyS0 console=tty1 panic=-1")},
+		},
+		"grub-recovery-hybrid.cfg:static-cmdline": {
+			{FirstEdition: 1, Snippet: []byte("console=ttyS0 console=tty1 panic=-1")},
+		},
+		"grub.cfg:static-cmdline": {
+			{FirstEdition: 1, Snippet: []byte("console=ttyS0 console=tty1 panic=-1")},
+			{FirstEdition: 3, Snippet: []byte("console=ttyS0,115200n8 console=tty1 panic=-1")},
+		},
 	},
 	"arm64": {
-		{FirstEdition: 1, Snippet: []byte("panic=-1")},
+		"grub-recovery.cfg:static-cmdline": {
+			{FirstEdition: 1, Snippet: []byte("panic=-1")},
+		},
+		"grub-recovery-hybrid.cfg:static-cmdline": {
+			{FirstEdition: 1, Snippet: []byte("panic=-1")},
+		},
+		"grub.cfg:static-cmdline": {
+			{FirstEdition: 1, Snippet: []byte("panic=-1")},
+		},
 	},
 	"i386": {
-		{FirstEdition: 1, Snippet: []byte("console=ttyS0 console=tty1 panic=-1")},
-		{FirstEdition: 3, Snippet: []byte("console=ttyS0,115200n8 console=tty1 panic=-1")},
+		"grub-recovery.cfg:static-cmdline": {
+			{FirstEdition: 1, Snippet: []byte("console=ttyS0 console=tty1 panic=-1")},
+		},
+		"grub-recovery-hybrid.cfg:static-cmdline": {
+			{FirstEdition: 1, Snippet: []byte("console=ttyS0 console=tty1 panic=-1")},
+		},
+		"grub.cfg:static-cmdline": {
+			{FirstEdition: 1, Snippet: []byte("console=ttyS0 console=tty1 panic=-1")},
+			{FirstEdition: 3, Snippet: []byte("console=ttyS0,115200n8 console=tty1 panic=-1")},
+		},
 	},
 }
 
 func registerGrubSnippets() {
-	snippets := cmdlineForArch[arch.DpkgArchitecture()]
-	registerSnippetForEditions("grub.cfg:static-cmdline", snippets)
-	registerSnippetForEditions("grub-recovery.cfg:static-cmdline", snippets)
+	for name, editions := range cmdlinesForArch[arch.DpkgArchitecture()] {
+		registerSnippetForEditions(name, editions)
+	}
 }
 
 func init() {

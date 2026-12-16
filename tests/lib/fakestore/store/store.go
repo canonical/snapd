@@ -66,6 +66,15 @@ func hexify(in string) string {
 type snapCachedInfo struct {
 	info *snap.Info
 	err  error
+
+	// digest caching: hashing large snaps with SHA3-384 on every store
+	// request is expensive (blob dirs of nested tests hold several
+	// hundred MB of snaps), so the digest is recomputed only when the
+	// file changes; modTime and size describe the hashed file.
+	digest    string
+	size      uint64
+	modTime   time.Time
+	digestErr error
 }
 
 // Store is our snappy software store implementation
@@ -83,7 +92,11 @@ type Store struct {
 
 	channelRepository *ChannelRepository
 
-	snapsCache map[string]snapCachedInfo
+	// snapsCache is shared by concurrently served requests; all access
+	// must hold snapsCacheLock to avoid fatal concurrent map read/write
+	// errors.
+	snapsCache     map[string]snapCachedInfo
+	snapsCacheLock sync.Mutex
 
 	// endpoint -> quota value, note this is stateful, i.e. the quota is counted
 	// for all requests to a given endpoint and after exceeding it, all
@@ -151,6 +164,12 @@ func NewStore(topDir, addr string, assertFallback bool) *Store {
 		killAfter:     make(map[string]int64),
 		endpointStats: make(map[string]uint64),
 	}
+
+	// The fakestore process never installs a real plugs/slots sanitizer,
+	// so install the no-op once for the process lifetime. Mocking and
+	// restoring it around every snap parse mutates a snap package global
+	// and races across concurrently served requests.
+	snap.MockSanitizePlugsSlots(func(snapInfo *snap.Info) {})
 
 	r.Use(logit)
 	r.Use(store.countRequests)
@@ -264,8 +283,9 @@ type essentialInfo struct {
 }
 
 func (s *Store) snapEssentialInfo(fn, snapID string, bs asserts.Backstore) (*essentialInfo, error) {
-	restoreSanitize := snap.MockSanitizePlugsSlots(func(snapInfo *snap.Info) {})
-	defer restoreSanitize()
+	// requests are served on separate goroutines; serialize cache access
+	s.snapsCacheLock.Lock()
+	defer s.snapsCacheLock.Unlock()
 
 	cached, isCached := s.snapsCache[fn]
 	if !isCached {
@@ -283,10 +303,23 @@ func (s *Store) snapEssentialInfo(fn, snapID string, bs asserts.Backstore) (*ess
 		return nil, fmt.Errorf("cannot get info for: %v: %v", fn, cached.err)
 	}
 
-	snapDigest, size, err := asserts.SnapFileSHA3_384(fn)
+	st, err := os.Stat(fn)
 	if err != nil {
-		return nil, fmt.Errorf("cannot get digest for: %v: %v", fn, err)
+		return nil, fmt.Errorf("cannot stat: %v: %v", fn, err)
 	}
+	if cached.digest == "" || cached.digestErr != nil || uint64(st.Size()) != cached.size || !st.ModTime().Equal(cached.modTime) {
+		digest, size, err := asserts.SnapFileSHA3_384(fn)
+		cached.digest, cached.size, cached.digestErr = digest, size, err
+		if err == nil {
+			cached.modTime = st.ModTime()
+		}
+		s.snapsCache[fn] = cached
+	}
+	if cached.digestErr != nil {
+		return nil, fmt.Errorf("cannot get digest for: %v: %v", fn, cached.digestErr)
+	}
+
+	snapDigest, size := cached.digest, cached.size
 
 	snapRev, devAcct, err := findSnapRevision(snapDigest, bs)
 	if err != nil && !errors.Is(err, &asserts.NotFoundError{}) {
@@ -799,9 +832,6 @@ func (s *Store) collectSnaps(bs asserts.Backstore) (map[string]*revisionSet, err
 	if err != nil {
 		return nil, err
 	}
-
-	restoreSanitize := snap.MockSanitizePlugsSlots(func(snapInfo *snap.Info) {})
-	defer restoreSanitize()
 
 	snaps := make(map[string]*revisionSet)
 	snapNamesToID := make(map[string]string, len(snapFns))

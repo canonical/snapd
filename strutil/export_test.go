@@ -21,4 +21,12 @@ package strutil
 
 var (
 	VersionIsValid = versionIsValid
+	IsTestBinary   = isTestBinary
 )
+
+// testutil.Backup cannot be used here as testutil imports strutil.
+func MockIsTestBinary(f func() bool) (restore func()) {
+	prev := isTestBinary
+	isTestBinary = f
+	return func() { isTestBinary = prev }
+}

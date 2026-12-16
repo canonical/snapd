@@ -21,11 +21,11 @@ package builtin
 
 import (
 	"fmt"
-	"regexp"
 
 	"github.com/snapcore/snapd/interfaces"
 	"github.com/snapcore/snapd/interfaces/seccomp"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/strutil"
 )
 
 const netlinkDriverSummary = `allows operating a kernel driver module exposing itself via a netlink protocol family`
@@ -61,7 +61,7 @@ capability net_admin,
 //   - must not end in a hyphen
 //   - can contain numbers, letters and hyphens for all character positions except
 //     as described above
-var familyNameRegexp = regexp.MustCompile(`^[a-z]+[a-z0-9-]*[^\-]$`)
+var familyNameRegexp = strutil.LazyRegexp(`^[a-z]+[a-z0-9-]*[^\-]$`)
 
 // BeforePrepareSlot checks the slot definition is valid
 func (iface *netlinkDriverInterface) BeforePrepareSlot(slot *snap.SlotInfo) error {
@@ -92,7 +92,7 @@ func validateFamilyNameAttr(a interfaces.Attrer, side string) error {
 	}
 
 	// ensure it matches the regex
-	if !familyNameRegexp.MatchString(nameStr) {
+	if !familyNameRegexp().MatchString(nameStr) {
 		return fmt.Errorf("netlink-driver %s family-name %q is invalid", side, nameStr)
 	}
 
