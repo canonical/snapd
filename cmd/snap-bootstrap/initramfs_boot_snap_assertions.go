@@ -29,6 +29,7 @@ import (
 	"github.com/snapcore/snapd/asserts/snapasserts"
 	"github.com/snapcore/snapd/asserts/sysdb"
 	"github.com/snapcore/snapd/dirs"
+	"github.com/snapcore/snapd/release"
 	"github.com/snapcore/snapd/snap"
 	"github.com/snapcore/snapd/snap/integrity"
 	"github.com/snapcore/snapd/timings"
@@ -74,17 +75,27 @@ func (mst *initramfsMountsState) runBootSnapIntegrity(model *asserts.Model, labe
 		return params, nil
 	}
 
-	installed, err := openBootSnapAssertions(root, model)
+	var assertedTypes []snap.Type
+	for _, typ := range types {
+		pi := mounts[typ]
+		if pi.SnapRevision().Local() && model.Grade() == asserts.ModelDangerous {
+			// A local revision has no snap-revision assertion.
+			params[typ] = nil
+			continue
+		}
+		assertedTypes = append(assertedTypes, typ)
+	}
+	if len(assertedTypes) == 0 {
+		return params, nil
+	}
+
+	installed, err := openBootSnapAssertions(root)
 	if err != nil {
 		return nil, err
 	}
-	for _, typ := range types {
+	for _, typ := range assertedTypes {
 		pi := mounts[typ]
-		ms := model.BaseSnap()
-		if typ == snap.TypeGadget {
-			ms = model.GadgetSnap()
-		}
-		params[typ], err = installed.integrityFor(model, ms, pi)
+		params[typ], err = installed.integrityFor(pi)
 		if err != nil {
 			return nil, fmt.Errorf("cannot verify installed %s %q: %w", typ, pi.Filename(), err)
 		}
@@ -98,7 +109,7 @@ type bootSnapAssertions struct {
 	fetcher  asserts.Fetcher
 }
 
-func openBootSnapAssertions(root string, model *asserts.Model) (*bootSnapAssertions, error) {
+func openBootSnapAssertions(root string) (*bootSnapAssertions, error) {
 	bs, err := asserts.OpenReadOnlyFSBackstore(filepath.Join(dirs.SnapdStateDir(root), "assertions"))
 	if err != nil {
 		return nil, err
@@ -123,72 +134,30 @@ func openBootSnapAssertions(root string, model *asserts.Model) (*bootSnapAsserti
 	if err != nil {
 		return nil, err
 	}
-	f := asserts.NewFetcher(trustedDB, func(ref *asserts.Ref) (asserts.Assertion, error) {
-		a, err := ref.Resolve(source.Find)
-		if err != nil {
-			return nil, err
-		}
-		return a, nil
-	}, trustedDB.Add)
-	// During a remodel, ubuntu-data may already contain the next model
-	// revision. This boot still uses the model from ubuntu-boot.
-	if err := f.Save(model); err != nil {
-		return nil, fmt.Errorf("cannot verify boot model: %w", err)
+	retrieve := func(ref *asserts.Ref) (asserts.Assertion, error) {
+		return ref.Resolve(source.Find)
 	}
-	verifiedModel, err := model.Ref().Resolve(trustedDB.Find)
-	if err != nil {
-		return nil, err
-	}
-	if !bytes.Equal(asserts.Encode(verifiedModel), asserts.Encode(model)) {
-		return nil, fmt.Errorf("boot model differs from verified assertion")
-	}
-	// The model can name a store without a store assertion. If one is
-	// installed, verify it before using its list of related stores to
-	// decide which signers are allowed on this device.
-	if store := model.Store(); store != "" {
-		a, err := source.Find(asserts.StoreType, map[string]string{"store": store})
-		if err != nil && !errors.Is(err, &asserts.NotFoundError{}) {
-			return nil, err
-		}
-		if a != nil {
-			if err := f.Save(a); err != nil {
-				return nil, err
-			}
-		}
-	}
+	f := asserts.NewFetcher(trustedDB, retrieve, trustedDB.Add)
 	return &bootSnapAssertions{source: source, verified: trustedDB, fetcher: f}, nil
 }
 
-func (a *bootSnapAssertions) integrityFor(model *asserts.Model, ms *asserts.ModelSnap, pi snap.PlaceInfo) (*integrity.IntegrityDataParams, error) {
-	if ms == nil {
-		return nil, fmt.Errorf("boot model does not specify a corresponding snap for %q", pi.InstanceName())
-	}
-	if ms.SnapName().AsInstanceName() != pi.InstanceName() {
-		return nil, fmt.Errorf("snap %q does not match snap %q specified by the boot model", pi.InstanceName(), ms.SnapName())
-	}
+// During a remodel the selected essential snaps can belong to different
+// models. Snapd checks device scope at admission; here we authenticate the
+// integrity data for each selected filename independently.
+func (a *bootSnapAssertions) integrityFor(pi snap.PlaceInfo) (*integrity.IntegrityDataParams, error) {
 	rev := pi.SnapRevision()
-	if rev.Local() && model.Grade() == asserts.ModelDangerous {
-		// A local revision has no snap-revision assertion to look up.
-		return nil, nil
-	}
 	if !rev.Store() {
 		return nil, fmt.Errorf("expected an asserted revision")
 	}
-	id := ms.SnapID
-	if id == "" {
-		if model.Grade() != asserts.ModelDangerous {
-			return nil, fmt.Errorf("boot model does not specify a snap ID")
-		}
-		// Find the snap declaration for this snap to obtain its snap ID.
-		decls, err := a.source.FindMany(asserts.SnapDeclarationType, map[string]string{"series": model.Series(), "snap-name": ms.Name})
-		if err != nil {
-			return nil, err
-		}
-		if len(decls) != 1 {
-			return nil, fmt.Errorf("ambiguous snap declaration for %q", ms.Name)
-		}
-		id = decls[0].(*asserts.SnapDeclaration).SnapID()
+	name := pi.SnapName().String()
+	decls, err := a.source.FindMany(asserts.SnapDeclarationType, map[string]string{"series": release.Series, "snap-name": name})
+	if err != nil {
+		return nil, err
 	}
+	if len(decls) != 1 {
+		return nil, fmt.Errorf("ambiguous snap declaration for %q", name)
+	}
+	id := decls[0].(*asserts.SnapDeclaration).SnapID()
 	candidate, err := snapasserts.FindSnapRevisionByID(a.source, id, rev)
 	if err != nil {
 		return nil, err
@@ -196,16 +165,21 @@ func (a *bootSnapAssertions) integrityFor(model *asserts.Model, ms *asserts.Mode
 	if err := a.fetcher.Save(candidate); err != nil {
 		return nil, err
 	}
-	// Obtain mount parameters solely from verified assertions. With verity,
-	// the signed root hash authenticates the installed data as it is read.
+	// Obtain integrity mount parameters solely from verified assertions.
 	record, err := candidate.Ref().Resolve(a.verified.Find)
 	if err != nil {
 		return nil, err
 	}
-	si := &snap.SideInfo{RealName: ms.Name, SnapID: id, Revision: rev}
 	verifiedRevision := record.(*asserts.SnapRevision)
-	// A signer may be allowed to sign this snap for one store but not ours.
-	if err := snapasserts.CheckRevisionIdentity(ms.Name, si, verifiedRevision, model, a.verified); err != nil {
+	if verifiedRevision.SnapID() != id || verifiedRevision.SnapRevision() != rev.N {
+		return nil, fmt.Errorf("verified snap revision does not match %q", pi.Filename())
+	}
+	// The declaration is a prerequisite of the revision. Check the name
+	// against the verified copy, not the candidate used to discover the ID.
+	_, err = a.verified.Find(asserts.SnapDeclarationType, map[string]string{
+		"series": release.Series, "snap-id": id, "snap-name": name,
+	})
+	if err != nil {
 		return nil, err
 	}
 	params, err := integrity.NewIntegrityDataParamsFromRevision(verifiedRevision)
