@@ -42,8 +42,8 @@ import (
 type SnapDeclaration struct {
 	AssertionBase
 	refreshControl      []string
-	plugRules           map[string]*PlugRule
-	slotRules           map[string]*SlotRule
+	plugRules           map[naming.Interface]*PlugRule
+	slotRules           map[naming.Interface]*SlotRule
 	autoAliases         []string
 	aliases             map[string]string
 	revisionAuthorities []*RevisionAuthority
@@ -81,12 +81,12 @@ func (snapdcl *SnapDeclaration) RefreshControl() []string {
 }
 
 // PlugRule returns the plug-side rule about the given interface if one was included in the plugs stanza of the declaration, otherwise it returns nil.
-func (snapdcl *SnapDeclaration) PlugRule(interfaceName string) *PlugRule {
+func (snapdcl *SnapDeclaration) PlugRule(interfaceName naming.Interface) *PlugRule {
 	return snapdcl.plugRules[interfaceName]
 }
 
 // SlotRule returns the slot-side rule about the given interface if one was included in the slots stanza of the declaration, otherwise it returns nil.
-func (snapdcl *SnapDeclaration) SlotRule(interfaceName string) *SlotRule {
+func (snapdcl *SnapDeclaration) SlotRule(interfaceName naming.Interface) *SlotRule {
 	return snapdcl.slotRules[interfaceName]
 }
 
@@ -144,24 +144,24 @@ func (snapdcl *SnapDeclaration) Prerequisites() []*Ref {
 	}
 }
 
-func compilePlugRules(plugs map[string]any, compiled func(iface string, plugRule *PlugRule)) error {
+func compilePlugRules(plugs map[string]any, compiled func(iface naming.Interface, plugRule *PlugRule)) error {
 	for iface, rule := range plugs {
 		plugRule, err := compilePlugRule(iface, rule)
 		if err != nil {
 			return err
 		}
-		compiled(iface, plugRule)
+		compiled(naming.Interface(iface), plugRule)
 	}
 	return nil
 }
 
-func compileSlotRules(slots map[string]any, compiled func(iface string, slotRule *SlotRule)) error {
+func compileSlotRules(slots map[string]any, compiled func(iface naming.Interface, slotRule *SlotRule)) error {
 	for iface, rule := range slots {
 		slotRule, err := compileSlotRule(iface, rule)
 		if err != nil {
 			return err
 		}
-		compiled(iface, slotRule)
+		compiled(naming.Interface(iface), slotRule)
 	}
 	return nil
 }
@@ -184,7 +184,7 @@ func snapDeclarationFormatAnalyze(headers map[string]any, body []byte) (formatnu
 	if err != nil {
 		return 0, err
 	}
-	err = compilePlugRules(plugs, func(_ string, rule *PlugRule) {
+	err = compilePlugRules(plugs, func(_ naming.Interface, rule *PlugRule) {
 		if rule.feature(dollarAttrConstraintsFeature) {
 			setFormatNum(2)
 		}
@@ -212,7 +212,7 @@ func snapDeclarationFormatAnalyze(headers map[string]any, body []byte) (formatnu
 	if err != nil {
 		return 0, err
 	}
-	err = compileSlotRules(slots, func(_ string, rule *SlotRule) {
+	err = compileSlotRules(slots, func(_ naming.Interface, rule *SlotRule) {
 		if rule.feature(dollarAttrConstraintsFeature) {
 			setFormatNum(2)
 		}
@@ -298,8 +298,8 @@ func assembleSnapDeclaration(assert AssertionBase) (Assertion, error) {
 	}
 
 	var refControl []string
-	var plugRules map[string]*PlugRule
-	var slotRules map[string]*SlotRule
+	var plugRules map[naming.Interface]*PlugRule
+	var slotRules map[naming.Interface]*SlotRule
 
 	refControl, err = checkStringList(assert.headers, "refresh-control")
 	if err != nil {
@@ -311,8 +311,8 @@ func assembleSnapDeclaration(assert AssertionBase) (Assertion, error) {
 		return nil, err
 	}
 	if plugs != nil {
-		plugRules = make(map[string]*PlugRule, len(plugs))
-		err := compilePlugRules(plugs, func(iface string, rule *PlugRule) {
+		plugRules = make(map[naming.Interface]*PlugRule, len(plugs))
+		err := compilePlugRules(plugs, func(iface naming.Interface, rule *PlugRule) {
 			plugRules[iface] = rule
 		})
 		if err != nil {
@@ -325,8 +325,8 @@ func assembleSnapDeclaration(assert AssertionBase) (Assertion, error) {
 		return nil, err
 	}
 	if slots != nil {
-		slotRules = make(map[string]*SlotRule, len(slots))
-		err := compileSlotRules(slots, func(iface string, rule *SlotRule) {
+		slotRules = make(map[naming.Interface]*SlotRule, len(slots))
+		err := compileSlotRules(slots, func(iface naming.Interface, rule *SlotRule) {
 			slotRules[iface] = rule
 		})
 		if err != nil {

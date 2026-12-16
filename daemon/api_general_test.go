@@ -54,6 +54,7 @@ import (
 	"github.com/snapcore/snapd/release"
 	"github.com/snapcore/snapd/sandbox"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 var _ = check.Suite(&generalSuite{})
@@ -63,7 +64,7 @@ type generalSuite struct {
 }
 
 func (s *generalSuite) expectSystemInfoReadAccess() {
-	s.expectReadAccess(daemon.InterfaceOpenAccess{Interfaces: []string{"snap-interfaces-requests-control"}})
+	s.expectReadAccess(daemon.InterfaceOpenAccess{Interfaces: []naming.Interface{"snap-interfaces-requests-control"}})
 }
 
 func (s *generalSuite) expectSystemInfoWriteAccess() {
@@ -71,11 +72,11 @@ func (s *generalSuite) expectSystemInfoWriteAccess() {
 }
 
 func (s *generalSuite) expectChangesReadAccess() {
-	s.expectReadAccess(daemon.InterfaceOpenAccess{Interfaces: []string{"snap-refresh-observe"}})
+	s.expectReadAccess(daemon.InterfaceOpenAccess{Interfaces: []naming.Interface{"snap-refresh-observe"}})
 }
 
 func (s *generalSuite) expectChangeReadAccess() {
-	s.expectReadAccess(daemon.InterfaceOpenAccess{Interfaces: []string{"snap-refresh-observe", "ros-snapd-support"}})
+	s.expectReadAccess(daemon.InterfaceOpenAccess{Interfaces: []naming.Interface{"snap-refresh-observe", "ros-snapd-support"}})
 }
 
 func (s *generalSuite) expectSystemInfoStorageEncReadAccess() {

@@ -38,6 +38,7 @@ import (
 	"github.com/snapcore/snapd/interfaces/systemd"
 	"github.com/snapcore/snapd/interfaces/udev"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/snap/snaptest"
 	"github.com/snapcore/snapd/testutil"
 )
@@ -326,7 +327,7 @@ components:
 `
 
 func (s *AllSuite) TestSanitizeErrorsOnInvalidSlotNames(c *C) {
-	restore := builtin.MockInterfaces(map[string]interfaces.Interface{
+	restore := builtin.MockInterfaces(map[naming.Interface]interfaces.Interface{
 		"iface": &ifacetest.TestInterface{InterfaceName: "iface"},
 	})
 	defer restore()
@@ -338,7 +339,7 @@ func (s *AllSuite) TestSanitizeErrorsOnInvalidSlotNames(c *C) {
 }
 
 func (s *AllSuite) TestSanitizeErrorsOnInvalidPlugNames(c *C) {
-	restore := builtin.MockInterfaces(map[string]interfaces.Interface{
+	restore := builtin.MockInterfaces(map[naming.Interface]interfaces.Interface{
 		"iface": &ifacetest.TestInterface{InterfaceName: "iface"},
 	})
 	defer restore()
@@ -447,11 +448,11 @@ func (s *AllSuite) TestUnexpectedSpecSignatures(c *C) {
 	}
 }
 
-var appArmorUnconfinedPlugs = map[string]bool{
+var appArmorUnconfinedPlugs = map[naming.Interface]bool{
 	"lxd-support": true,
 }
 
-var appArmorUnconfinedSlots = map[string]bool{}
+var appArmorUnconfinedSlots = map[naming.Interface]bool{}
 
 func (s *AllSuite) TestAppArmorUnconfinedPlugs(c *C) {
 	all := builtin.Interfaces()
@@ -473,7 +474,7 @@ func (s *AllSuite) TestPrioritizedSnippets(c *C) {
 }
 
 type conflictsWithOtherConnectedInterfacesDefiner interface {
-	ConflictsWithOtherConnectedInterfaces() []string
+	ConflictsWithOtherConnectedInterfaces() []naming.Interface
 }
 
 func (s *AllSuite) TestDefinedConflictingConnectedInterfaces(c *C) {
@@ -481,11 +482,11 @@ func (s *AllSuite) TestDefinedConflictingConnectedInterfaces(c *C) {
 	//
 	// Note: Conflicting connection relations are bi-directional, it
 	// is okay to define one-side of the relation only.
-	expected := map[string][]string{
+	expected := map[naming.Interface][]naming.Interface{
 		"gpio-chardev": {"gpio"},
 	}
 
-	found := make(map[string][]string, len(expected))
+	found := make(map[naming.Interface][]naming.Interface, len(expected))
 	for _, i := range builtin.Interfaces() {
 		if iface, ok := i.(conflictsWithOtherConnectedInterfacesDefiner); ok {
 			// Interfaces embedding commonInterface return nil (no
@@ -504,7 +505,7 @@ func (s *AllSuite) TestDefinedConflictingConnectedInterfaces(c *C) {
 // where the decision depends on plug/slot attributes must be tested in their
 // own test file (e.g., see shared-memory).
 func (s *AllSuite) TestParallelInstancesUnsupportedOnPlugAndSlotSides(c *C) {
-	unsupportedInterfaces := []string{
+	unsupportedInterfaces := []naming.Interface{
 		"core-support",
 		"posix-mq",
 	}
@@ -526,7 +527,7 @@ func (s *AllSuite) TestParallelInstancesUnsupportedOnPlugAndSlotSides(c *C) {
 // decision depends on plug/slot attributes must be tested in their own test
 // file (e.g., see shared-memory).
 func (s *AllSuite) TestParallelInstancesUnsupportedOnOnlyPlugSide(c *C) {
-	unsupportedInterfaces := []string{
+	unsupportedInterfaces := []naming.Interface{
 		"acrn-support",
 		"adb-support",
 		"auditd-support",
@@ -569,7 +570,7 @@ func (s *AllSuite) TestParallelInstancesUnsupportedOnOnlyPlugSide(c *C) {
 // decision depends on plug/slot attributes must be tested in their own test
 // file (e.g., see shared-memory).
 func (s *AllSuite) TestParallelInstancesUnsupportedOnOnlySlotSide(c *C) {
-	unsupportedInterfaces := []string{
+	unsupportedInterfaces := []naming.Interface{
 		"audio-playback",
 		"avahi-control",
 		"avahi-observe",

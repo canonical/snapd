@@ -70,21 +70,21 @@ func ucrednetGet(ctx context.Context) (*ucrednet, error) {
 	return &ucred, nil
 }
 
-func ucrednetGetWithInterfaces(ctx context.Context) (ucred *ucrednet, ifaces []string, err error) {
+func ucrednetGetWithInterfaces(ctx context.Context) (ucred *ucrednet, ifaces []naming.Interface, err error) {
 	ucred, err = ucrednetGet(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	ifaces, _ = ctx.Value(ucrednetInterfacesContextKey{}).([]string)
-	return ucred, append([]string(nil), ifaces...), nil
+	ifaces, _ = ctx.Value(ucrednetInterfacesContextKey{}).([]naming.Interface)
+	return ucred, append([]naming.Interface(nil), ifaces...), nil
 }
 
-func ucrednetAttachInterface(ctx context.Context, iface string) context.Context {
-	ifaces, _ := ctx.Value(ucrednetInterfacesContextKey{}).([]string)
+func ucrednetAttachInterface(ctx context.Context, iface naming.Interface) context.Context {
+	ifaces, _ := ctx.Value(ucrednetInterfacesContextKey{}).([]naming.Interface)
 	if strutil.ListContains(ifaces, iface) {
 		return ctx
 	}
-	updated := make([]string, len(ifaces), len(ifaces)+1)
+	updated := make([]naming.Interface, len(ifaces), len(ifaces)+1)
 	copy(updated, ifaces)
 	updated = append(updated, iface)
 	return context.WithValue(ctx, ucrednetInterfacesContextKey{}, updated)

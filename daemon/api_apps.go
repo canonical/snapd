@@ -38,6 +38,7 @@ import (
 	"github.com/snapcore/snapd/overlord/swfeats"
 	"github.com/snapcore/snapd/progress"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/strutil"
 )
 
@@ -47,8 +48,8 @@ var (
 		GET:         getAppsInfo,
 		POST:        postApps,
 		Actions:     []string{"start", "stop", "restart"},
-		ReadAccess:  interfaceOpenAccess{Interfaces: []string{"ros-snapd-support"}},
-		WriteAccess: interfaceAuthenticatedAccess{Interfaces: []string{"ros-snapd-support"}, Polkit: polkitActionManage},
+		ReadAccess:  interfaceOpenAccess{Interfaces: []naming.Interface{"ros-snapd-support"}},
+		WriteAccess: interfaceAuthenticatedAccess{Interfaces: []naming.Interface{"ros-snapd-support"}, Polkit: polkitActionManage},
 	}
 
 	logsCmd = &Command{

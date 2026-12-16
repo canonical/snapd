@@ -32,6 +32,7 @@ import (
 	"github.com/snapcore/snapd/interfaces/udev"
 	"github.com/snapcore/snapd/sandbox/gpio"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/strutil"
 )
 
@@ -206,7 +207,7 @@ func init() {
 			serviceSnippets:          gpioChardevPlugServiceSnippets,
 			// gpio-chardev and gpio export the same kernel GPIO devices but through
 			// different kernel APIs, connecting both at the same time is not supported.
-			conflictingConnectedInterfaces: []string{"gpio"},
+			conflictingConnectedInterfaces: []naming.Interface{"gpio"},
 		},
 	})
 }

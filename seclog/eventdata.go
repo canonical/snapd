@@ -228,7 +228,7 @@ const (
 //
 // If iface is empty, WithInterface returns g unchanged so it can be called
 // unconditionally. A side that is not plug or slot is recorded as [unknown].
-func (g GrantReason) WithInterface(iface string, side InterfaceSide) GrantReason {
+func (g GrantReason) WithInterface(iface naming.Interface, side InterfaceSide) GrantReason {
 	if iface == "" {
 		return g
 	}
@@ -237,7 +237,7 @@ func (g GrantReason) WithInterface(iface string, side InterfaceSide) GrantReason
 	default:
 		side = unknown
 	}
-	return GrantReason(string(g) + " " + iface + " " + string(side))
+	return GrantReason(string(g) + " " + iface.String() + " " + string(side))
 }
 
 // DenialReason identifies why access was denied for authz_fail events.

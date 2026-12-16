@@ -21,6 +21,7 @@ package daemon
 
 import (
 	"github.com/snapcore/snapd/overlord/state"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 var (
@@ -28,7 +29,7 @@ var (
 	NoticeTypesViewableBySnap = noticeTypesViewableBySnap
 )
 
-func MockNoticeReadInterfaces(newMap map[state.NoticeType][]string) (restore func()) {
+func MockNoticeReadInterfaces(newMap map[state.NoticeType][]naming.Interface) (restore func()) {
 	old := noticeReadInterfaces
 	noticeReadInterfaces = newMap
 	return func() {

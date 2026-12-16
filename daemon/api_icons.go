@@ -34,7 +34,7 @@ var (
 	snapIconCmd = &Command{
 		Path:       "/v2/icons/{name}/icon",
 		GET:        snapIconGet,
-		ReadAccess: interfaceOpenAccess{Interfaces: []string{"desktop-launch", "snap-interfaces-requests-control", "snap-refresh-observe"}},
+		ReadAccess: interfaceOpenAccess{Interfaces: []naming.Interface{"desktop-launch", "snap-interfaces-requests-control", "snap-refresh-observe"}},
 	}
 )
 

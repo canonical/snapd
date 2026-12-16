@@ -28,7 +28,7 @@ import (
 type plugJSON struct {
 	Snap      naming.InstanceName `json:"snap"`
 	Name      string              `json:"plug"`
-	Interface string              `json:"interface,omitempty"`
+	Interface naming.Interface    `json:"interface,omitempty"`
 	Attrs     map[string]any      `json:"attrs,omitempty"`
 	Apps      []string            `json:"apps,omitempty"`
 	Label     string              `json:"label,omitempty"`
@@ -40,7 +40,7 @@ type plugJSON struct {
 type slotJSON struct {
 	Snap      naming.InstanceName `json:"snap"`
 	Name      string              `json:"slot"`
-	Interface string              `json:"interface,omitempty"`
+	Interface naming.Interface    `json:"interface,omitempty"`
 	Attrs     map[string]any      `json:"attrs,omitempty"`
 	Apps      []string            `json:"apps,omitempty"`
 	Label     string              `json:"label,omitempty"`
@@ -70,7 +70,7 @@ type interfaceAction struct {
 type connectionJSON struct {
 	Slot      interfaces.SlotRef `json:"slot"`
 	Plug      interfaces.PlugRef `json:"plug"`
-	Interface string             `json:"interface"`
+	Interface naming.Interface   `json:"interface"`
 	Manual    bool               `json:"manual,omitempty"`
 	Gadget    bool               `json:"gadget,omitempty"`
 	SlotAttrs map[string]any     `json:"slot-attrs,omitempty"`

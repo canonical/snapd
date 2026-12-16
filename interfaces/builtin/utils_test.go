@@ -36,6 +36,7 @@ import (
 	"github.com/snapcore/snapd/logger"
 	apparmorutils "github.com/snapcore/snapd/sandbox/apparmor"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/snap/snaptest"
 	"github.com/snapcore/snapd/testutil"
 )
@@ -91,25 +92,31 @@ func MockSlot(c *C, yaml string, si *snap.SideInfo, slotName string) *snap.SlotI
 	return builtin.MockSlot(c, yaml, si, slotName)
 }
 
-func MockConnectedPlug(c *C, yaml string, si *snap.SideInfo, plugName string) (*interfaces.ConnectedPlug, *snap.PlugInfo) {
+// MockConnectedPlug mocks a connected plug for the given snap yaml and
+// returns the plug named after the given interface, which is the
+// conventional plug name in the mock yamls used in this package.
+func MockConnectedPlug(c *C, yaml string, si *snap.SideInfo, plugName naming.Interface) (*interfaces.ConnectedPlug, *snap.PlugInfo) {
 	info := snaptest.MockInfo(c, yaml, si)
 
 	set, err := interfaces.NewSnapAppSet(info, nil)
 	c.Assert(err, IsNil)
 
-	if plugInfo, ok := info.Plugs[plugName]; ok {
+	if plugInfo, ok := info.Plugs[string(plugName)]; ok {
 		return interfaces.NewConnectedPlug(plugInfo, set, nil, nil), plugInfo
 	}
 	panic(fmt.Sprintf("cannot find plug %q in snap %q", plugName, info.InstanceName()))
 }
 
-func MockConnectedSlot(c *C, yaml string, si *snap.SideInfo, slotName string) (*interfaces.ConnectedSlot, *snap.SlotInfo) {
+// MockConnectedSlot mocks a connected slot for the given snap yaml and
+// returns the slot named after the given interface, which is the
+// conventional slot name in the mock yamls used in this package.
+func MockConnectedSlot(c *C, yaml string, si *snap.SideInfo, slotName naming.Interface) (*interfaces.ConnectedSlot, *snap.SlotInfo) {
 	info := snaptest.MockInfo(c, yaml, si)
 
 	set, err := interfaces.NewSnapAppSet(info, nil)
 	c.Assert(err, IsNil)
 
-	if slotInfo, ok := info.Slots[slotName]; ok {
+	if slotInfo, ok := info.Slots[string(slotName)]; ok {
 		return interfaces.NewConnectedSlot(slotInfo, set, nil, nil), slotInfo
 	}
 	panic(fmt.Sprintf("cannot find slot %q in snap %q", slotName, info.InstanceName()))
@@ -196,7 +203,7 @@ plugs:
 // TODO: Add a way to detect interfaces that use getDesktopFileRules() and don't have an
 // instance of this test suite.
 type desktopFileRulesBaseSuite struct {
-	iface    string
+	iface    naming.Interface
 	slotYaml string
 
 	rootDir       string

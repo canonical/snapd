@@ -80,15 +80,15 @@ func (s *systemsSuite) expectUnlabeledAccess() {
 	s.expectedWriteAccess = daemon.ByActionAccess{
 		ByAction: map[string]daemon.AccessChecker{
 			"fix-encryption-support": daemon.InterfaceRootAccess{
-				Interfaces: []string{"snap-fde-control"},
+				Interfaces: []naming.Interface{"snap-fde-control"},
 				Polkit:     "io.snapcraft.snapd.manage-fde",
 			},
 			"generate-recovery-key": daemon.InterfaceRootAccess{
-				Interfaces: []string{"snap-fde-control"},
+				Interfaces: []naming.Interface{"snap-fde-control"},
 				Polkit:     "io.snapcraft.snapd.manage-fde",
 			},
 			"reprovision": daemon.InterfaceRootAccess{
-				Interfaces: []string{"snap-fde-control"},
+				Interfaces: []naming.Interface{"snap-fde-control"},
 				Polkit:     "io.snapcraft.snapd.manage-fde",
 			},
 		},
@@ -2877,15 +2877,15 @@ func (s *systemsCreateSuite) expectUnlabeledAccess() {
 	s.expectedWriteAccess = daemon.ByActionAccess{
 		ByAction: map[string]daemon.AccessChecker{
 			"fix-encryption-support": daemon.InterfaceRootAccess{
-				Interfaces: []string{"snap-fde-control"},
+				Interfaces: []naming.Interface{"snap-fde-control"},
 				Polkit:     "io.snapcraft.snapd.manage-fde",
 			},
 			"generate-recovery-key": daemon.InterfaceRootAccess{
-				Interfaces: []string{"snap-fde-control"},
+				Interfaces: []naming.Interface{"snap-fde-control"},
 				Polkit:     "io.snapcraft.snapd.manage-fde",
 			},
 			"reprovision": daemon.InterfaceRootAccess{
-				Interfaces: []string{"snap-fde-control"},
+				Interfaces: []naming.Interface{"snap-fde-control"},
 				Polkit:     "io.snapcraft.snapd.manage-fde",
 			},
 		},
@@ -4086,7 +4086,7 @@ func (s *systemsAccessSuite) TestSystemsActionsReprovisionAccess(c *check.C) {
 		d *daemon.Daemon, r *http.Request, u *daemon.Ucrednet, req daemon.InterfaceAccessReqs, _ *daemon.AuthzRecorder, _ daemon.AccessLevel,
 	) (daemon.InterfaceAccessMatch, *daemon.APIError) {
 		c.Assert(req.Interfaces, check.HasLen, 1)
-		c.Check(req.Interfaces[0], check.Equals, "snap-fde-control")
+		c.Check(req.Interfaces[0], check.Equals, naming.Interface("snap-fde-control"))
 		return daemon.InterfaceAccessMatch{}, nil
 	})()
 
@@ -4141,7 +4141,7 @@ func (s *systemsAccessSuite) TestSystemsActionsReprovisionAccessBadPolkit(c *che
 		d *daemon.Daemon, r *http.Request, u *daemon.Ucrednet, req daemon.InterfaceAccessReqs, _ *daemon.AuthzRecorder, _ daemon.AccessLevel,
 	) (daemon.InterfaceAccessMatch, *daemon.APIError) {
 		c.Assert(req.Interfaces, check.HasLen, 1)
-		c.Check(req.Interfaces[0], check.Equals, "snap-fde-control")
+		c.Check(req.Interfaces[0], check.Equals, naming.Interface("snap-fde-control"))
 		return daemon.InterfaceAccessMatch{}, nil
 	})()
 
@@ -4196,7 +4196,7 @@ func (s *systemsAccessSuite) TestSystemsActionsReprovisionAccessBadInterface(c *
 		d *daemon.Daemon, r *http.Request, u *daemon.Ucrednet, req daemon.InterfaceAccessReqs, _ *daemon.AuthzRecorder, _ daemon.AccessLevel,
 	) (daemon.InterfaceAccessMatch, *daemon.APIError) {
 		c.Assert(req.Interfaces, check.HasLen, 1)
-		c.Check(req.Interfaces[0], check.Equals, "snap-fde-control")
+		c.Check(req.Interfaces[0], check.Equals, naming.Interface("snap-fde-control"))
 		return daemon.InterfaceAccessMatch{}, daemon.Forbidden("access denied")
 	})()
 

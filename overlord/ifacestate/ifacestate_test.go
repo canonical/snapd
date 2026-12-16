@@ -12317,13 +12317,14 @@ type: snapd
 	})
 
 	for _, iface := range builtin.Interfaces() {
-		if name := iface.Name(); name == "snap-interfaces-requests-control" {
+		if iface.Name() == naming.InterfaceSnapInterfacesRequestsControl {
 			// add implicit slot
 			// XXX copied from implicit.go
+			name := iface.Name().String()
 			snapdSnap.Slots[name] = &snap.SlotInfo{
 				Name:      name,
 				Snap:      snapdSnap,
-				Interface: name,
+				Interface: naming.Interface(name),
 			}
 		}
 	}

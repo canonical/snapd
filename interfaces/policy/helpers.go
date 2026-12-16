@@ -26,6 +26,7 @@ import (
 	"github.com/snapcore/snapd/asserts"
 	"github.com/snapcore/snapd/release"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 // check helpers
@@ -112,12 +113,12 @@ func checkDeviceScope(c *asserts.DeviceScopeConstraint, model *asserts.Model, st
 	return c.Check(model, store, &opts)
 }
 
-func checkNameConstraints(c *asserts.NameConstraints, iface, which, name string) error {
+func checkNameConstraints(c *asserts.NameConstraints, iface naming.Interface, which, name string) error {
 	if c == nil {
 		return nil
 	}
 	special := map[string]string{
-		"$INTERFACE": iface,
+		"$INTERFACE": iface.String(),
 	}
 	return c.Check(which, name, special)
 }

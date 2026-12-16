@@ -35,6 +35,7 @@ import (
 	"github.com/snapcore/snapd/overlord/state"
 	"github.com/snapcore/snapd/overlord/swfeats"
 	"github.com/snapcore/snapd/secboot/keys"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/strutil"
 )
 
@@ -49,43 +50,43 @@ var systemVolumesCmd = &Command{
 		"check-passphrase", "check-pin",
 	},
 	// anyone can enumerate key slots.
-	ReadAccess: interfaceOpenAccess{Interfaces: []string{"snap-fde-control"}},
+	ReadAccess: interfaceOpenAccess{Interfaces: []naming.Interface{"snap-fde-control"}},
 	WriteAccess: byActionAccess{
 		ByAction: map[string]accessChecker{
 			// anyone can check passphrase/pin quality
-			"check-passphrase-quality": interfaceOpenAccess{Interfaces: []string{"snap-fde-control"}},
-			"check-pin-quality":        interfaceOpenAccess{Interfaces: []string{"snap-fde-control"}},
+			"check-passphrase-quality": interfaceOpenAccess{Interfaces: []naming.Interface{"snap-fde-control"}},
+			"check-pin-quality":        interfaceOpenAccess{Interfaces: []naming.Interface{"snap-fde-control"}},
 			// deprecated
-			"check-passphrase": interfaceOpenAccess{Interfaces: []string{"snap-fde-control"}},
-			"check-pin":        interfaceOpenAccess{Interfaces: []string{"snap-fde-control"}},
+			"check-passphrase": interfaceOpenAccess{Interfaces: []naming.Interface{"snap-fde-control"}},
+			"check-pin":        interfaceOpenAccess{Interfaces: []naming.Interface{"snap-fde-control"}},
 			// anyone can change passphrase or PIN given they know the old passphrase.
 			// Attempts are rate-limited in fdestate.ChangeAuth (mirroring the TPM
 			// DA lockout counter) to avoid tripping actual hardware DA lockout.
-			"change-passphrase": interfaceOpenAccess{Interfaces: []string{"snap-fde-control"}},
-			"change-pin":        interfaceOpenAccess{Interfaces: []string{"snap-fde-control"}},
+			"change-passphrase": interfaceOpenAccess{Interfaces: []naming.Interface{"snap-fde-control"}},
+			"change-pin":        interfaceOpenAccess{Interfaces: []naming.Interface{"snap-fde-control"}},
 			// only root and admins (authenticated via Polkit) can do recovery key
 			// related actions.
 			"check-recovery-key": interfaceRootAccess{
 				// firmware-updater-support is allowed so that a user can verify
 				// their recovery key is valid before doing the firmware update
 				// which might require entering their recovery key on next boot.
-				Interfaces: []string{"snap-fde-control", "firmware-updater-support"},
+				Interfaces: []naming.Interface{"snap-fde-control", "firmware-updater-support"},
 				Polkit:     polkitActionManageFDE,
 			},
 			"generate-recovery-key": interfaceRootAccess{
-				Interfaces: []string{"snap-fde-control"},
+				Interfaces: []naming.Interface{"snap-fde-control"},
 				Polkit:     polkitActionManageFDE,
 			},
 			"add-recovery-key": interfaceRootAccess{
-				Interfaces: []string{"snap-fde-control"},
+				Interfaces: []naming.Interface{"snap-fde-control"},
 				Polkit:     polkitActionManageFDE,
 			},
 			"replace-recovery-key": interfaceRootAccess{
-				Interfaces: []string{"snap-fde-control"},
+				Interfaces: []naming.Interface{"snap-fde-control"},
 				Polkit:     polkitActionManageFDE,
 			},
 			"replace-platform-key": interfaceRootAccess{
-				Interfaces: []string{"snap-fde-control"},
+				Interfaces: []naming.Interface{"snap-fde-control"},
 				Polkit:     polkitActionManageFDE,
 			},
 		},

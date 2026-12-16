@@ -25,6 +25,7 @@ import (
 	"github.com/snapcore/snapd/interfaces/prompting"
 	prompting_errors "github.com/snapcore/snapd/interfaces/prompting/errors"
 	"github.com/snapcore/snapd/sandbox/apparmor/notify"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 type tagsSuite struct{}
@@ -32,7 +33,7 @@ type tagsSuite struct{}
 var _ = Suite(&tagsSuite{})
 
 func (*tagsSuite) TestInterfaceFromTagsets(c *C) {
-	restore := prompting.MockApparmorInterfaceForMetadataTag(func(tag string) (string, bool) {
+	restore := prompting.MockApparmorInterfaceForMetadataTag(func(tag string) (naming.Interface, bool) {
 		switch tag {
 		case "tag1":
 			return "iface1", true
@@ -48,7 +49,7 @@ func (*tagsSuite) TestInterfaceFromTagsets(c *C) {
 
 	for _, testCase := range []struct {
 		tagsets notify.TagsetMap
-		iface   string
+		iface   naming.Interface
 		err     error
 	}{
 		{

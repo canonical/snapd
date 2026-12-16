@@ -29,6 +29,7 @@ import (
 	"gopkg.in/check.v1"
 
 	"github.com/snapcore/snapd/sandbox/apparmor"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/testutil"
 )
 
@@ -483,7 +484,7 @@ func (s *ucrednetSuite) TestGetWithInterface(c *check.C) {
 	c.Check(name, check.Equals, "some-snap")
 	c.Check(u.Uid, check.Equals, uint32(42))
 	c.Check(u.Socket, check.Equals, "/run/snap.socket")
-	c.Check(ifaces, check.DeepEquals, []string{"snap-refresh-observe"})
+	c.Check(ifaces, check.DeepEquals, []naming.Interface{"snap-refresh-observe"})
 
 	// interfaces are optional
 	ctx = ucrednetWithCredentials(context.Background(), u)
@@ -507,7 +508,7 @@ func (s *ucrednetSuite) TestAttachInterface(c *check.C) {
 	c.Check(name, check.Equals, "some-snap")
 	c.Check(u.Uid, check.Equals, uint32(42))
 	c.Check(u.Socket, check.Equals, "/run/snap.socket")
-	c.Check(ifaces, check.DeepEquals, []string{"snap-refresh-observe"})
+	c.Check(ifaces, check.DeepEquals, []naming.Interface{"snap-refresh-observe"})
 }
 
 func (s *ucrednetSuite) TestAttachInterfaceRepeatedly(c *check.C) {
@@ -521,7 +522,7 @@ func (s *ucrednetSuite) TestAttachInterfaceRepeatedly(c *check.C) {
 		c.Check(name, check.Equals, "some-snap")
 		c.Check(u.Uid, check.Equals, uint32(42))
 		c.Check(u.Socket, check.Equals, "/run/snap.socket")
-		c.Check(ifaces, check.DeepEquals, []string{"snap-refresh-observe"})
+		c.Check(ifaces, check.DeepEquals, []naming.Interface{"snap-refresh-observe"})
 	}
 }
 
@@ -539,7 +540,7 @@ func (s *ucrednetSuite) TestAttachInterfaceMultiple(c *check.C) {
 	c.Check(name, check.Equals, "some-snap")
 	c.Check(u.Uid, check.Equals, uint32(42))
 	c.Check(u.Socket, check.Equals, "/run/snap.socket")
-	c.Check(ifaces, check.DeepEquals, []string{
+	c.Check(ifaces, check.DeepEquals, []naming.Interface{
 		"snap-refresh-observe",
 		"snap-interfaces-requests-control",
 		"foo",

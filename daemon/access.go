@@ -34,6 +34,7 @@ import (
 	"github.com/snapcore/snapd/overlord/ifacestate"
 	"github.com/snapcore/snapd/polkit"
 	"github.com/snapcore/snapd/seclog"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/strutil"
 )
 
@@ -91,7 +92,7 @@ func (rec *authzRecorder) recordDeniedIfAudited(reason seclog.DenialReason) {
 	}
 }
 
-func (rec *authzRecorder) recordGrantedIfAudited(reason seclog.GrantReason, iface string, side seclog.InterfaceSide) {
+func (rec *authzRecorder) recordGrantedIfAudited(reason seclog.GrantReason, iface naming.Interface, side seclog.InterfaceSide) {
 	if rec.audited() {
 		rec.recordGranted(reason, iface, side)
 	}
@@ -292,7 +293,7 @@ var requireInterfaceApiAccess = requireInterfaceApiAccessImpl
 type interfaceAccessReqs struct {
 	// Interfaces is a list of interfaces, at least one of which must be
 	// connected
-	Interfaces []string
+	Interfaces []naming.Interface
 
 	// Slot when true, the snap must appear on the slot side
 	Slot bool
@@ -303,7 +304,7 @@ type interfaceAccessReqs struct {
 // interfaceAccessMatch carries a matched interface connection for the grant reason.
 // The access decision itself is the *apiError returned alongside it.
 type interfaceAccessMatch struct {
-	MatchedIface string
+	MatchedIface naming.Interface
 	Side         seclog.InterfaceSide
 }
 
@@ -362,7 +363,7 @@ func requireInterfaceApiAccessImpl(d *Daemon, r *http.Request,
 		return interfaceAccessMatch{}, Forbidden("internal error: cannot get connections: %s", err)
 	}
 	var match interfaceAccessMatch
-	matched := map[string]bool{}
+	matched := map[naming.Interface]bool{}
 	for refStr, connState := range conns {
 		if !connState.Active() || !strutil.ListContains(req.Interfaces, connState.Interface) {
 			continue
@@ -400,7 +401,7 @@ func requireInterfaceApiAccessImpl(d *Daemon, r *http.Request,
 // interfaceOpenAccess behaves like openAccess, but allows requests from
 // snapd-snap.socket for snaps that plug one of the provided interfaces.
 type interfaceOpenAccess struct {
-	Interfaces []string
+	Interfaces []naming.Interface
 }
 
 func (ac interfaceOpenAccess) CheckAccess(d *Daemon, r *http.Request, ucred *ucrednet, user *auth.UserState, rec *authzRecorder) *apiError {
@@ -419,7 +420,7 @@ func (ac interfaceOpenAccess) CheckAccess(d *Daemon, r *http.Request, ucred *ucr
 // allows requests from snapd-snap.socket that plug one of the provided
 // interfaces.
 type interfaceAuthenticatedAccess struct {
-	Interfaces []string
+	Interfaces []naming.Interface
 	// Polkit is an optional polkit action to check as fallback
 	// if the user is not root or does not provide a macaroon.
 	//
@@ -445,7 +446,7 @@ func (ac interfaceAuthenticatedAccess) CheckAccess(d *Daemon, r *http.Request, u
 // over snapd-snap.socket for snaps that have a connection of specific interface
 // and are present on the slot side of that connection.
 type interfaceProviderRootAccess struct {
-	Interfaces []string
+	Interfaces []naming.Interface
 }
 
 func (ac interfaceProviderRootAccess) CheckAccess(d *Daemon, r *http.Request, ucred *ucrednet, user *auth.UserState, rec *authzRecorder) *apiError {
@@ -467,7 +468,7 @@ func (ac interfaceProviderRootAccess) CheckAccess(d *Daemon, r *http.Request, uc
 // A user is considered authenticated if they are the root user according to
 // peer credentials, or granted access by Polkit.
 type interfaceRootAccess struct {
-	Interfaces []string
+	Interfaces []naming.Interface
 	// Polkit is an optional polkit action to check as fallback
 	// if the user is not root.
 	// In most cases it is preferred to set Polkit since snaps

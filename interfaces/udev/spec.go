@@ -27,12 +27,13 @@ import (
 	"github.com/snapcore/snapd/dirs"
 	"github.com/snapcore/snapd/interfaces"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/strutil"
 )
 
 type entry struct {
 	snippet string
-	iface   string
+	iface   naming.Interface
 	tag     string
 }
 
@@ -41,7 +42,7 @@ type Specification struct {
 	// Snippets are stored in a map for de-duplication
 	snippets map[string]bool
 	entries  []entry
-	iface    string
+	iface    naming.Interface
 
 	appSet *interfaces.SnapAppSet
 

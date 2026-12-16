@@ -40,7 +40,7 @@ var connectionsCmd = &Command{
 
 type collectFilter struct {
 	instanceName naming.InstanceName
-	ifaceName    string
+	ifaceName    naming.Interface
 	connected    bool
 }
 
@@ -68,7 +68,7 @@ func (c *collectFilter) slotOrConnectedPlugMatches(slot *interfaces.SlotRef, con
 	return true
 }
 
-func (c *collectFilter) ifaceMatches(ifaceName string) bool {
+func (c *collectFilter) ifaceMatches(ifaceName naming.Interface) bool {
 	if c.ifaceName != "" && c.ifaceName != ifaceName {
 		return false
 	}
@@ -276,7 +276,7 @@ func getConnections(c *Command, r *http.Request, user *auth.UserState) Response 
 
 	connsjson, err := collectConnections(c.d.overlord.InterfaceManager(), collectFilter{
 		instanceName: naming.InstanceName(snapName),
-		ifaceName:    ifaceName,
+		ifaceName:    naming.Interface(ifaceName),
 		connected:    onlyConnected,
 	})
 	if err != nil {

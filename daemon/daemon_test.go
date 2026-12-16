@@ -61,6 +61,7 @@ import (
 	"github.com/snapcore/snapd/seclog"
 	"github.com/snapcore/snapd/seclog/seclogtest"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/snap/snaptest"
 	"github.com/snapcore/snapd/snapdenv"
 	"github.com/snapcore/snapd/store"
@@ -80,7 +81,7 @@ type daemonSuite struct {
 	notified   []string
 }
 
-func addUcrednet(r *http.Request, securityTag string, uid uint32, socket string, ifaces ...string) {
+func addUcrednet(r *http.Request, securityTag string, uid uint32, socket string, ifaces ...naming.Interface) {
 	AddUcrednetToRequest(r, NewUcrednet(securityTag, "", uid, socket), ifaces...)
 }
 

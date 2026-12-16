@@ -42,6 +42,7 @@ import (
 	"github.com/snapcore/snapd/release"
 	"github.com/snapcore/snapd/secboot"
 	"github.com/snapcore/snapd/secboot/keys"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/snap/snaptest"
 )
 
@@ -54,33 +55,33 @@ var _ = Suite(&systemVolumesSuite{})
 func (s *systemVolumesSuite) SetUpTest(c *C) {
 	s.apiBaseSuite.SetUpTest(c)
 
-	s.expectedReadAccess = daemon.InterfaceOpenAccess{Interfaces: []string{"snap-fde-control"}}
+	s.expectedReadAccess = daemon.InterfaceOpenAccess{Interfaces: []naming.Interface{"snap-fde-control"}}
 	s.expectedWriteAccess = daemon.ByActionAccess{
 		ByAction: map[string]daemon.AccessChecker{
-			"check-passphrase-quality": daemon.InterfaceOpenAccess{Interfaces: []string{"snap-fde-control"}},
-			"check-pin-quality":        daemon.InterfaceOpenAccess{Interfaces: []string{"snap-fde-control"}},
-			"check-passphrase":         daemon.InterfaceOpenAccess{Interfaces: []string{"snap-fde-control"}},
-			"check-pin":                daemon.InterfaceOpenAccess{Interfaces: []string{"snap-fde-control"}},
-			"change-passphrase":        daemon.InterfaceOpenAccess{Interfaces: []string{"snap-fde-control"}},
-			"change-pin":               daemon.InterfaceOpenAccess{Interfaces: []string{"snap-fde-control"}},
+			"check-passphrase-quality": daemon.InterfaceOpenAccess{Interfaces: []naming.Interface{"snap-fde-control"}},
+			"check-pin-quality":        daemon.InterfaceOpenAccess{Interfaces: []naming.Interface{"snap-fde-control"}},
+			"check-passphrase":         daemon.InterfaceOpenAccess{Interfaces: []naming.Interface{"snap-fde-control"}},
+			"check-pin":                daemon.InterfaceOpenAccess{Interfaces: []naming.Interface{"snap-fde-control"}},
+			"change-passphrase":        daemon.InterfaceOpenAccess{Interfaces: []naming.Interface{"snap-fde-control"}},
+			"change-pin":               daemon.InterfaceOpenAccess{Interfaces: []naming.Interface{"snap-fde-control"}},
 			"check-recovery-key": daemon.InterfaceRootAccess{
-				Interfaces: []string{"snap-fde-control", "firmware-updater-support"},
+				Interfaces: []naming.Interface{"snap-fde-control", "firmware-updater-support"},
 				Polkit:     "io.snapcraft.snapd.manage-fde",
 			},
 			"generate-recovery-key": daemon.InterfaceRootAccess{
-				Interfaces: []string{"snap-fde-control"},
+				Interfaces: []naming.Interface{"snap-fde-control"},
 				Polkit:     "io.snapcraft.snapd.manage-fde",
 			},
 			"add-recovery-key": daemon.InterfaceRootAccess{
-				Interfaces: []string{"snap-fde-control"},
+				Interfaces: []naming.Interface{"snap-fde-control"},
 				Polkit:     "io.snapcraft.snapd.manage-fde",
 			},
 			"replace-recovery-key": daemon.InterfaceRootAccess{
-				Interfaces: []string{"snap-fde-control"},
+				Interfaces: []naming.Interface{"snap-fde-control"},
 				Polkit:     "io.snapcraft.snapd.manage-fde",
 			},
 			"replace-platform-key": daemon.InterfaceRootAccess{
-				Interfaces: []string{"snap-fde-control"},
+				Interfaces: []naming.Interface{"snap-fde-control"},
 				Polkit:     "io.snapcraft.snapd.manage-fde",
 			},
 		},

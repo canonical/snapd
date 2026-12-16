@@ -57,7 +57,7 @@ var (
 type AuthzRecorder = authzRecorder
 
 // RecordGranted exposes [authzRecorder.recordGranted] for tests.
-func (rec *authzRecorder) RecordGranted(reason seclog.GrantReason, iface string, side seclog.InterfaceSide) {
+func (rec *authzRecorder) RecordGranted(reason seclog.GrantReason, iface naming.Interface, side seclog.InterfaceSide) {
 	rec.recordGranted(reason, iface, side)
 }
 
@@ -136,7 +136,7 @@ func (un *ucrednet) SetUntrustedProcessExeNameErr(err error) {
 	un.untrustedProcessExeNameErr = err
 }
 
-func AddUcrednetToRequest(r *http.Request, ucred *Ucrednet, ifaces ...string) {
+func AddUcrednetToRequest(r *http.Request, ucred *Ucrednet, ifaces ...naming.Interface) {
 	ctx := ucrednetWithCredentials(r.Context(), ucred)
 	for _, iface := range ifaces {
 		ctx = ucrednetAttachInterface(ctx, iface)
@@ -144,7 +144,7 @@ func AddUcrednetToRequest(r *http.Request, ucred *Ucrednet, ifaces ...string) {
 	*r = *r.WithContext(ctx)
 }
 
-func UcrednetFromRequest(r *http.Request) (*Ucrednet, []string, error) {
+func UcrednetFromRequest(r *http.Request) (*Ucrednet, []naming.Interface, error) {
 	return ucrednetGetWithInterfaces(r.Context())
 }
 

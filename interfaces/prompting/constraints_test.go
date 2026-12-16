@@ -33,6 +33,7 @@ import (
 	"github.com/snapcore/snapd/interfaces/prompting/patterns"
 	"github.com/snapcore/snapd/logger"
 	"github.com/snapcore/snapd/sandbox/apparmor/notify"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/strutil"
 	"github.com/snapcore/snapd/testutil"
 )
@@ -99,7 +100,7 @@ func (s *constraintsSuite) TestDirectUnmarshal(c *C) {
 
 func (s *constraintsSuite) TestParseInterfaceSpecificConstraintsHappy(c *C) {
 	for _, testCase := range []struct {
-		iface               string
+		iface               naming.Interface
 		constraintsJSON     prompting.ConstraintsJSON
 		isPatch             bool
 		expected            prompting.InterfaceSpecificConstraints
@@ -213,7 +214,7 @@ func (s *constraintsSuite) TestParseInterfaceSpecificConstraintsHappy(c *C) {
 
 func (s *constraintsSuite) TestParseInterfaceSpecificConstraintsUnhappy(c *C) {
 	for _, testCase := range []struct {
-		iface           string
+		iface           naming.Interface
 		constraintsJSON prompting.ConstraintsJSON
 		isPatch         bool
 		expectedErr     string
@@ -249,7 +250,7 @@ func (s *constraintsSuite) TestParseInterfaceSpecificConstraintsUnhappy(c *C) {
 
 func (s *constraintsSuite) TestUnmarshalConstraintsHappy(c *C) {
 	for _, testCase := range []struct {
-		iface           string
+		iface           naming.Interface
 		constraintsJSON prompting.ConstraintsJSON
 		expected        *prompting.Constraints
 		expectedPattern *patterns.PathPattern
@@ -321,7 +322,7 @@ func (s *constraintsSuite) TestUnmarshalConstraintsHappy(c *C) {
 
 func (s *constraintsSuite) TestUnmarshalConstraintsUnhappy(c *C) {
 	for _, testCase := range []struct {
-		iface           string
+		iface           naming.Interface
 		constraintsJSON prompting.ConstraintsJSON
 		expectedErr     string
 	}{
@@ -651,7 +652,7 @@ func joinErrorsUnordered(errs ...string) string {
 
 func (s *constraintsSuite) TestUnmarshalRuleConstraintsHappy(c *C) {
 	for _, testCase := range []struct {
-		iface           string
+		iface           naming.Interface
 		constraintsJSON prompting.ConstraintsJSON
 		expected        *prompting.RuleConstraints
 		expectedPattern *patterns.PathPattern
@@ -729,7 +730,7 @@ func (s *constraintsSuite) TestUnmarshalRuleConstraintsHappy(c *C) {
 
 func (s *constraintsSuite) TestUnmarshalRuleConstraintsUnhappy(c *C) {
 	for _, testCase := range []struct {
-		iface           string
+		iface           naming.Interface
 		constraintsJSON prompting.ConstraintsJSON
 		expectedErr     string
 	}{
@@ -1055,7 +1056,7 @@ func (s *constraintsSuite) TestRuleConstraintsPruneExpired(c *C) {
 
 func (s *constraintsSuite) TestUnmarshalReplyConstraintsHappy(c *C) {
 	for _, testCase := range []struct {
-		iface       string
+		iface       naming.Interface
 		outcome     prompting.OutcomeType
 		lifespan    prompting.LifespanType
 		duration    string
@@ -1160,7 +1161,7 @@ func (s *constraintsSuite) TestUnmarshalReplyConstraintsHappy(c *C) {
 
 func (s *constraintsSuite) TestUnmarshalReplyConstraintsUnhappy(c *C) {
 	for _, testCase := range []struct {
-		iface       string
+		iface       naming.Interface
 		outcome     prompting.OutcomeType
 		lifespan    prompting.LifespanType
 		duration    string
@@ -1254,7 +1255,7 @@ func (s *constraintsSuite) TestUnmarshalReplyConstraintsUnhappy(c *C) {
 			errStr: `invalid permissions for audio-record interface: "read", "write", "create", "execute"`,
 		},
 	} {
-		iface := "home"
+		iface := naming.Interface("home")
 		if testCase.iface != "" {
 			iface = testCase.iface
 		}
@@ -1274,7 +1275,7 @@ func (s *constraintsSuite) TestUnmarshalReplyConstraintsUnhappy(c *C) {
 
 func (s *constraintsSuite) TestUnmarshalRuleConstraintsPatchHappy(c *C) {
 	for _, testCase := range []struct {
-		iface           string
+		iface           naming.Interface
 		constraintsJSON prompting.ConstraintsJSON
 		expected        *prompting.RuleConstraintsPatch
 	}{
@@ -1388,7 +1389,7 @@ func (s *constraintsSuite) TestUnmarshalRuleConstraintsPatchHappy(c *C) {
 
 func (s *constraintsSuite) TestUnmarshalRuleConstraintsPatchUnhappy(c *C) {
 	for _, testCase := range []struct {
-		iface           string
+		iface           naming.Interface
 		constraintsJSON prompting.ConstraintsJSON
 		expectedErr     string
 	}{
@@ -2281,10 +2282,10 @@ func (s *constraintsSuite) TestRulePermissionEntrySupersedes(c *C) {
 // constructAppArmorPermissionsMaps converts mediation class-specific permission
 // maps into maps to notify.AppArmorPermission, and returns the list of maps
 // for all mediation classes.
-func constructAppArmorPermissionsMaps() []map[string]map[string]notify.AppArmorPermission {
-	var permissionsMaps []map[string]map[string]notify.AppArmorPermission
+func constructAppArmorPermissionsMaps() []map[naming.Interface]map[string]notify.AppArmorPermission {
+	var permissionsMaps []map[naming.Interface]map[string]notify.AppArmorPermission
 	// interfaceFilePermissionsMaps
-	filePermissionsMaps := make(map[string]map[string]notify.AppArmorPermission)
+	filePermissionsMaps := make(map[naming.Interface]map[string]notify.AppArmorPermission)
 	for iface, permsMap := range prompting.InterfaceFilePermissionsMaps {
 		filePermissionsMaps[iface] = make(map[string]notify.AppArmorPermission, len(permsMap))
 		for perm, val := range permsMap {
@@ -2365,7 +2366,7 @@ func (s *constraintsSuite) TestInterfacesAndPermissionsCompleteness(c *C) {
 			}
 		}
 		// ...or be a non-AppArmor interface
-		if strutil.ListContains(prompting.NonAppArmorInterfaces, iface) {
+		if strutil.ListContains(prompting.NonAppArmorInterfaces, iface.String()) {
 			c.Check(found, Equals, false, Commentf("interface found in more than one map of interface permissions maps: %s", iface))
 			found = true
 		}
@@ -2410,7 +2411,7 @@ func (s *constraintsSuite) TestAvailablePermissions(c *C) {
 
 func (s *constraintsSuite) TestAbstractPermissionsFromAppArmorPermissionsHappy(c *C) {
 	cases := []struct {
-		iface string
+		iface naming.Interface
 		perms notify.AppArmorPermission
 		list  []string
 	}{
@@ -2479,7 +2480,7 @@ func (p fakeAaPerm) String() string {
 
 func (s *constraintsSuite) TestAbstractPermissionsFromAppArmorPermissionsUnhappy(c *C) {
 	for _, testCase := range []struct {
-		iface  string
+		iface  naming.Interface
 		perms  notify.AppArmorPermission
 		errStr string
 	}{
@@ -2504,7 +2505,7 @@ func (s *constraintsSuite) TestAbstractPermissionsFromAppArmorPermissionsUnhappy
 		c.Check(err, ErrorMatches, testCase.errStr)
 	}
 	for _, testCase := range []struct {
-		iface    string
+		iface    naming.Interface
 		perms    notify.AppArmorPermission
 		abstract []string
 		errStr   string
@@ -2539,7 +2540,7 @@ func (s *constraintsSuite) TestAbstractPermissionsFromAppArmorPermissionsUnhappy
 
 func (s *constraintsSuite) TestAbstractPermissionsToAppArmorPermissionsHappy(c *C) {
 	cases := []struct {
-		iface string
+		iface naming.Interface
 		list  []string
 		perms notify.AppArmorPermission
 	}{
@@ -2595,7 +2596,7 @@ func (s *constraintsSuite) TestAbstractPermissionsToAppArmorPermissionsHappy(c *
 
 func (s *constraintsSuite) TestAbstractPermissionsToAppArmorPermissionsUnhappy(c *C) {
 	cases := []struct {
-		iface  string
+		iface  naming.Interface
 		perms  []string
 		errStr string
 	}{

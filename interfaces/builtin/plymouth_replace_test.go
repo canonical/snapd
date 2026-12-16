@@ -27,6 +27,7 @@ import (
 	"github.com/snapcore/snapd/interfaces/builtin"
 	"github.com/snapcore/snapd/interfaces/systemd"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/testutil"
 )
 
@@ -64,7 +65,7 @@ slots:
 }
 
 func (s *PlymouthReplaceInterfaceSuite) TestName(c *C) {
-	c.Assert(s.iface.Name(), Equals, "plymouth-replace")
+	c.Assert(s.iface.Name(), Equals, naming.Interface("plymouth-replace"))
 }
 
 func (s *PlymouthReplaceInterfaceSuite) TestSanitizeSlot(c *C) {

@@ -24,6 +24,7 @@ import (
 
 	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/overlord/hookstate/ctlcmd"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
 var (
@@ -31,7 +32,7 @@ var (
 		Path: "/v2/accessories/changes/{id}",
 		GET:  getAccessoriesChange,
 		// TODO: expand this to other accessories APIs as they appear
-		ReadAccess: interfaceOpenAccess{Interfaces: []string{"snap-themes-control"}},
+		ReadAccess: interfaceOpenAccess{Interfaces: []naming.Interface{"snap-themes-control"}},
 	}
 )
 
