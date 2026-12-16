@@ -276,6 +276,81 @@ func (ts *AtomicWriteTestSuite) TestAtomicFileCommitAs(c *C) {
 	c.Check(overwrittenTarget, testutil.FileEquals, "this will overwrite existing file")
 }
 
+func (ts *AtomicWriteTestSuite) TestAtomicFileSyncFS(c *C) {
+	defer osutil.SetUnsafeIO(false)()
+
+	d := c.MkDir()
+	target := filepath.Join(d, "foo")
+
+	err := os.WriteFile(target, []byte("original data"), 0644)
+	c.Assert(err, IsNil)
+
+	dirFd, err := os.Open(d)
+	c.Assert(err, IsNil)
+	dirStat, err := dirFd.Stat()
+	c.Assert(err, IsNil)
+
+	defer osutil.MockIsFAT(func(dir *os.File) (bool, error) {
+		return true, nil
+	})()
+
+	syncCalls := 0
+	defer osutil.MockSyncFS(func(dir *os.File) error {
+		syncCalls++
+		switch syncCalls {
+		case 1:
+			c.Check(target, testutil.FileContains, "original data")
+		case 2:
+			c.Check(target, testutil.FileContains, "rewritten data")
+		default:
+			c.Errorf("unexpected call")
+		}
+		stat, err := dir.Stat()
+		c.Assert(err, IsNil)
+		c.Check(os.SameFile(dirStat, stat), Equals, true)
+		return nil
+	})()
+
+	aw, err := osutil.NewAtomicFile(target, 0644, 0, osutil.NoChown, osutil.NoChown)
+	c.Assert(err, IsNil)
+	defer aw.Cancel()
+	_, err = aw.WriteString("rewritten data")
+	c.Assert(err, IsNil)
+
+	err = aw.Commit()
+	c.Assert(err, IsNil)
+
+	c.Check(syncCalls, Equals, 2)
+}
+
+func (ts *AtomicWriteTestSuite) TestAtomicFileNoSyncFS(c *C) {
+	defer osutil.SetUnsafeIO(false)()
+
+	d := c.MkDir()
+	target := filepath.Join(d, "foo")
+
+	err := os.WriteFile(target, []byte("original data"), 0644)
+	c.Assert(err, IsNil)
+
+	defer osutil.MockIsFAT(func(dir *os.File) (bool, error) {
+		return false, nil
+	})()
+
+	defer osutil.MockSyncFS(func(dir *os.File) error {
+		c.Errorf("unexpected call")
+		return fmt.Errorf("unexpected call")
+	})()
+
+	aw, err := osutil.NewAtomicFile(target, 0644, 0, osutil.NoChown, osutil.NoChown)
+	c.Assert(err, IsNil)
+	defer aw.Cancel()
+	_, err = aw.WriteString("rewritten data")
+	c.Assert(err, IsNil)
+
+	err = aw.Commit()
+	c.Assert(err, IsNil)
+}
+
 func (ts *AtomicWriteTestSuite) TestAtomicFileCommitAsDifferentDirErr(c *C) {
 	d := c.MkDir()
 	initialTarget := filepath.Join(d, "foo")

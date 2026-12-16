@@ -253,3 +253,11 @@ func MockAllDataHomeGlobs(f func() []string) func() {
 func MockFChmod(f func(file *os.File, mode os.FileMode) error) (restore func()) {
 	return testutil.Mock(&fChmod, f)
 }
+
+func MockIsFAT(f func(dir *os.File) (bool, error)) (restore func()) {
+	return testutil.Mock(&osutilIsFAT, f)
+}
+
+func MockSyncFS(f func(dir *os.File) error) (restore func()) {
+	return testutil.Mock(&osutilSyncFS, f)
+}
