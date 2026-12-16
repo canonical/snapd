@@ -87,7 +87,9 @@ execute: |
 
     echo "Verify that the installation failed because of the install hook"
     snap tasks --last=install | MATCH '^Error +.* +Run install hook of "snap-install-hook-broken" snap if present$'
-    snap tasks --last=install | MATCH 'ERROR run hook "install": This hook simulates a failure'
+    # The hook output is logged on the lines after the error line.
+    snap tasks --last=install | MATCH 'ERROR run hook "install":'
+    snap tasks --last=install | MATCH '^This hook simulates a failure$'
 
     echo "Verify that the snap is not installed"
     not snap list snap-install-hook-broken
