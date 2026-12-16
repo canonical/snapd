@@ -48,6 +48,11 @@ static struct mocks {
     size_t cgroup_allow_calls;
     size_t cgroup_deny_calls;
     size_t cgroup_cleanup_calls;
+    struct {
+        int type;
+        int major;
+        int minor;
+    } allowed_devices[3];
     int device_type;
     int device_major;
     int device_minor;
@@ -68,11 +73,19 @@ sc_device_cgroup *sc_device_cgroup_new(const char *security_tag, int flags) {
     mocks.cgroup_new_calls++;
     mocks.new_tag = g_strdup(security_tag);
     mocks.new_flags = flags;
+    if (!mocks.new_ret) {
+        errno = ENOENT;
+    }
     return (sc_device_cgroup *)mocks.new_ret;
 }
 
 int sc_device_cgroup_allow(sc_device_cgroup *self, int kind, int major, int minor) {
-    mocks.cgroup_allow_calls++;
+    size_t call = mocks.cgroup_allow_calls++;
+    if (call < SC_ARRAY_SIZE(mocks.allowed_devices)) {
+        mocks.allowed_devices[call].type = kind;
+        mocks.allowed_devices[call].major = major;
+        mocks.allowed_devices[call].minor = minor;
+    }
     mocks.device_type = kind;
     mocks.device_major = major;
     mocks.device_minor = minor;
@@ -264,6 +277,76 @@ static void test_sdh_action_nvme(sdh_test_fixture *fixture, gconstpointer test_d
         g_assert_cmpint(mocks.new_flags, !=, 0);
         g_assert_cmpint(mocks.new_flags, ==, SC_DEVICE_CGROUP_FROM_EXISTING);
     }
+}
+
+static void test_sdh_nvidia_setup_devices(sdh_test_fixture *fixture, gconstpointer test_data) {
+    char contents[] =
+        "Character devices:\n"
+        "  1 mem\n"
+        "195 nvidia-frontend\n"
+        "243 nvidia-uvm\n"
+        "Block devices:\n"
+        "244 nvidia-uvm\n";
+    FILE *devices = fmemopen(contents, sizeof contents - 1, "r");
+    g_assert_nonnull(devices);
+
+    int bogus = 0;
+    g_assert_true(allow_nvidia_setup_devices((sc_device_cgroup *)&bogus, devices));
+    g_assert_cmpint(fclose(devices), ==, 0);
+
+    g_assert_cmpint(mocks.cgroup_allow_calls, ==, 3);
+    g_assert_cmpint(mocks.cgroup_deny_calls, ==, 0);
+    const struct {
+        int major;
+        unsigned int minor;
+    } expected[] = {
+        {195, SC_DEVICE_MINOR_ANY},
+        {243, 0},
+        {243, 1},
+    };
+    for (size_t i = 0; i < SC_ARRAY_SIZE(expected); i++) {
+        g_assert_cmpint(mocks.allowed_devices[i].type, ==, S_IFCHR);
+        g_assert_cmpint(mocks.allowed_devices[i].major, ==, expected[i].major);
+        g_assert_cmpuint((unsigned int)mocks.allowed_devices[i].minor, ==, expected[i].minor);
+    }
+}
+
+static void test_sdh_nvidia_setup_no_uvm(sdh_test_fixture *fixture, gconstpointer test_data) {
+    char contents[] = "Character devices:\n238 nvidia-uvm-tools\nBlock devices:\n243 nvidia-uvm\n";
+    FILE *devices SC_CLEANUP(sc_cleanup_file) = fmemopen(contents, sizeof contents - 1, "r");
+    g_assert_nonnull(devices);
+    g_assert_false(allow_nvidia_setup_devices(NULL, devices));
+    g_assert_cmpint(mocks.cgroup_allow_calls, ==, 0);
+}
+
+static void test_sdh_nvidia_setup_no_existing_cgroup(sdh_test_fixture *fixture, gconstpointer test_data) {
+    const struct {
+        const char *security_tag;
+        const char *snap_instance;
+    } tests[] = {
+        {"snap.foo.bar", "foo"},
+        {"snap.foo_hook.bar", "foo_hook"},
+    };
+    for (size_t i = 0; i < SC_ARRAY_SIZE(tests); i++) {
+        mocks_reset();
+        int ret = snap_device_helper_allow_nvidia_devices(tests[i].security_tag, tests[i].snap_instance);
+        g_assert_cmpint(ret, ==, 0);
+        g_assert_cmpint(mocks.cgroup_new_calls, ==, 1);
+        g_assert_cmpint(mocks.cgroup_allow_calls, ==, 0);
+        g_assert_cmpint(mocks.cgroup_deny_calls, ==, 0);
+        g_assert_cmpstr(mocks.new_tag, ==, tests[i].security_tag);
+        g_assert_cmpint(mocks.new_flags, ==, SC_DEVICE_CGROUP_FROM_EXISTING);
+    }
+}
+
+static void test_sdh_nvidia_setup_invalid_tag(sdh_test_fixture *fixture, gconstpointer test_data) {
+    if (g_test_subprocess()) {
+        snap_device_helper_allow_nvidia_devices("snap.foo_hook.bar", "foo");
+        g_assert_not_reached();
+    }
+    g_test_trap_subprocess(NULL, 0, 0);
+    g_test_trap_assert_failed();
+    g_test_trap_assert_stderr("security tag \"snap.foo_hook.bar\" for snap \"foo\" is not valid\n");
 }
 
 static void test_sdh_action_remove_fallback_devtype(sdh_test_fixture *fixture, gconstpointer test_data) {
@@ -541,4 +624,8 @@ static void __attribute__((constructor)) init(void) {
     _test_add("/snap-device-helper/component/parallel/add", &component_instance_add_hook_data, test_sdh_action);
 
     _test_add("/snap-device-helper/nvme", NULL, test_sdh_action_nvme);
+    _test_add("/snap-device-helper/nvidia-setup/devices", NULL, test_sdh_nvidia_setup_devices);
+    _test_add("/snap-device-helper/nvidia-setup/no-uvm", NULL, test_sdh_nvidia_setup_no_uvm);
+    _test_add("/snap-device-helper/nvidia-setup/no-existing-cgroup", NULL, test_sdh_nvidia_setup_no_existing_cgroup);
+    _test_add("/snap-device-helper/nvidia-setup/invalid-tag", NULL, test_sdh_nvidia_setup_invalid_tag);
 }

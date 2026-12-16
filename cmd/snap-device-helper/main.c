@@ -15,11 +15,16 @@
  *
  */
 
+#include <string.h>
+
 #include "../libsnap-confine-private/utils.h"
 
 #include "snap-device-helper.h"
 
 int main(int argc, char *argv[]) {
+    if (argc == 4 && strcmp(argv[1], "--allow-nvidia-devices") == 0) {
+        return snap_device_helper_allow_nvidia_devices(argv[2], argv[3]);
+    }
     int old_invocation_detected = (argc >= 5);
 
     if ((argc != 2) && !old_invocation_detected) {

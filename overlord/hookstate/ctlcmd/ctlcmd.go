@@ -30,6 +30,7 @@ import (
 
 	"github.com/snapcore/snapd/logger"
 	"github.com/snapcore/snapd/overlord/hookstate"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/strutil"
 )
 
@@ -47,6 +48,7 @@ type baseCommand struct {
 	c              *hookstate.Context
 	name           string
 	uid            string
+	peer           naming.SecurityTag
 	changeID       *string
 	clientFeatures []string
 }
@@ -55,8 +57,9 @@ func (c *baseCommand) setName(name string) {
 	c.name = name
 }
 
-func (c *baseCommand) setUid(uid uint32) {
+func (c *baseCommand) setCaller(uid uint32, peer naming.SecurityTag) {
 	c.uid = strconv.FormatUint(uint64(uid), 10)
+	c.peer = peer
 }
 
 func (c *baseCommand) setStdout(w io.Writer) {
@@ -108,7 +111,7 @@ func (c *baseCommand) ensureContext() (context *hookstate.Context, err error) {
 
 type command interface {
 	setName(name string)
-	setUid(uid uint32)
+	setCaller(uid uint32, peer naming.SecurityTag)
 
 	setStdout(w io.Writer)
 	setStderr(w io.Writer)
@@ -165,6 +168,11 @@ var nonRootAllowed = []string{"get", "services", "set-health", "is-connected", "
 
 // Run runs the requested command.
 func Run(context *hookstate.Context, args []string, uid uint32, features []string) (stdout, stderr []byte, changeID string, err error) {
+	return RunWithSecurityTag(context, args, uid, features, nil)
+}
+
+// RunWithSecurityTag runs a command with the security tag obtained from the socket peer.
+func RunWithSecurityTag(context *hookstate.Context, args []string, uid uint32, features []string, peer naming.SecurityTag) (stdout, stderr []byte, changeID string, err error) {
 	if len(args) == 0 {
 		return nil, nil, "", fmt.Errorf("internal error: snapctl cannot run without args")
 	}
@@ -181,7 +189,7 @@ func Run(context *hookstate.Context, args []string, uid uint32, features []strin
 	for name, cmdInfo := range commands {
 		cmd := cmdInfo.generator()
 		cmd.setName(name)
-		cmd.setUid(uid)
+		cmd.setCaller(uid, peer)
 		cmd.setStdout(&stdoutBuffer)
 		cmd.setStderr(&stderrBuffer)
 		cmd.setContext(context)
