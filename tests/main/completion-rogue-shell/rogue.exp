@@ -1,0 +1,38 @@
+# -*- tcl -*-
+# Regression test: when "snap run --command=complete" fails, the process
+# substitution child in complete.sh must exit, not turn into a rogue
+# interactive shell sharing the terminal (old bash, e.g. 4.3 on xenial).
+# With the bug, the shell does not exit below and this script never sees EOF.
+
+set timeout 20
+set send_slow {1 0.001}
+
+spawn env -u PS1 bash --norc -i
+expect {
+    timeout {puts "timeout"; exit 1}
+    {bash-*[$#] $}
+}
+send -s ". /usr/share/bash-completion/bash_completion; . $::env(SPREAD_PATH)/data/completion/bash/complete.sh\n"
+expect {
+    timeout {puts "timeout"; exit 1}
+    {bash-*[$#] $}
+}
+send -s "complete -F _complete_from_snap zz-cmd\n"
+expect {
+    timeout {puts "timeout"; exit 1}
+    {bash-*[$#] $}
+}
+# a failing completion: rings the bell, offers no candidates
+send -s "zz-cmd \t\t"
+sleep 2
+send -s "\r"
+expect {
+    timeout {puts "timeout"; exit 1}
+    {bash-*[$#] $}
+}
+# with the bug a rogue child now shares the terminal; exit must still close it
+send -s "exit\r"
+expect {
+    timeout {puts "timeout: shell did not exit"; exit 1}
+    eof     {exit 0}
+}

@@ -1,0 +1,36 @@
+summary: complete.sh must not strand an interactive shell when snap run fails
+
+details: |
+  data/completion/bash/complete.sh runs "snap run --command=complete" in a
+  process substitution. When that fails, the forked child of the shell must
+  exit. With "|| return 1" there, on old bash (4.3, e.g. xenial) the child of
+  an interactive shell resumed the interactive read loop instead, becoming a
+  rogue shell that races the real one for the terminal and keeps the pty open
+  when the user exits, hanging the session.
+
+  This test drives an interactive bash through a failing completion sourced
+  from complete.sh and then checks that the shell exits and the terminal
+  closes, without any retries or cleanup helpers.
+
+skip:
+  - reason: bash-completion is required for this test
+    if: |
+      ! test -f /usr/share/bash-completion/bash_completion
+
+prepare: |
+  # a snap CLI that always fails "snap run --command=complete"
+  cat > "$SPREAD_PATH/tests/bin/snap" <<'EOF'
+  #!/bin/sh
+  if [ "$1 $2" = "run --command=complete" ]; then
+      echo "injected failure" >&2
+      exit 1
+  fi
+  exec /usr/bin/snap "$@"
+  EOF
+  chmod +x "$SPREAD_PATH/tests/bin/snap"
+
+restore: |
+  rm -f "$SPREAD_PATH/tests/bin/snap"
+
+execute: |
+  expect -d -f rogue.exp
