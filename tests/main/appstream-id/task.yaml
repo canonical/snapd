@@ -17,7 +17,11 @@ debug: |
 
 execute: |
     echo "Verify that search results contain common-ids"
-    timeout 5 snap debug api /v2/find?name=test-snapd-appstreamid > response
+    # The find request is served by the store, through the proxies of the test
+    # environment, and the response can take longer than 5 seconds. snapd gives
+    # each store request 10 seconds and retries for up to 38 seconds, so let the
+    # request run for longer than that, while still bounding a hang.
+    timeout 60 snap debug api /v2/find?name=test-snapd-appstreamid > response
     # shellcheck disable=SC2002
     cat response | gojq -r ' .result[0]["common-ids"] | sort | join (",")' | \
         MATCH 'io.snapcraft.test-snapd-appstreamid.bar,io.snapcraft.test-snapd-appstreamid.foo'
