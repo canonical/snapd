@@ -110,6 +110,14 @@ dbus (send)
     interface="org.a11y.atspi.Event.Object"
     member="{ChildrenChanged,PropertyChange,StateChanged,TextCaretMoved}"
     peer=(name=org.freedesktop.DBus, label=unconfined),
+# GTK 4 does not go through the ATK bridge, it registers its own accessible
+# objects under the application object path as <app path>/a11y/<uuid>.
+dbus (send)
+    bus=accessibility
+    path="/**/a11y/*"
+    interface="org.a11y.atspi.Event.Object"
+    member="{ChildrenChanged,PropertyChange,StateChanged,TextCaretMoved}"
+    peer=(name=org.freedesktop.DBus, label=unconfined),
 dbus (send)
     bus=accessibility
     path="/org/a11y/atspi/accessible/[0-9]*"
