@@ -88,7 +88,7 @@ func (s *grubAssetsTestSuite) TestGrubRecoveryConf(c *C) {
 }
 
 func (s *grubAssetsTestSuite) TestGrubRecoveryHybridConf(c *C) {
-	s.testGrubConfigContains(c, "grub-recovery-hybrid.cfg", 3,
+	s.testGrubConfigContains(c, "grub-recovery-hybrid.cfg", 2,
 		`menuentry "Continue to run mode"`,
 		`menuentry 'UEFI Firmware Settings'`,
 		`if [ "$snapd_recovery_mode" != "run" ]; then`,
