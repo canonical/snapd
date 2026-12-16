@@ -82,6 +82,8 @@ func (s *HardwareObserveInterfaceSuite) TestUsedSecuritySystems(c *C) {
 	c.Assert(apparmorSpec.SecurityTags(), DeepEquals, []string{"snap.other.app2"})
 	c.Assert(apparmorSpec.SnippetForTag("snap.other.app2"), testutil.Contains, "capability sys_rawio,\n")
 	c.Assert(apparmorSpec.SnippetForTag("snap.other.app2"), testutil.Contains, "network netlink raw,\n")
+	c.Check(apparmorSpec.SnippetForTag("snap.other.app2"), testutil.Contains, "/sys/module/intel_vpu/version r,\n")
+	c.Check(apparmorSpec.SnippetForTag("snap.other.app2"), testutil.Contains, "/sys/kernel/debug/accel/*/fw_version r,\n")
 
 	// connected plugs have a non-nil security snippet for seccomp
 	seccompSpec := seccomp.NewSpecification(s.plug.AppSet())
