@@ -22,7 +22,9 @@ prepare: |
     "$TESTSTOOLS"/snaps-state install-local test-snapd-sh
     # Run once to create and preserve the mount namespace, so that the
     # remaining iterations use the fast path in which the helper can run late.
-    su -l -c "snap run test-snapd-sh.sh -c true" test
+    # A login shell resets the environment, so pass SNAP_REEXEC on explicitly
+    # to keep testing the snap-confine selected by the run's configuration.
+    su -l -c "SNAP_REEXEC=${SNAP_REEXEC:-} snap run test-snapd-sh.sh -c true" test
 
 restore: |
     if [ -f hogs.pid ]; then
@@ -40,7 +42,7 @@ execute: |
     # Without the fix, snap-confine fails here with "cannot confirm that
     # parent process is alive: Operation not permitted".
     for _ in $(seq "$ITERATIONS"); do
-        su -l -c "taskset -c 0 snap run test-snapd-sh.sh -c true" test
+        su -l -c "SNAP_REEXEC=${SNAP_REEXEC:-} taskset -c 0 snap run test-snapd-sh.sh -c true" test
     done
 
     # shellcheck disable=SC2046
