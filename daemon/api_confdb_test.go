@@ -29,23 +29,17 @@ import (
 	"strings"
 	"time"
 
-	"gopkg.in/check.v1"
 	. "gopkg.in/check.v1"
 
 	"github.com/snapcore/snapd/asserts"
-	"github.com/snapcore/snapd/asserts/assertstest"
 	"github.com/snapcore/snapd/client"
 	"github.com/snapcore/snapd/confdb"
 	"github.com/snapcore/snapd/daemon"
 	"github.com/snapcore/snapd/features"
 	"github.com/snapcore/snapd/overlord"
-	"github.com/snapcore/snapd/overlord/assertstate"
-	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/overlord/confdbstate"
 	"github.com/snapcore/snapd/overlord/configstate/config"
-	"github.com/snapcore/snapd/overlord/devicestate"
-	"github.com/snapcore/snapd/overlord/devicestate/devicestatetest"
-	"github.com/snapcore/snapd/overlord/hookstate"
+	"github.com/snapcore/snapd/overlord/devicemgmtstate"
 	"github.com/snapcore/snapd/overlord/state"
 )
 
@@ -801,16 +795,10 @@ type confdbControlSuite struct {
 	apiBaseSuite
 
 	st               *state.State
-	brands           *assertstest.SigningAccounts
-	serial           *asserts.Serial
 	ensureSoonCalled int
 }
 
 var _ = Suite(&confdbControlSuite{})
-
-var (
-	deviceKey, _ = assertstest.GenerateKey(752)
-)
 
 func (s *confdbControlSuite) SetUpTest(c *C) {
 	s.apiBaseSuite.SetUpTest(c)
@@ -819,20 +807,6 @@ func (s *confdbControlSuite) SetUpTest(c *C) {
 	s.st = state.New(nil)
 	o := overlord.MockWithState(s.st)
 	s.d = daemon.NewWithOverlord(o)
-
-	hookMgr, err := hookstate.Manager(s.st, o.TaskRunner())
-	c.Assert(err, check.IsNil)
-
-	deviceMgr, err := devicestate.Manager(s.st, hookMgr, o.TaskRunner(), nil)
-	c.Assert(err, check.IsNil)
-	o.AddManager(deviceMgr)
-
-	assertMgr, err := assertstate.Manager(s.st, o.TaskRunner())
-	c.Assert(err, check.IsNil)
-	o.AddManager(assertMgr)
-
-	storeStack := assertstest.NewStoreStack("can0nical", nil)
-	s.brands = assertstest.NewSigningAccounts(storeStack)
 
 	s.ensureSoonCalled = 0
 	_, restore := daemon.MockEnsureStateSoon(func(st *state.State) {
@@ -850,38 +824,15 @@ func (s *confdbControlSuite) setFeatureFlag(c *C, confName string) {
 	s.st.Unlock()
 }
 
-func (s *confdbControlSuite) prereqs(c *C) {
+func (s *confdbControlSuite) enableFeatureFlags(c *C) {
 	s.setFeatureFlag(c, "experimental.confdb")
 	s.setFeatureFlag(c, "experimental.remote-device-management")
-
-	s.st.Lock()
-	encDevKey, _ := asserts.EncodePublicKey(deviceKey.PublicKey())
-	a, err := s.brands.Signing("can0nical").Sign(asserts.SerialType, map[string]any{
-		"brand-id":            "can0nical",
-		"model":               "generic-classic",
-		"serial":              "serial-serial",
-		"device-key":          string(encDevKey),
-		"device-key-sha3-384": deviceKey.PublicKey().ID(),
-		"timestamp":           time.Now().Format(time.RFC3339),
-	}, nil, "")
-	c.Assert(err, IsNil)
-
-	err = assertstate.Add(s.st, a)
-	c.Assert(err, IsNil)
-	s.serial = a.(*asserts.Serial)
-
-	devicestatetest.SetDevice(s.st, &auth.DeviceState{
-		Brand:  "can0nical",
-		Model:  "generic-classic",
-		Serial: "serial-serial",
-	})
-	s.st.Unlock()
 }
 
-func (s *confdbControlSuite) uploadChanges() []*state.Change {
+func (s *confdbControlSuite) updateChanges() []*state.Change {
 	var chgs []*state.Change
 	for _, chg := range s.st.Changes() {
-		if chg.Kind() == "upload-confdb-control" {
+		if chg.Kind() == "update-confdb-control" {
 			chgs = append(chgs, chg)
 		}
 	}
@@ -909,138 +860,97 @@ func (s *confdbControlSuite) TestConfdbControlFlagNotEnabled(c *C) {
 	c.Check(rspe.Message, Equals, `feature flag "remote-device-management" is disabled: set 'experimental.remote-device-management' to true`)
 }
 
-func (s *confdbControlSuite) TestConfdbControlActionNoSerial(c *C) {
-	s.setFeatureFlag(c, "experimental.confdb")
-	s.setFeatureFlag(c, "experimental.remote-device-management")
-
-	req, err := http.NewRequest("POST", "/v2/confdb", nil)
-	c.Assert(err, IsNil)
-
-	rspe := s.errorReq(c, req, nil, actionIsExpected)
-	c.Check(rspe.Status, Equals, 500)
-	c.Check(rspe.Message, Equals, "device has no identity yet")
-}
-
 func (s *confdbControlSuite) TestConfdbControlActionOK(c *C) {
-	s.prereqs(c)
-	jane := map[string]any{
-		"operators":       []any{"jane"},
-		"authentications": []any{"store"},
-		"views":           []any{"account/confdb/view"},
-	}
-	restore := daemon.MockDeviceStateSignConfdbControl(func(m *devicestate.DeviceManager, groups []any, revision int) (*asserts.ConfdbControl, error) {
-		a, err := asserts.SignWithoutAuthority(asserts.ConfdbControlType, map[string]any{
-			"brand-id": "can0nical",
-			"model":    "generic-classic",
-			"serial":   "serial-serial",
-			"groups":   []any{jane},
-		}, nil, deviceKey)
-		c.Assert(err, IsNil)
-		return a.(*asserts.ConfdbControl), nil
-	})
-	defer restore()
-
-	body := `{"action": "delegate", "operator-id": "jane", "authentications": ["store"], "views": ["account/confdb/view"]}`
-	req, err := http.NewRequest("POST", "/v2/confdb", bytes.NewBufferString(body))
-	c.Assert(err, IsNil)
-	s.asUserAuth(c, req)
-
-	rsp := s.asyncReq(c, req, nil, actionIsExpected)
-	c.Assert(rsp.Status, Equals, 202)
-	c.Check(rsp.Result, IsNil)
-
-	s.st.Lock()
-	a, err := assertstate.DB(s.st).Find(
-		asserts.ConfdbControlType,
-		map[string]string{"brand-id": "can0nical", "model": "generic-classic", "serial": "serial-serial"},
-	)
-	c.Assert(err, IsNil)
-	cc := a.(*asserts.ConfdbControl)
-	ctrl := cc.Control()
-	c.Check(ctrl.Groups(), DeepEquals, []any{jane})
-
-	chgs := s.uploadChanges()
-	c.Assert(chgs, HasLen, 1)
-	c.Check(rsp.Change, Equals, chgs[0].ID())
-	tasks := chgs[0].Tasks()
-	c.Assert(tasks, HasLen, 1)
-	c.Check(tasks[0].Kind(), Equals, "upload-confdb-control")
-	c.Check(tasks[0].Status(), Equals, state.DoStatus)
-	c.Check(s.ensureSoonCalled, Equals, 1)
-	s.st.Unlock()
-}
-
-func (s *confdbControlSuite) TestConfdbControlActionSigningErr(c *C) {
-	s.prereqs(c)
-
-	body := `{"action": "delegate", "operator-id": "jane", "authentications": ["store"], "views": ["account/confdb/view"]}`
-	req, err := http.NewRequest("POST", "/v2/confdb", bytes.NewBufferString(body))
-	c.Assert(err, IsNil)
-	s.asUserAuth(c, req)
-
-	rspe := s.errorReq(c, req, nil, actionIsExpected)
-	c.Check(rspe.Status, Equals, 500)
-	c.Check(rspe.Message, Equals, "cannot sign confdb-control without device key")
-
-	s.st.Lock()
-	defer s.st.Unlock()
-	c.Check(s.uploadChanges(), HasLen, 0)
-	c.Check(s.ensureSoonCalled, Equals, 0)
-}
-
-func (s *confdbControlSuite) TestConfdbControlActionAckErr(c *C) {
-	s.prereqs(c)
-	restore := daemon.MockDeviceStateSignConfdbControl(func(m *devicestate.DeviceManager, groups []any, revision int) (*asserts.ConfdbControl, error) {
-		a := assertstest.FakeAssertion(
-			map[string]any{
-				"type":     "confdb-control",
-				"brand-id": "can0nical",
-				"model":    "generic-classic",
-				"serial":   "serial-serial",
-				"groups":   []any{},
+	tcs := []struct {
+		body     string
+		expected devicemgmtstate.ConfdbControlAction
+	}{
+		{
+			body: `{"action": "delegate", "operator-id": "jane", "authentications": ["store"], "views": ["account/confdb/view"]}`,
+			expected: devicemgmtstate.ConfdbControlAction{
+				Action:          "delegate",
+				OperatorID:      "jane",
+				Authentications: []string{"store"},
+				Views:           []string{"account/confdb/view"},
 			},
-		)
-		return a.(*asserts.ConfdbControl), nil
-	})
-	defer restore()
+		},
+		{
+			body: `{"action": "undelegate", "operator-id": "jane"}`,
+			expected: devicemgmtstate.ConfdbControlAction{
+				Action:     "undelegate",
+				OperatorID: "jane",
+			},
+		},
+	}
+
+	for i, tc := range tcs {
+		if i > 0 {
+			s.TearDownTest(c)
+			s.SetUpTest(c)
+		}
+		s.enableFeatureFlags(c)
+
+		req, err := http.NewRequest("POST", "/v2/confdb", bytes.NewBufferString(tc.body))
+		c.Assert(err, IsNil)
+		s.asUserAuth(c, req)
+
+		rsp := s.asyncReq(c, req, nil, actionIsExpected)
+		c.Assert(rsp.Status, Equals, 202)
+		c.Check(rsp.Result, IsNil)
+
+		s.st.Lock()
+		chgs := s.updateChanges()
+		c.Assert(chgs, HasLen, 1)
+		c.Check(rsp.Change, Equals, chgs[0].ID())
+
+		tasks := chgs[0].Tasks()
+		c.Assert(tasks, HasLen, 2)
+		c.Check(tasks[0].Kind(), Equals, "update-confdb-control")
+		c.Check(tasks[0].Status(), Equals, state.DoStatus)
+		var action devicemgmtstate.ConfdbControlAction
+		c.Assert(tasks[0].Get("confdb-control-action", &action), IsNil)
+		c.Check(action, DeepEquals, tc.expected)
+
+		c.Check(tasks[1].Kind(), Equals, "upload-confdb-control")
+		c.Check(tasks[1].Status(), Equals, state.DoStatus)
+		c.Check(tasks[1].WaitTasks(), DeepEquals, []*state.Task{tasks[0]})
+
+		c.Check(s.ensureSoonCalled, Equals, 1)
+		s.st.Unlock()
+	}
+}
+
+func (s *confdbControlSuite) TestConfdbControlActionConflict(c *C) {
+	s.enableFeatureFlags(c)
 
 	s.st.Lock()
-	jane := map[string]any{
-		"operators":       []any{"jane"},
-		"authentications": []any{"store"},
-		"views":           []any{"account/confdb/view"},
-	}
-	a, err := asserts.SignWithoutAuthority(asserts.ConfdbControlType, map[string]any{
-		"brand-id": "can0nical",
-		"model":    "generic-classic",
-		"serial":   "serial-serial",
-		"groups":   []any{jane},
-	}, nil, deviceKey)
+	_, err := devicemgmtstate.UpdateConfdbControl(s.st, devicemgmtstate.ConfdbControlAction{
+		Action:          "delegate",
+		OperatorID:      "jane",
+		Authentications: []string{"store"},
+		Views:           []string{"account/confdb/view"},
+	})
 	c.Assert(err, IsNil)
-	assertstate.Add(s.st, a)
 	s.st.Unlock()
 
-	body := `{"action": "undelegate", "operator-id": "jane", "authentications": ["store"]}`
+	body := `{"action": "undelegate", "operator-id": "jane"}`
 	req, err := http.NewRequest("POST", "/v2/confdb", bytes.NewBufferString(body))
 	c.Assert(err, IsNil)
 	s.asUserAuth(c, req)
 
 	rspe := s.errorReq(c, req, nil, actionIsExpected)
-	c.Check(rspe.Status, Equals, 500)
-	c.Check(
-		rspe.Message,
-		Equals,
-		`cannot check no-authority assertion type "confdb-control": confdb-control's signing key doesn't match the device key`,
-	)
+	c.Check(rspe.Status, Equals, 409)
+	c.Check(rspe.Kind, Equals, client.ErrorKindSnapChangeConflict)
+	c.Check(rspe.Message, Equals, "confdb-control assertion update already in progress")
 
 	s.st.Lock()
 	defer s.st.Unlock()
-	c.Check(s.uploadChanges(), HasLen, 0)
+	c.Check(s.updateChanges(), HasLen, 1)
 	c.Check(s.ensureSoonCalled, Equals, 0)
 }
 
 func (s *confdbControlSuite) TestConfdbControlActionInvalidRequest(c *C) {
-	s.prereqs(c)
+	s.enableFeatureFlags(c)
 
 	type testcase struct {
 		body   string
@@ -1056,8 +966,16 @@ func (s *confdbControlSuite) TestConfdbControlActionInvalidRequest(c *C) {
 			errMsg: `unknown action "unknown"`,
 		},
 		{
+			body:   `{"action": "delegate", "operator-id": "@bad", "authentications": ["store"], "views": ["aa/bb/cc"]}`,
+			errMsg: "cannot delegate: invalid operator ID: @bad",
+		},
+		{
 			body:   `{"action": "delegate", "operator-id": "jane", "authentications": ["unknown"]}`,
 			errMsg: "cannot delegate: invalid authentication method: unknown",
+		},
+		{
+			body:   `{"action": "undelegate", "operator-id": "jane", "views": ["invalid"]}`,
+			errMsg: `cannot undelegate: view "invalid" must be in the format account/confdb/view`,
 		},
 	}
 
@@ -1071,7 +989,7 @@ func (s *confdbControlSuite) TestConfdbControlActionInvalidRequest(c *C) {
 		c.Check(rspe.Message, Equals, tc.errMsg)
 
 		s.st.Lock()
-		c.Check(s.uploadChanges(), HasLen, 0)
+		c.Check(s.updateChanges(), HasLen, 0)
 		c.Check(s.ensureSoonCalled, Equals, 0)
 		s.st.Unlock()
 	}

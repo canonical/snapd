@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/snapcore/snapd/asserts"
+	"github.com/snapcore/snapd/confdb"
 	"github.com/snapcore/snapd/features"
 	"github.com/snapcore/snapd/logger"
 	"github.com/snapcore/snapd/overlord/assertstate"
@@ -53,6 +54,7 @@ const (
 	defaultExchangeLimit    = 10
 	defaultExchangeInterval = 6 * time.Hour
 
+	updateConfdbControlTaskKind = "update-confdb-control"
 	uploadConfdbControlTaskKind = "upload-confdb-control"
 )
 
@@ -67,13 +69,14 @@ var (
 	taskMaxRetryAttempts = 15
 
 	deviceMgmtExchangeChangeKind  = swfeats.RegisterChangeKind("device-management-exchange")
-	uploadConfdbControlChangeKind = swfeats.RegisterChangeKind("upload-confdb-control")
+	updateConfdbControlChangeKind = swfeats.RegisterChangeKind("update-confdb-control")
 )
 
-// deviceBackend provides device identity and response message signing.
+// deviceBackend provides device identity and assertion signing.
 type deviceBackend interface {
 	Serial() (*asserts.Serial, error)
 	ConfdbControl() (*asserts.ConfdbControl, error)
+	SignConfdbControl(groups []any, revision int) (*asserts.ConfdbControl, error)
 	SignResponseMessage(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error)
 }
 
@@ -345,6 +348,7 @@ func Manager(state *state.State, runner *state.TaskRunner, backend deviceBackend
 	runner.AddHandler("apply-mgmt-message", m.doApplyMessage, nil)
 	runner.AddHandler("queue-mgmt-response", m.doQueueResponse, nil)
 
+	runner.AddHandler(updateConfdbControlTaskKind, m.doUpdateConfdbControl, nil)
 	runner.AddHandler(uploadConfdbControlTaskKind, m.doUploadConfdbControl, nil)
 	runner.AddBlocked(uploadConfdbControlBlocked)
 
@@ -1128,27 +1132,116 @@ func findChangeByMgmtMessageKey(st *state.State, msgKey string) *state.Change {
 	return nil
 }
 
-// RequestConfdbControlUpload requests an upload of the latest confdb-control
-// assertion and returns the change that will perform it.
-func RequestConfdbControlUpload(st *state.State) *state.Change {
+// ConfdbControlAction describes a delegation or undelegation change to the
+// device's confdb-control assertion.
+type ConfdbControlAction struct {
+	Action          string   `json:"action"`
+	OperatorID      string   `json:"operator-id"`
+	Authentications []string `json:"authentications"`
+	Views           []string `json:"views"`
+}
+
+func checkConfdbControlUpdateConflict(st *state.State) error {
 	for _, chg := range st.Changes() {
-		if chg.Kind() != uploadConfdbControlChangeKind || chg.Status().Ready() {
+		if chg.Kind() != updateConfdbControlChangeKind || chg.IsReady() {
 			continue
 		}
 
 		for _, t := range chg.Tasks() {
-			if t.Status() == state.DoStatus {
-				return chg
+			if t.Kind() == updateConfdbControlTaskKind && !t.Status().Ready() {
+				return &snapstate.ChangeConflictError{
+					ChangeKind: chg.Kind(),
+					Message:    "confdb-control assertion update already in progress",
+				}
 			}
 		}
 	}
 
-	chg := st.NewChange(uploadConfdbControlChangeKind, "Upload confdb-control assertion to the Store")
-	chg.AddTask(st.NewTask(uploadConfdbControlTaskKind, "Upload confdb-control assertion"))
-	return chg
+	return nil
 }
 
-// doUploadConfdbControl uploads the latest confdb-control assertion.
+// UpdateConfdbControl creates a change to update the device's confdb-control
+// assertion and upload it to the Store. It returns a *snapstate.ChangeConflictError
+// if another confdb-control update task is already in progress.
+func UpdateConfdbControl(st *state.State, action ConfdbControlAction) (*state.Change, error) {
+	err := checkConfdbControlUpdateConflict(st)
+	if err != nil {
+		return nil, err
+	}
+
+	summary := fmt.Sprintf("Delegate confdb views to %s", action.OperatorID)
+	if action.Action == "undelegate" {
+		summary = fmt.Sprintf("Undelegate confdb views from %s", action.OperatorID)
+	}
+
+	chg := st.NewChange(updateConfdbControlChangeKind, summary)
+
+	updateTask := st.NewTask(updateConfdbControlTaskKind, "Update confdb-control assertion")
+	updateTask.Set("confdb-control-action", action)
+	chg.AddTask(updateTask)
+
+	uploadTask := st.NewTask(uploadConfdbControlTaskKind, "Upload confdb-control assertion")
+	uploadTask.WaitFor(updateTask)
+	chg.AddTask(uploadTask)
+
+	return chg, nil
+}
+
+// doUpdateConfdbControl applies a delegation or undelegation action, signs the
+// next confdb-control revision, and adds it to the assertion database.
+func (m *DeviceMgmtManager) doUpdateConfdbControl(t *state.Task, _ *tomb.Tomb) error {
+	m.state.Lock()
+	defer m.state.Unlock()
+
+	var action ConfdbControlAction
+	if err := t.Get("confdb-control-action", &action); err != nil {
+		return err
+	}
+
+	if _, err := m.device.Serial(); err != nil {
+		if errors.Is(err, state.ErrNoState) {
+			return errors.New("device has no identity yet")
+		}
+		return err
+	}
+
+	cc, err := m.device.ConfdbControl()
+	if err != nil && !errors.Is(err, state.ErrNoState) {
+		return err
+	}
+
+	var ctrl confdb.Control
+	var revision int
+	if cc != nil {
+		ctrl = cc.Control()
+		revision = cc.Revision() + 1
+	}
+
+	switch action.Action {
+	case "delegate":
+		err := ctrl.Delegate(action.OperatorID, action.Views, action.Authentications)
+		if err != nil {
+			return fmt.Errorf("cannot delegate: %w", err)
+		}
+	case "undelegate":
+		err := ctrl.Undelegate(action.OperatorID, action.Views, action.Authentications)
+		if err != nil {
+			return fmt.Errorf("cannot undelegate: %w", err)
+		}
+	default:
+		return fmt.Errorf("unknown action %q", action.Action)
+	}
+
+	cc, err = m.device.SignConfdbControl(ctrl.Groups(), revision)
+	if err != nil {
+		return err
+	}
+
+	return assertstate.Add(m.state, cc)
+}
+
+// doUploadConfdbControl uploads the device's latest confdb-control and serial
+// assertions to the Store.
 func (m *DeviceMgmtManager) doUploadConfdbControl(t *state.Task, tomb *tomb.Tomb) error {
 	m.state.Lock()
 	defer m.state.Unlock()
@@ -1188,7 +1281,8 @@ func (m *DeviceMgmtManager) doUploadConfdbControl(t *state.Task, tomb *tomb.Tomb
 	return err
 }
 
-// uploadConfdbControlBlocked keeps upload tasks from running concurrently.
+// uploadConfdbControlBlocked keeps upload tasks from running concurrently so
+// an older confdb-control revision cannot overwrite a newer one at the Store.
 func uploadConfdbControlBlocked(t *state.Task, running []*state.Task) bool {
 	if t.Kind() != uploadConfdbControlTaskKind {
 		return false
