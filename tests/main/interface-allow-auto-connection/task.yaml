@@ -13,6 +13,12 @@ environment:
   VARIANT/false: false
   VARIANT/true: true
   VARIANT/verified: verified
+  # Installing gnome-calculator pulls in gnome-46-2404, mesa-2404 and
+  # gtk-common-themes, over 1 GiB of downloads. snapd writes them through the
+  # page cache. The dirty pages are charged to snapd.service and fill its
+  # 200M limit while snapd itself uses ~20M. When writeback falls behind, the
+  # kernel OOM-kills snapd.
+  SNAPD_NO_MEMORY_LIMIT: 1
 
 restore: |
     snap set system interface.x11.allow-auto-connection=true
