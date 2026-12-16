@@ -57,7 +57,12 @@ execute: |
     # is exactly as it needs to be. The snap-confine program has just
     # constructed it according to the desired description.
     compare_requested_and_actual_fstab "$PLUG_SNAP"
-    snapd.tool exec snap-update-ns "$PLUG_SNAP"
+    # An unchanged namespace must not freeze or thaw snap processes. Check a
+    # positive debug message too, so missing debug output cannot hide a failure.
+    SNAPD_DEBUG=1 snapd.tool exec snap-update-ns "$PLUG_SNAP" 2>snap-update-ns.log
+    MATCH "locking mount namespace of snap \"$PLUG_SNAP\"" < snap-update-ns.log
+    NOMATCH "freezing processes of snap" < snap-update-ns.log
+    NOMATCH "thawing processes of snap" < snap-update-ns.log
     compare_requested_and_actual_fstab "$PLUG_SNAP"
 
     # Connect the plug to the slot.
