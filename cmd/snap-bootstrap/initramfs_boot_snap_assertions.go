@@ -89,7 +89,7 @@ func (mst *initramfsMountsState) runBootSnapIntegrity(model *asserts.Model, labe
 		return params, nil
 	}
 
-	installed, err := openBootSnapAssertions(root)
+	installed, err := openInstalledSnapAssertions(root)
 	if err != nil {
 		return nil, err
 	}
@@ -103,13 +103,20 @@ func (mst *initramfsMountsState) runBootSnapIntegrity(model *asserts.Model, labe
 	return params, nil
 }
 
-type bootSnapAssertions struct {
+type installedSnapAssertions struct {
 	source   asserts.RODatabase
 	verified asserts.RODatabase
 	fetcher  asserts.Fetcher
 }
 
-func openBootSnapAssertions(root string) (*bootSnapAssertions, error) {
+// openInstalledSnapAssertions opens the assertion database on ubuntu-data
+// to verify the integrity data of the installed base and gadget snaps
+// selected for boot. The root argument must point to the writable system
+// root (the system-data directory on ubuntu-data).
+//
+// Assertions read from disk are treated as untrusted until verified
+// against trusted assertions.
+func openInstalledSnapAssertions(root string) (*installedSnapAssertions, error) {
 	bs, err := asserts.OpenReadOnlyFSBackstore(filepath.Join(dirs.SnapdStateDir(root), "assertions"))
 	if err != nil {
 		return nil, err
@@ -138,13 +145,17 @@ func openBootSnapAssertions(root string) (*bootSnapAssertions, error) {
 		return ref.Resolve(source.Find)
 	}
 	f := asserts.NewFetcher(trustedDB, retrieve, trustedDB.Add)
-	return &bootSnapAssertions{source: source, verified: trustedDB, fetcher: f}, nil
+	return &installedSnapAssertions{source: source, verified: trustedDB, fetcher: f}, nil
 }
 
+// integrityFor returns the integrity parameters for the given snap from
+// its verified snap-revision assertion, or nil if the assertion contains
+// no integrity data.
+//
 // During a remodel the selected essential snaps can belong to different
-// models. Snapd checks device scope at admission; here we authenticate the
-// integrity data for each selected filename independently.
-func (a *bootSnapAssertions) integrityFor(pi snap.PlaceInfo) (*integrity.IntegrityDataParams, error) {
+// models. Snapd checks device scope at admission, so here we authenticate
+// the integrity data for each selected filename independently.
+func (a *installedSnapAssertions) integrityFor(pi snap.PlaceInfo) (*integrity.IntegrityDataParams, error) {
 	rev := pi.SnapRevision()
 	if !rev.Store() {
 		return nil, fmt.Errorf("expected an asserted revision")
