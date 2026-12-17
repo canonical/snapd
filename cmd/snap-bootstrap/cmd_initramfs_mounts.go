@@ -60,10 +60,12 @@ import (
 	"github.com/snapcore/snapd/seed"
 	"github.com/snapcore/snapd/snap"
 	"github.com/snapcore/snapd/snap/integrity"
+	"github.com/snapcore/snapd/snap/integrity/dmverity"
 	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/snap/snapdir"
 	"github.com/snapcore/snapd/snap/snapfile"
 	"github.com/snapcore/snapd/snap/squashfs"
+	"github.com/snapcore/snapd/strutil"
 	"github.com/snapcore/snapd/sysconfig"
 	"github.com/snapcore/snapd/timings"
 )
@@ -122,6 +124,7 @@ var (
 	bootEnsureNextBootToRunMode      = boot.EnsureNextBootToRunMode
 	installBuildInstallObserver      = install.BuildInstallObserver
 	integrityLookupDataAndCrossCheck = integrity.LookupDataAndCrossCheck
+	dmverityEnabledForTesting        = dmverity.EnabledForTesting
 	secbootNewActivateContext        = secboot.NewActivateContext
 )
 
@@ -1774,14 +1777,14 @@ func createSysrootMount() bool {
 	return isCore24plus == "1" || isCore24plus == "true"
 }
 
-func getVerityOptions(snapPath string, idp *integrity.IntegrityDataParams) (*dmVerityOptions, error) {
-	hashDevice, err := integrityLookupDataAndCrossCheck(snapPath, idp)
-
-	if err != nil && err == integrity.ErrIntegrityDataParamsNotFound {
+// bootSnapIntegrityOptions returns nil when the snap should be mounted normally.
+// For an eligible snap with integrity parameters, sidecar errors are fatal.
+func bootSnapIntegrityOptions(model *asserts.Model, typ snap.Type, snapPath string, idp *integrity.IntegrityDataParams) (*dmVerityOptions, error) {
+	if idp == nil || model.Classic() || !dmverityEnabledForTesting() || !strutil.ListContains(bootSnapIntegrityTypes, typ) {
 		// TODO: throw error instead if integrity data are required by policy
 		return nil, nil
 	}
-
+	hashDevice, err := integrityLookupDataAndCrossCheck(snapPath, idp)
 	if err != nil {
 		return nil, fmt.Errorf("cannot generate mount for snap %s: %w", snapPath, err)
 	}
@@ -1869,12 +1872,7 @@ func generateMountsCommonInstallRecoverStart(mst *initramfsMountsState) (model *
 	for _, essentialSnap := range essSnaps {
 		systemSnaps[essentialSnap.EssentialType] = essentialSnap
 
-		// TODO: retrieve dm-verity options with
-		// getVerityOptions(essentialSnap.Path, essentialSnap.IntegrityDataParams)
-		// when it is finally enabled. For the moment, do not set IntegrityDataParams.
-		// After the change, re-enable tests with skip reason:
-		//     "skip until dm-verity for bases is re-enabled".
-		verityOptions, err := getVerityOptions(essentialSnap.Path, nil)
+		integrityOpts, err := bootSnapIntegrityOptions(model, essentialSnap.EssentialType, essentialSnap.Path, essentialSnap.IntegrityDataParams)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -1886,9 +1884,12 @@ func generateMountsCommonInstallRecoverStart(mst *initramfsMountsState) (model *
 			// unit is not used as it tries to be restarted after the
 			// switch root, and fails.
 			what := essentialSnap.Path
-			if err := writeSysrootMountUnit(what, "squashfs", verityOptions); err != nil {
+			if err := writeSysrootMountUnit(what, "squashfs", integrityOpts); err != nil {
 				return nil, nil, nil, fmt.Errorf(
 					"cannot write sysroot.mount (what: %s): %v", what, err)
+			}
+			if err := writeIntegrityRevisionMountDropIn(essentialSnap.PlaceInfo(), integrityOpts); err != nil {
+				return nil, nil, nil, err
 			}
 			// Do a daemon reload so systemd knows about the new sysroot mount unit
 			// (populate-writable.service depends on sysroot.mount, we need to make
@@ -1908,16 +1909,12 @@ func generateMountsCommonInstallRecoverStart(mst *initramfsMountsState) (model *
 			if model.Classic() && model.KernelSnap() != nil {
 				// Mount ephemerally for recover mode to gain access to /etc data
 				dir := snapTypeToMountDir[essentialSnap.EssentialType]
+				// TODO: Support mounting with integrity options for classic.
 				mountOptions := &systemdMountOptions{
 					Ephemeral: true,
 					ReadOnly:  true,
 					Private:   true,
 				}
-				if verityOptions != nil {
-					mountOptions.FsOpts = verityOptions
-
-				}
-
 				if err := doSystemdMount(essentialSnap.Path,
 					filepath.Join(boot.InitramfsRunMntDir, dir),
 					mountOptions,
@@ -1933,17 +1930,16 @@ func generateMountsCommonInstallRecoverStart(mst *initramfsMountsState) (model *
 			dir := snapTypeToMountDir[essentialSnap.EssentialType]
 			// TODO:UC20: we need to cross-check the kernel path
 			// with snapd_recovery_kernel used by grub
-			mountOptions := systemdMountOptions{
-				ReadOnly: true,
-				Private:  true,
+			mountOptions := *mountReadOnlyOptions
+			if integrityOpts != nil {
+				mountOptions.FsOpts = integrityOpts
 			}
-			if verityOptions != nil {
-				mountOptions.FsOpts = verityOptions
-			}
-
 			if err := doSystemdMount(essentialSnap.Path,
 				filepath.Join(boot.InitramfsRunMntDir, dir),
 				&mountOptions); err != nil {
+				return nil, nil, nil, err
+			}
+			if err := writeIntegrityRevisionMountDropIn(essentialSnap.PlaceInfo(), integrityOpts); err != nil {
 				return nil, nil, nil, err
 			}
 		}
@@ -2387,6 +2383,10 @@ func generateMountsModeRun(mst *initramfsMountsState) error {
 	if err != nil {
 		return err
 	}
+	params, err := mst.runBootSnapIntegrity(model, modeEnv.RecoverySystem, rootfsDir, mounts)
+	if err != nil {
+		return err
+	}
 
 	// TODO:UC20: with grade > dangerous, verify the kernel snap hash against
 	//            what we booted using the tpm log, this may need to be passed
@@ -2413,10 +2413,15 @@ func generateMountsModeRun(mst *initramfsMountsState) error {
 			basePlaceInfo := mounts[snap.TypeBase]
 			what := filepath.Join(dirs.SnapBlobDirUnder(rootfsDir), basePlaceInfo.Filename())
 
-			// TODO: verity data for the mount should be passed here instead of nil
-			// once support for verity data in run mode is added
-			if err := writeSysrootMountUnit(what, "squashfs", nil); err != nil {
+			integrityOpts, err := bootSnapIntegrityOptions(model, snap.TypeBase, what, params[snap.TypeBase])
+			if err != nil {
+				return err
+			}
+			if err := writeSysrootMountUnit(what, "squashfs", integrityOpts); err != nil {
 				return fmt.Errorf("cannot write sysroot.mount (what: %s): %v", what, err)
+			}
+			if err := writeIntegrityRevisionMountDropIn(basePlaceInfo, integrityOpts); err != nil {
+				return err
 			}
 		}
 	}
@@ -2442,7 +2447,18 @@ func generateMountsModeRun(mst *initramfsMountsState) error {
 		dir := snapTypeToMountDir[typ]
 		snapPath := filepath.Join(dirs.SnapBlobDirUnder(rootfsDir), sn.Filename())
 		snapMntPt := filepath.Join(boot.InitramfsRunMntDir, dir)
-		if err := doSystemdMount(snapPath, snapMntPt, mountReadOnlyOptions); err != nil {
+		integrityOpts, err := bootSnapIntegrityOptions(model, typ, snapPath, params[typ])
+		if err != nil {
+			return err
+		}
+		mountOpts := *mountReadOnlyOptions
+		if integrityOpts != nil {
+			mountOpts.FsOpts = integrityOpts
+		}
+		if err := doSystemdMount(snapPath, snapMntPt, &mountOpts); err != nil {
+			return err
+		}
+		if err := writeIntegrityRevisionMountDropIn(sn, integrityOpts); err != nil {
 			return err
 		}
 		// On 24+ kernels, create /lib/{firmware,modules} mounts if

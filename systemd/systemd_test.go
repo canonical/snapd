@@ -1151,6 +1151,11 @@ func (s *SystemdTestSuite) TestTime(c *C) {
 	c.Check(t.String(), Equals, "1970-01-01 00:00:00.000042 +0000 UTC")
 }
 
+func (s *SystemdTestSuite) TestMountUnitName(c *C) {
+	c.Check(MountUnitName("/snap/hello-world/42"), Equals, `snap-hello\x2dworld-42.mount`)
+	c.Check(MountUnitName("/"), Equals, "-.mount")
+}
+
 func (s *SystemdTestSuite) TestMountUnitPath(c *C) {
 	c.Assert(MountUnitPath("/apps/hello/1.1"), Equals, filepath.Join(dirs.SnapServicesDir, "apps-hello-1.1.mount"))
 }

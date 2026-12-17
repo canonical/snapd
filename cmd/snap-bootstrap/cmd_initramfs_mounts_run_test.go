@@ -289,7 +289,7 @@ func (s *initramfsMountsSuite) TestInitramfsMountsRunModeTimeMovesForwardHappy(c
 	}
 }
 
-func (s *initramfsMountsSuite) testInitramfsMountsRunModeNoSaveUnencrypted(c *C) error {
+func (s *initramfsMountsSuite) testInitramfsMountsRunModeNoSaveUnencrypted(c *C, withIntegrity bool) error {
 	s.mockProcCmdlineContent(c, "snapd_recovery_mode=run")
 	s.mockBlkidDiskFull("gpt", 1, []mockedPart{
 		{"ubuntu-seed", "ubuntu-seed-partuuid"},
@@ -297,12 +297,26 @@ func (s *initramfsMountsSuite) testInitramfsMountsRunModeNoSaveUnencrypted(c *C)
 		{"ubuntu-data", "ubuntu-data-partuuid"},
 	})
 
+	var integrityData *asserts.IntegrityData
+	if withIntegrity {
+		integrityData = s.mockBootSnapIntegrity(c)
+	}
+
+	c.Assert(os.WriteFile(filepath.Join(boot.InitramfsUbuntuBootDir, "device/model"), asserts.Encode(s.model), 0644), IsNil)
+	s.installBootAssertions(c, filepath.Join(boot.InitramfsDataDir, "system-data"))
+
+	base := s.makeRunSnapSystemdMount(snap.TypeBase, s.core20)
+	gadget := s.makeRunSnapSystemdMount(snap.TypeGadget, s.gadget)
+	if withIntegrity {
+		base = base.addIntegrityData(integrityData)
+		gadget = gadget.addIntegrityData(integrityData)
+	}
 	restore := s.mockSystemdMountSequence(c, []systemdMount{
 		s.nodeMount("ubuntu-boot", "run"),
 		s.nodeMount("ubuntu-seed", "run"),
 		s.nodeMount("ubuntu-data", "run"),
-		s.makeRunSnapSystemdMount(snap.TypeBase, s.core20),
-		s.makeRunSnapSystemdMount(snap.TypeGadget, s.gadget),
+		base,
+		gadget,
 		s.makeRunSnapSystemdMount(snap.TypeKernel, s.kernel),
 	}, nil)
 	defer restore()
@@ -329,6 +343,13 @@ func (s *initramfsMountsSuite) testInitramfsMountsRunModeNoSaveUnencrypted(c *C)
 	c.Assert(err, IsNil)
 
 	_, err = main.Parser().ParseArgs([]string{"initramfs-mounts"})
+
+	if withIntegrity {
+		checkBootSnapMountOverrides(c, integrityData.Digest)
+	} else {
+		checkNoBootSnapMountOverrides(c)
+	}
+
 	return err
 }
 
@@ -340,7 +361,8 @@ func (s *initramfsMountsSuite) TestInitramfsMountsRunModeNoSaveUnencryptedHappy(
 		return nil
 	})()
 
-	err := s.testInitramfsMountsRunModeNoSaveUnencrypted(c)
+	const withIntegrity = false
+	err := s.testInitramfsMountsRunModeNoSaveUnencrypted(c, withIntegrity)
 	c.Assert(err, IsNil)
 
 	c.Check(sealedKeysLocked, Equals, true)
@@ -352,8 +374,15 @@ func (s *initramfsMountsSuite) TestInitramfsMountsRunModeNoSaveUnencryptedKeyLoc
 		return fmt.Errorf("blocking keys failed")
 	})()
 
-	err := s.testInitramfsMountsRunModeNoSaveUnencrypted(c)
+	const withIntegrity = false
+	err := s.testInitramfsMountsRunModeNoSaveUnencrypted(c, withIntegrity)
 	c.Assert(err, ErrorMatches, "error locking access to sealed keys: blocking keys failed")
+}
+
+func (s *initramfsMountsSuite) TestInitramfsMountsRunModeNoSaveUnencryptedWithIntegrity(c *C) {
+	const withIntegrity = true
+	err := s.testInitramfsMountsRunModeNoSaveUnencrypted(c, withIntegrity)
+	c.Assert(err, IsNil)
 }
 
 func (s *initramfsMountsSuite) TestInitramfsMountsRunModeHappyNoSaveRealSystemdMount(c *C) {

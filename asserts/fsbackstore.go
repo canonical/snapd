@@ -38,8 +38,23 @@ const (
 )
 
 type filesystemBackstore struct {
-	top string
-	mu  sync.RWMutex
+	top      string
+	readOnly bool
+	mu       sync.RWMutex
+}
+
+// OpenReadOnlyFSBackstore opens an existing backstore for lookup only. Unlike
+// OpenFSBackstore it does not initialize missing storage during early boot.
+func OpenReadOnlyFSBackstore(path string) (Backstore, error) {
+	top := filepath.Join(path, assertionsRoot)
+	fi, err := os.Stat(top)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.IsDir() {
+		return nil, fmt.Errorf("not an assertion store directory: %s", top)
+	}
+	return &filesystemBackstore{top: top, readOnly: true}, nil
 }
 
 // OpenFSBackstore opens a filesystem backed assertions backstore under path.
@@ -155,6 +170,9 @@ func (fsbs *filesystemBackstore) currentAssertion(assertType *AssertionType, pri
 }
 
 func (fsbs *filesystemBackstore) Put(assertType *AssertionType, assert Assertion) error {
+	if fsbs.readOnly {
+		return errors.New("cannot write to read-only assertion store")
+	}
 	fsbs.mu.Lock()
 	defer fsbs.mu.Unlock()
 

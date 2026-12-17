@@ -37,7 +37,11 @@ import (
 	"github.com/snapcore/snapd/testutil"
 )
 
-func (s *initramfsMountsSuite) TestInitramfsMountsFactoryResetModeHappyEncrypted(c *C) {
+func (s *initramfsMountsSuite) testInitramfsMountsFactoryResetModeHappyEncrypted(c *C, withIntegity bool) {
+	var integrityData *asserts.IntegrityData
+	if withIntegity {
+		integrityData = s.mockBootSnapIntegrity(c)
+	}
 	s.mockProcCmdlineContent(c, "snapd_recovery_mode=factory-reset snapd_recovery_system="+s.sysLabel)
 
 	restore := main.MockPartitionUUIDForBootedKernelDisk("")
@@ -100,11 +104,17 @@ func (s *initramfsMountsSuite) TestInitramfsMountsFactoryResetModeHappyEncrypted
 	})
 	defer restore()
 
+	base := s.makeSeedSnapSystemdMount(snap.TypeBase)
+	gadget := s.makeSeedSnapSystemdMount(snap.TypeGadget)
+	if withIntegity {
+		base = base.addIntegrityData(integrityData)
+		gadget = gadget.addIntegrityData(integrityData)
+	}
 	restore = s.mockSystemdMountSequence(c, []systemdMount{
 		s.nodeMount("ubuntu-seed", "recover"),
 		s.makeSeedSnapSystemdMount(snap.TypeKernel),
-		s.makeSeedSnapSystemdMount(snap.TypeBase),
-		s.makeSeedSnapSystemdMount(snap.TypeGadget),
+		base,
+		gadget,
 		{
 			"tmpfs",
 			boot.InitramfsDataDir,
@@ -159,6 +169,21 @@ grade=signed
 	c.Assert(filepath.Join(dirs.SnapBootstrapRunDir, fmt.Sprintf("%s-model-measured", s.sysLabel)), testutil.FilePresent)
 
 	checkSnapdMountUnit(c)
+	if withIntegity {
+		checkBootSnapMountOverrides(c, integrityData.Digest)
+	} else {
+		checkNoBootSnapMountOverrides(c)
+	}
+}
+
+func (s *initramfsMountsSuite) TestInitramfsMountsFactoryResetModeHappyEncrypted(c *C) {
+	const withIntegrity = false
+	s.testInitramfsMountsFactoryResetModeHappyEncrypted(c, withIntegrity)
+}
+
+func (s *initramfsMountsSuite) TestInitramfsMountsFactoryResetModeHappyEncryptedWithIntegrity(c *C) {
+	const withIntegrity = true
+	s.testInitramfsMountsFactoryResetModeHappyEncrypted(c, withIntegrity)
 }
 
 func (s *initramfsMountsSuite) TestInitramfsMountsFactoryResetModeHappyUnencrypted(c *C) {

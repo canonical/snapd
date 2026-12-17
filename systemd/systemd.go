@@ -1438,10 +1438,14 @@ const (
 	Transient
 )
 
-// MountUnitPath returns the path of a {,auto}mount unit
+// MountUnitPath returns the path of a persistent mount unit for the mount point.
 func MountUnitPath(baseDir string) string {
-	escapedPath := EscapeUnitNamePath(baseDir)
-	return filepath.Join(dirs.SnapServicesDir, escapedPath+".mount")
+	return filepath.Join(dirs.SnapServicesDir, MountUnitName(baseDir))
+}
+
+// MountUnitName returns the systemd .mount unit name for the mount point.
+func MountUnitName(mountPointDir string) string {
+	return EscapeUnitNamePath(mountPointDir) + ".mount"
 }
 
 // mountUnitPathWithLifetime returns the path of a {,auto}mount unit created in
@@ -1451,7 +1455,6 @@ func mountUnitPathWithLifetime(lifetime UnitLifetime, mountPointDir, rootDir str
 	if rootDir == "" {
 		rootDir = dirs.GlobalRootDir
 	}
-	escapedPath := EscapeUnitNamePath(mountPointDir)
 	var servicesPath string
 	switch lifetime {
 	case Persistent:
@@ -1461,7 +1464,7 @@ func mountUnitPathWithLifetime(lifetime UnitLifetime, mountPointDir, rootDir str
 	default:
 		panic(fmt.Sprintf("unknown systemd unit lifetime %q", lifetime))
 	}
-	return filepath.Join(servicesPath, escapedPath+".mount")
+	return filepath.Join(servicesPath, MountUnitName(mountPointDir))
 }
 
 // ExistingMountUnitPath finds the location of an existing mount unit

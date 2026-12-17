@@ -176,12 +176,17 @@ func (s *mountSnapSuite) TestDoUndoMountSnap(c *C) {
 }
 
 type doMountSnapWithIntegrityDataOpts struct {
+	snapType           snap.Type
+	expectSkipped      bool
 	dmverityDisabled   bool
 	integrityLookupErr error
 	expectedErr        string
 }
 
 func (s *mountSnapSuite) testDoMountSnapWithIntegrityData(c *C, opts doMountSnapWithIntegrityDataOpts) {
+	if opts.snapType == "" {
+		opts.snapType = snap.TypeApp
+	}
 	v1 := "name: mock\nversion: 1.0\n"
 	testSnap := snaptest.MakeTestSnapWithFiles(c, v1, nil)
 
@@ -192,7 +197,7 @@ func (s *mountSnapSuite) testDoMountSnapWithIntegrityData(c *C, opts doMountSnap
 		Digest: "some-digest",
 	}
 	var expectedIdp integrity.IntegrityDataParams
-	if opts.integrityLookupErr == nil && !opts.dmverityDisabled {
+	if opts.integrityLookupErr == nil && !opts.dmverityDisabled && !opts.expectSkipped {
 		expectedIdp = idp
 	}
 
@@ -221,6 +226,7 @@ func (s *mountSnapSuite) testDoMountSnapWithIntegrityData(c *C, opts doMountSnap
 
 	t := s.state.NewTask("mount-snap", "test")
 	t.Set("snap-setup", &snapstate.SnapSetup{
+		Type: opts.snapType,
 		SideInfo: &snap.SideInfo{
 			SnapID:   "snap-id",
 			RealName: "foo",
@@ -231,6 +237,13 @@ func (s *mountSnapSuite) testDoMountSnapWithIntegrityData(c *C, opts doMountSnap
 	})
 	chg := s.state.NewChange("sample", "...")
 	chg.AddTask(t)
+	if opts.snapType == snap.TypeKernel {
+		// A kernel mount requires an update-gadget-assets task in the change.
+		assets := s.state.NewTask("update-gadget-assets", "test")
+		assets.Set("snap-setup-task", t.ID())
+		assets.SetStatus(state.DoneStatus)
+		chg.AddTask(assets)
+	}
 
 	s.state.Unlock()
 
@@ -243,7 +256,7 @@ func (s *mountSnapSuite) testDoMountSnapWithIntegrityData(c *C, opts doMountSnap
 
 	c.Assert(osutil.FileExists(testSnap), Equals, true)
 
-	if opts.dmverityDisabled {
+	if opts.dmverityDisabled || opts.expectSkipped {
 		c.Check(validatedIntegrityDataCalls, Equals, 0)
 	} else {
 		c.Check(validatedIntegrityDataCalls, Equals, 1)
@@ -277,7 +290,28 @@ func (s *mountSnapSuite) testDoMountSnapWithIntegrityData(c *C, opts doMountSnap
 }
 
 func (s *mountSnapSuite) TestDoMountSnapWithIntegrityData(c *C) {
-	s.testDoMountSnapWithIntegrityData(c, doMountSnapWithIntegrityDataOpts{})
+	s.testDoMountSnapWithIntegrityData(c, doMountSnapWithIntegrityDataOpts{snapType: snap.TypeApp})
+}
+
+func (s *mountSnapSuite) TestDoMountSnapWithIntegrityDataBase(c *C) {
+	s.testDoMountSnapWithIntegrityData(c, doMountSnapWithIntegrityDataOpts{snapType: snap.TypeBase})
+}
+
+func (s *mountSnapSuite) TestDoMountSnapWithIntegrityDataGadget(c *C) {
+	s.testDoMountSnapWithIntegrityData(c, doMountSnapWithIntegrityDataOpts{snapType: snap.TypeGadget})
+}
+
+func (s *mountSnapSuite) TestDoMountSnapWithIntegrityDataSkipsSnapd(c *C) {
+	s.testDoMountSnapWithIntegrityData(c, doMountSnapWithIntegrityDataOpts{snapType: snap.TypeSnapd, expectSkipped: true})
+}
+
+func (s *mountSnapSuite) TestDoMountSnapWithIntegrityDataSkipsKernel(c *C) {
+	s.testDoMountSnapWithIntegrityData(c, doMountSnapWithIntegrityDataOpts{snapType: snap.TypeKernel, expectSkipped: true})
+}
+
+func (s *mountSnapSuite) TestDoMountSnapWithIntegrityDataSkipsClassic(c *C) {
+	defer snapstatetest.MockDeviceModel(ClassicModel())()
+	s.testDoMountSnapWithIntegrityData(c, doMountSnapWithIntegrityDataOpts{snapType: snap.TypeApp, expectSkipped: true})
 }
 
 func (s *mountSnapSuite) TestDoMountSnapWithIntegrityDataNotExist(c *C) {
@@ -315,6 +349,7 @@ func (s *mountSnapSuite) TestDoMountSnapWithIntegrityDataError(c *C) {
 
 	t := s.state.NewTask("mount-snap", "test")
 	t.Set("snap-setup", &snapstate.SnapSetup{
+		Type: snap.TypeApp,
 		SideInfo: &snap.SideInfo{
 			SnapID:   "snap-id",
 			RealName: "foo",
