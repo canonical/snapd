@@ -11,6 +11,10 @@
 # The script validates that both vendor/github.com and c-vendor/squashfuse
 # directories are present and fails with a clear error if they are not.
 #
+# The source code comes from git archive. Outside of a git checkout, as is the
+# case on systems running spread tests, it comes from built-src/snapd.tar, which
+# must be created ahead of time with packaging/export-source.
+#
 
 set -e
 
@@ -73,6 +77,12 @@ if [ ! -d "c-vendor/squashfuse" ]; then
 	exit 1
 fi
 
+if [ ! -e .git ] && [ ! -f built-src/snapd.tar ]; then
+	echo "error: neither .git nor built-src/snapd.tar found"
+	echo "       Run 'packaging/export-source' in a git checkout first."
+	exit 1
+fi
+
 # Create temporary directories for generated files and intermediate work.
 gendir=$(mktemp -d)
 tmpdir=$(mktemp -d)
@@ -107,6 +117,23 @@ mv snapdtool/version_generated.go "$gendir/snapdtool/version_generated.go"
 # environments (git archive already emits uid/gid 0) and because the ustar
 # format cannot encode uids larger than 2097151, which some SSO systems use.
 
+# write_source writes the git-tracked files to an uncompressed tar archive at the
+# given path, under the snapd-$version/ prefix.
+write_source() {
+	local tarfile="$1"
+	if [ -e .git ]; then
+		git archive HEAD --prefix="snapd-$version/" --format=tar >"$tarfile"
+		return
+	fi
+	# The exported archive has no prefix, as the version is not known up front.
+	rm -rf "$tmpdir/src"
+	mkdir -p "$tmpdir/src/snapd-$version"
+	tar -xpf built-src/snapd.tar --directory="$tmpdir/src/snapd-$version"
+	tar -cf "$tarfile" \
+		--numeric-owner --owner=0 --group=0 \
+		--directory="$tmpdir/src" "snapd-$version"
+}
+
 # append_generated appends the three generated files from gendir into the
 # uncompressed tar archive at the given path, under the snapd-$version/ prefix.
 append_generated() {
@@ -122,7 +149,7 @@ append_generated() {
 if [ "$single" -eq 0 ]; then
 	# no-vendor tarball: git-tracked files (vendor is not tracked) plus generated files.
 	tmptar="$tmpdir/no-vendor.tar"
-	git archive HEAD --prefix="snapd-$version/" --format=tar >"$tmptar"
+	write_source "$tmptar"
 	append_generated "$tmptar"
 	xz -c "$tmptar" >"$outdir/snapd_${version}.no-vendor.tar.xz"
 
@@ -140,7 +167,7 @@ if [ "$single" -eq 0 ]; then
 	# vendor tarball: all files (git-tracked plus vendor trees and generated
 	# files). This is kept for backward compatibility with Arch packaging.
 	tmptar="$tmpdir/vendor.tar"
-	git archive HEAD --prefix="snapd-$version/" --format=tar >"$tmptar"
+	write_source "$tmptar"
 	# Append only the untracked vendor outputs.  c-vendor/README and
 	# c-vendor/vendor.sh are already in the git archive, excluding them
 	# from tar --append avoids duplicate entries in the final tarball.
@@ -156,7 +183,7 @@ if [ "$single" -eq 0 ]; then
 else
 	# Single tarball: git-tracked files plus vendor trees and generated files.
 	tmptar="$tmpdir/vendor.tar"
-	git archive HEAD --prefix="snapd-$version/" --format=tar >"$tmptar"
+	write_source "$tmptar"
 	tar --append \
 		--numeric-owner --owner=0 --group=0 \
 		--file="$tmptar" \
