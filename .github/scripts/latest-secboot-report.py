@@ -80,11 +80,15 @@ def secboot_mode(name):
 
 
 def snap_toolchain(name):
-    # The snap toolchain is the word FIPS. The Go channel
-    # 1.23-fips is separate.
-    if re.search(r"\bFIPS\b", name):
+    # FIPS is the word FIPS or the snap-builds-fips caller. The Go
+    # channel 1.23-fips is separate. default and the other snap-builds
+    # caller are the normal toolchain. The toolchain input is not part
+    # of the GitHub job name.
+    if re.search(r"\bFIPS\b", name) or "snap-builds-fips" in name:
         return "FIPS"
-    if re.search(r"\bdefault\b", name, re.IGNORECASE):
+    if re.search(r"\bdefault\b", name, re.IGNORECASE) or re.search(
+        r"\bsnap-builds\b", name
+    ):
         return "normal"
     return ""
 
@@ -379,6 +383,26 @@ def _go_row(job):
     return conclusion_of(job), shown, secboot_mode(name)
 
 
+# A nested group that dies before results.json has no task row. These
+# conclusions still need a group row when another group did produce tasks.
+_NESTED_GROUP_CONCLUSIONS = (
+    "failure",
+    "cancelled",
+    "timed_out",
+    "startup_failure",
+    "action_required",
+    "skipped",
+)
+
+
+def _failed_nested_groups(jobs):
+    return [
+        (conclusion_of(job), link(job))
+        for job in jobs
+        if conclusion_of(job) in _NESTED_GROUP_CONCLUSIONS
+    ]
+
+
 def _render(grouped, tasks, failed):
     lines = ["# Snapd with latest secboot", ""]
     lines.append(f"**Result:** {'failed' if failed else 'passed'}")
@@ -446,6 +470,11 @@ def _render(grouped, tasks, failed):
                     ),
                 )
             )
+            # Successful groups are already represented by their tasks.
+            rows = _failed_nested_groups(grouped["Nested"])
+            if rows:
+                lines.append("")
+                lines.extend(table(("Result", "Group"), rows))
         else:
             rows = [
                 (conclusion_of(job), link(job)) for job in grouped["Nested"]
