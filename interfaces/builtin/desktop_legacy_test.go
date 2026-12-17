@@ -127,9 +127,9 @@ func (s *DesktopLegacyInterfaceSuite) TestAtspiEventObjectAppPaths(c *C) {
 	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.coreSlot), IsNil)
 	snippet := spec.SnippetForTag("snap.consumer.app")
 
-	c.Check(snippet, testutil.Contains, `path="/**/a11y/*"
-    interface="org.a11y.atspi.Event.Object"
-    member="{ChildrenChanged,PropertyChange,StateChanged,TextCaretMoved}"`)
+	// Tie each path line to its interface, ignoring indentation.
+	c.Check(snippet, Matches, `(?s).*path="/\*\*/a11y/\[0-9a-f\]\*"\s+interface="org\.a11y\.atspi\.Event\.Object"\s+member="\{Announcement,BoundsChanged,ChildrenChanged,PropertyChange,SelectionChanged,StateChanged,TextCaretMoved,TextChanged,TextSelectionChanged\}".*`)
+	c.Check(snippet, Matches, `(?s).*path="/\*\*/a11y/\[0-9a-f\]\*"\s+interface="org\.a11y\.atspi\.Event\.Window"\s+member="\{Activate,Deactivate\}".*`)
 }
 
 func (s *DesktopLegacyInterfaceSuite) TestStaticInfo(c *C) {
