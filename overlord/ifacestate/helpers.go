@@ -1431,7 +1431,7 @@ func snapsWithSecurityProfiles(st *state.State) ([]*interfaces.SnapAppSet, error
 
 		// this should find any component setups that exist on the task and add
 		// them to the app set
-		set, err := appSetForTask(t, snapInfo)
+		set, err := appSetForTask(t, snapInfo, false)
 		if err != nil {
 			logger.Noticef("cannot build app set for snap %q: %s", instanceName, err)
 			continue
@@ -1748,7 +1748,12 @@ func hasActiveConnection(st *state.State, iface string) (bool, error) {
 	return false, nil
 }
 
-func appSetForTask(t *state.Task, info *snap.Info) (*interfaces.SnapAppSet, error) {
+// appSetForTask builds the app set for a task, taking the components already
+// installed for the revision into account. When ifMounted is true, components
+// whose mount directory is gone are ignored instead of producing an error,
+// which is what undoing the removal of a snap's security profiles needs: the
+// component data can already have been discarded by the time the undo runs.
+func appSetForTask(t *state.Task, info *snap.Info, ifMounted bool) (*interfaces.SnapAppSet, error) {
 	compsups, err := snapstate.ComponentSetupsForTask(t)
 	if err != nil {
 		return nil, err
@@ -1778,7 +1783,13 @@ func appSetForTask(t *state.Task, info *snap.Info) (*interfaces.SnapAppSet, erro
 	// if we're installing/refreshing a component then we need to consider the
 	// components that are already installed
 	if snapst.LastIndex(info.Revision) != -1 {
-		compsForRevision, err := snapst.ComponentInfosForRevision(info.Revision)
+		var compsForRevision []*snap.ComponentInfo
+		var err error
+		if ifMounted {
+			compsForRevision, err = snapst.ComponentInfosForRevisionIfMounted(info.Revision)
+		} else {
+			compsForRevision, err = snapst.ComponentInfosForRevision(info.Revision)
+		}
 		if err != nil {
 			return nil, err
 		}

@@ -22,6 +22,7 @@ package snapstate_test
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -2971,6 +2972,85 @@ func (s *snapmgrTestSuite) TestRemoveWithCompsTasks(c *C) {
 	}
 	checkComps(s.fakeBackend.ops[7:13], expected[7:10], expected[10:13])
 	checkComps(s.fakeBackend.ops[20:26], expected[20:23], expected[23:26])
+}
+
+// TestRemoveWithCompsMissingComponentData checks that removing a snap whose
+// component data has already been discarded does not fail: the component is
+// recorded in the state, but its mount directory and component.yaml are gone.
+// This is the state an interrupted "snap remove" of a snap with a component
+// leaves behind (LP: #2191707).
+func (s *snapmgrTestSuite) TestRemoveWithCompsMissingComponentData(c *C) {
+	const snapName = "snap1"
+	const comp1name = "comp1"
+
+	cref1 := naming.NewComponentRef(snapName, comp1name)
+
+	s.AddCleanup(snapstate.MockReadComponentInfo(func(compMntDir string,
+		snapInfo *snap.Info, csi *snap.ComponentSideInfo) (*snap.ComponentInfo, error) {
+		return nil, &fs.PathError{
+			Op:   "open",
+			Path: filepath.Join(compMntDir, "meta", "component.yaml"),
+			Err:  fs.ErrNotExist,
+		}
+	}))
+
+	s.AddCleanup(snapstate.MockSnapReadInfo(func(name naming.InstanceName, si *snap.SideInfo) (*snap.Info, error) {
+		info := &snap.Info{
+			SuggestedName: name.SnapName().String(),
+			SideInfo:      *si,
+			SnapType:      snap.TypeApp,
+			Components: map[string]*snap.Component{
+				comp1name: {Name: comp1name, Type: snap.StandardComponent},
+			},
+		}
+		info.Apps = map[string]*snap.AppInfo{
+			"app": {Snap: info, Name: "app"},
+		}
+		return info, nil
+	}))
+
+	s.state.Lock()
+	defer s.state.Unlock()
+
+	siRev1 := &snap.SideInfo{RealName: snapName, Revision: snap.R(1)}
+	comp1si := snap.NewComponentSideInfo(cref1, snap.R(11))
+	seq := snapstatetest.NewSequenceFromRevisionSideInfos(
+		[]*sequence.RevisionSideState{
+			sequence.NewRevisionSideState(siRev1,
+				[]*sequence.ComponentState{
+					sequence.NewComponentState(comp1si, snap.StandardComponent),
+				}),
+		})
+	snapstate.Set(s.state, snapName, &snapstate.SnapState{
+		Active:   false,
+		Sequence: seq,
+		Current:  snap.R(1),
+		SnapType: "app",
+	})
+
+	// No error at task creation, and no component tasks: there is nothing
+	// left to unlink or discard for a component whose data is gone.
+	ts, err := snapstate.Remove(s.state, snapName, snap.R(0), &snapstate.RemoveFlags{Purge: true})
+	c.Assert(err, IsNil)
+	c.Assert(taskKinds(ts.Tasks()), DeepEquals, []string{
+		"run-hook[remove]", // component remove hook
+		"run-hook[remove]", // snap remove hook
+		"auto-disconnect",
+		"clear-snap",
+		"discard-snap",
+	})
+
+	chg := s.state.NewChange("remove", "remove a snap")
+	chg.AddAll(ts)
+
+	s.settle(c)
+
+	// Nothing of the removed revision is left in the state to inherit.
+	var snapst snapstate.SnapState
+	c.Assert(snapstate.Get(s.state, snapName, &snapst), Equals, state.ErrNoState)
+
+	seqFile := filepath.Join(dirs.SnapSeqDir, snapName+".json")
+	c.Assert(seqFile, testutil.FileAbsent)
 }
 
 func (s *snapmgrTestSuite) TestRemoveParallelInstanceWithComps(c *C) {

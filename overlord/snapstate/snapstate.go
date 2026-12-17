@@ -3639,8 +3639,11 @@ func removeInactiveRevision(st *state.State, snapst *SnapState, name, snapID str
 	clearData.Set("snap-setup", snapsup)
 	tasks = append(tasks, clearData)
 
-	// Discard components first
-	cinfos, err := snapst.ComponentInfosForRevision(revision)
+	// Discard components first. A component whose data is already gone, for
+	// example because an earlier removal was interrupted after discarding it,
+	// has nothing left to unlink or discard, so it is skipped here instead of
+	// failing the whole removal.
+	cinfos, err := snapst.ComponentInfosForRevisionIfMounted(revision)
 	if err != nil {
 		return nil, err
 	}

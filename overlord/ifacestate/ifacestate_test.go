@@ -5270,6 +5270,67 @@ func (s *interfaceManagerSuite) TestSetupProfilesUpdateSnapWithComponents(c *C) 
 	})
 }
 
+func (s *interfaceManagerSuite) TestUndoRemoveProfilesWithMissingComponentData(c *C) {
+	s.MockModel(c, nil)
+
+	snapInfo := s.mockSnap(c, sampleSnapWithComponentsYaml)
+
+	// The component is recorded in the state but its data is gone, as it is
+	// after an interrupted removal that already discarded the component: the
+	// mount directory and its meta/component.yaml do not exist.
+	cref := naming.NewComponentRef(snapInfo.SnapName(), "comp2")
+	c.Assert(osutil.IsDirectory(snap.ComponentMountDir(cref.ComponentName, snap.R(1), snapInfo.InstanceName())), Equals, false)
+
+	s.state.Lock()
+	var snapst snapstate.SnapState
+	c.Assert(snapstate.Get(s.state, snapInfo.InstanceName(), &snapst), IsNil)
+	snapst.Sequence.AddComponentForRevision(snapInfo.Revision, &sequence.ComponentState{
+		SideInfo: &snap.ComponentSideInfo{
+			Component: cref,
+			Revision:  snap.R(1),
+		},
+		CompType: snap.StandardComponent,
+	})
+	snapstate.Set(s.state, snapInfo.InstanceName(), &snapst)
+	s.state.Unlock()
+
+	_ = s.manager(c)
+
+	s.o.TaskRunner().AddHandler("fail", func(task *state.Task, tomb *tomb.Tomb) error {
+		return fmt.Errorf("expected failure")
+	}, nil)
+
+	s.state.Lock()
+	removeProfiles := s.state.NewTask("remove-profiles", "")
+	removeProfiles.Set("snap-setup", snapstate.SnapSetup{
+		SideInfo: &snap.SideInfo{
+			RealName: snapInfo.SnapName().String(),
+			Revision: snapInfo.Revision,
+		},
+	})
+	failTask := s.state.NewTask("fail", "")
+	failTask.WaitFor(removeProfiles)
+	change := s.state.NewChange("remove", "")
+	change.AddTask(removeProfiles)
+	change.AddTask(failTask)
+	s.state.Unlock()
+
+	s.settle(c)
+
+	s.state.Lock()
+	defer s.state.Unlock()
+
+	// The change fails on the failing task, and undoing the removal of the
+	// security profiles does not fail on the missing component data.
+	c.Assert(change.Status(), Equals, state.ErrorStatus)
+	c.Assert(change.Err(), NotNil)
+	c.Check(change.Err().Error(), Matches, "(?s).*expected failure.*")
+	c.Check(removeProfiles.Status(), Not(Equals), state.ErrorStatus)
+	for _, t := range change.Tasks() {
+		c.Check(strings.Join(t.Log(), "\n"), Not(Matches), `(?s).*component\.yaml.*`)
+	}
+}
+
 func (s *interfaceManagerSuite) TestSetupProfilesOfAffectedSnapWithComponents(c *C) {
 	s.MockModel(c, nil)
 

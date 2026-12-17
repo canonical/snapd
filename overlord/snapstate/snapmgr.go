@@ -704,6 +704,18 @@ func (snapst *SnapState) HasActiveComponents() bool {
 // the components for the last appearance of the specified revision. Returns an
 // error if the revision is not found in the sequence of snaps.
 func (snapst *SnapState) ComponentInfosForRevision(rev snap.Revision) ([]*snap.ComponentInfo, error) {
+	return snapst.componentInfosForRevision(rev, false)
+}
+
+// ComponentInfosForRevisionIfMounted is like ComponentInfosForRevision but
+// skips components whose mount directory is no longer present instead of
+// failing. Removal paths use it because the component data can already be gone
+// by the time the component is dropped from the state.
+func (snapst *SnapState) ComponentInfosForRevisionIfMounted(rev snap.Revision) ([]*snap.ComponentInfo, error) {
+	return snapst.componentInfosForRevision(rev, true)
+}
+
+func (snapst *SnapState) componentInfosForRevision(rev snap.Revision, skipMissing bool) ([]*snap.ComponentInfo, error) {
 	index := snapst.LastIndex(rev)
 	if index == -1 {
 		return nil, fmt.Errorf("revision %s not found in sequence", rev)
@@ -719,9 +731,17 @@ func (snapst *SnapState) ComponentInfosForRevision(rev snap.Revision) ([]*snap.C
 
 	compInfos := make([]*snap.ComponentInfo, 0, len(revState.Components))
 	for _, comp := range revState.Components {
-		compInfo, err := ReadComponentInfo(si, comp.SideInfo)
+		var compInfo *snap.ComponentInfo
+		if skipMissing {
+			compInfo, err = ReadComponentInfoIfMounted(si, comp.SideInfo)
+		} else {
+			compInfo, err = ReadComponentInfo(si, comp.SideInfo)
+		}
 		if err != nil {
 			return nil, err
+		}
+		if compInfo == nil {
+			continue
 		}
 
 		compInfos = append(compInfos, compInfo)
