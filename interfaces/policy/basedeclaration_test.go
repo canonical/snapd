@@ -578,6 +578,24 @@ plugs:
 	c.Check(err, IsNil)
 }
 
+func (s *baseDeclSuite) TestAutoConnectionEfiVariablesOverride(c *C) {
+	cand := s.connectCand(c, "efi-variables", "", "")
+	_, err := cand.CheckAutoConnect()
+	c.Check(err, NotNil)
+	c.Assert(err, ErrorMatches, "auto-connection denied by plug rule of interface \"efi-variables\"")
+
+	plugsSlots := `
+plugs:
+  efi-variables:
+    allow-auto-connection: true
+`
+
+	snapDecl := s.mockSnapDecl(c, "some-snap", "J60k4JY0HppjwOjW8dZdYc8obXKxujRu", "canonical", plugsSlots)
+	cand.PlugSnapDeclaration = snapDecl
+	_, err = cand.CheckAutoConnect()
+	c.Check(err, IsNil)
+}
+
 func (s *baseDeclSuite) TestAutoConnectionDockerSupportOverride(c *C) {
 	cand := s.connectCand(c, "docker-support", "", "")
 	_, err := cand.CheckAutoConnect()
@@ -1085,6 +1103,7 @@ func (s *baseDeclSuite) TestPlugInstallation(c *C) {
 		"desktop-launch":                   true,
 		"dm-crypt":                         true,
 		"docker-support":                   true,
+		"efi-variables":                    true,
 		"egl-driver-libs":                  true,
 		"gbm-driver-libs":                  true,
 		"vulkan-driver-libs":               true,
@@ -1407,6 +1426,7 @@ func (s *baseDeclSuite) TestValidity(c *C) {
 		"desktop-launch":                   true,
 		"dm-crypt":                         true,
 		"docker-support":                   true,
+		"efi-variables":                    true,
 		"egl-driver-libs":                  true,
 		"vulkan-driver-libs":               true,
 		"gbm-driver-libs":                  true,
