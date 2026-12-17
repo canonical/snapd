@@ -310,10 +310,16 @@ type AddWarningOptions struct {
 }
 
 // AddWarning records a warning backed by a WarningNotice for the specified
-// message and options. It is the only path for creating warning notices.
-// It always repeats the notice, preserves "last-shown", and omits a zero
-// "show-again-after" from the notice data. Repeated warnings with the same
-// message update the existing backing WarningNotice while it is unexpired.
+// message and options. The message identifies the warning. It is the only
+// path for creating warning notices. It always repeats the notice on
+// reoccurrences, and omits a zero "show-again-after" from the notice data.
+// Repeated warnings with the same message update the existing backing
+// WarningNotice while it is unexpired.
+//
+// If options.Details matches the previous occurrence's details, the
+// "last-shown" and "details-last-changed" data are preserved. A details
+// change clears both (making the warning pending again) and records a new
+// "details-last-changed" when details are non-empty.
 //
 // AddWarning panics if the message is empty or has leading/trailing
 // whitespace.
