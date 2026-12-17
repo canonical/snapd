@@ -82,6 +82,8 @@ func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 
 	sortLegacyWarnings(oldWarnings)
 	now := timeNow()
+	refreshInhibitWarningPrefix := "cannot refresh ("
+	refreshInhibitWarningSuffix := ") due running apps; close running apps to continue refresh."
 	for _, w := range oldWarnings {
 		if w.FirstAdded.IsZero() {
 			logger.Noticef("warning skipped in migration: empty first-added")
@@ -115,19 +117,15 @@ func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 		// details format used by the current fallback. The legacy
 		// refresh-inhibition warnings are formatted as follows:
 		// "cannot refresh (snap-a, snapb) due running apps; close running apps to continue refresh."
-		if strings.HasPrefix(w.Message, "cannot refresh (") &&
-			strings.HasSuffix(w.Message, ") due running apps; close running apps to continue refresh.") {
-			snapsStr := w.Message[strings.IndexAny(w.Message, "(")+1 : strings.LastIndexAny(w.Message, ")")]
-			var snaps []string
-			for _, snap := range strings.Split(snapsStr, ",") {
-				if snap = strings.TrimSpace(snap); snap != "" {
-					snaps = append(snaps, snap)
-				}
-			}
+		if strings.HasPrefix(w.Message, refreshInhibitWarningPrefix) &&
+			strings.HasSuffix(w.Message, refreshInhibitWarningSuffix) {
+			snapsStr := strings.TrimPrefix(w.Message, refreshInhibitWarningPrefix)
+			snapsStr = strings.TrimSuffix(snapsStr, refreshInhibitWarningSuffix)
+			snaps := strutil.CommaSeparatedList(snapsStr)
 			sort.Strings(snaps)
 			addNoticeOptions.Data["details"] = fmt.Sprintf("(%s); close running apps to continue refresh.", strutil.Quoted(snaps))
 			// Store w.FirstAdded instead of the new notice timestamp here because
-			// w.FirstAdded correctly represents when these details were changed.
+			// w.FirstAdded correctly represents when these details were established.
 			addNoticeOptions.Data["details-last-changed"] = w.FirstAdded.UTC().Format(time.RFC3339Nano)
 			w.Message = "cannot refresh snaps due to running apps"
 		}
