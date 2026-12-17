@@ -342,6 +342,10 @@ func (s *State) AddWarning(message string, options *AddWarningOptions) {
 	}
 	if options.Details != "" {
 		addNoticeOptions.Data["details"] = options.Details
+		// Record when the current details were established. This
+		// timestamp is preserved on identical repeats and used to
+		// reject acknowledgements that predate the details change.
+		addNoticeOptions.TimestampDataKeys = []string{"details-last-changed"}
 	}
 
 	if options.ShowAgainAfter != 0 {
@@ -352,25 +356,10 @@ func (s *State) AddWarning(message string, options *AddWarningOptions) {
 		addNoticeOptions.Data = nil
 	}
 
-	notice, err := s.doAddNotice(nil, WarningNotice, message, addNoticeOptions)
+	_, err := s.doAddNotice(nil, WarningNotice, message, addNoticeOptions)
 	if err != nil {
 		// warning notice failed validation.
 		logger.Panicf("internal error: %v", err)
-	}
-	if options.Details != "" {
-		// Details are expected to be replaced with another non-empty value,
-		// not removed, so details must always have a timestamp when present.
-		if _, ok := notice.lastData["details-last-changed"]; !ok {
-			// Record when the current details were established. This
-			// timestamp is preserved on identical repeats and used to
-			// reject acknowledgements that predate the details change.
-			//
-			// "details-last-changed" is not present if it is a new
-			// warning notice or "details" changed on a repeat (as a result
-			// the value from the previous occurrence was not preserved). It
-			// is present if "details" was identical to the previous occurrences.
-			notice.lastData["details-last-changed"] = notice.lastRepeated.UTC().Format(time.RFC3339Nano)
-		}
 	}
 }
 
