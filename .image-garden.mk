@@ -50,6 +50,32 @@ packages:
 - apparmor-utils
 endef
 
+# Leap 16.0, like Tumbleweed, defaults to SELinux; apply the same switch to
+# AppArmor so that the non-SELinux openSUSE variant matches the other
+# backends and the LSM check in spread.yaml. Two more kernel defaults need
+# overriding for snapd:
+#
+# - the Leap 16.0 kernel disables 32-bit x86 emulation by default
+#   (CONFIG_IA32_EMULATION_DEFAULT_DISABLED=y), which breaks scriptlets of
+#   the gcc-32bit/glibc-32bit build dependencies, so re-enable it with
+#   ia32_emulation=on;
+# - its CONFIG_LSM does not list apparmor, so the legacy security= parameter
+#   appends apparmor after the bpf LSM, which shadows the
+#   /proc/<pid>/attr/current hook and makes every read fail with EINVAL
+#   (breaking, among others, the lxd snap's activate service); pass an
+#   explicit lsm= list with apparmor before bpf, like the Arch Linux
+#   template above does.
+define OPENSUSE_16.0_CLOUD_INIT_USER_DATA_TEMPLATE
+$(CLOUD_INIT_USER_DATA_TEMPLATE)
+# Switch the primary LSM to AppArmor on openSUSE systems.
+- sed -i -e 's/security=selinux/security=apparmor lsm=landlock,lockdown,yama,integrity,apparmor,bpf ia32_emulation=on/g' /etc/default/grub
+- sed -i -e 's/selinux=1//g' /etc/default/grub
+- sed -i -e 's/^SELINUX=enforcing/SELINUX=disabled/g' /etc/selinux/config
+- update-bootloader
+packages:
+- apparmor-utils
+endef
+
 define OPENSUSE_tumbleweed@selinux_CLOUD_INIT_USER_DATA_TEMPLATE
 $(BASE_CLOUD_INIT_USER_DATA_TEMPLATE)
 - sed -i -e 's/^SELINUX=enforcing/SELINUX=permissive/g' /etc/selinux/config
