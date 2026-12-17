@@ -32,6 +32,7 @@ const powerControlBaseDeclarationSlots = `
 // https://www.kernel.org/doc/Documentation/ABI/testing/sysfs-devices-power
 const powerControlConnectedPlugAppArmor = `
 # Description: This interface allows setting system power settings.
+
 # Allow read of all power setting
 /sys/devices/**/power/{,*} r,
 
@@ -72,6 +73,43 @@ const powerControlConnectedPlugAppArmor = `
 # Allow setting the ACPI platform profile (low-power/balanced/performance)
 # on supported hardware
 /sys/firmware/acpi/platform_profile rw,
+
+# Allow configuring power profiles through power-profiles-daemon
+#include <abstractions/dbus-strict>
+
+# Do not constrain the peer label here since the service is D-Bus activated.
+dbus (send)
+    bus=system
+    path=/net/hadess/PowerProfiles
+    interface=net.hadess.PowerProfiles
+    member={HoldProfile,ReleaseProfile}
+    peer=(name=net.hadess.PowerProfiles),
+dbus (send)
+    bus=system
+    path=/net/hadess/PowerProfiles
+    interface=org.freedesktop.DBus.Properties
+    member={Get,GetAll,Set}
+    peer=(name=net.hadess.PowerProfiles),
+dbus (send)
+    bus=system
+    path=/net/hadess/PowerProfiles
+    interface=org.freedesktop.DBus.Introspectable
+    member=Introspect
+    peer=(name=net.hadess.PowerProfiles),
+
+# Receive power profile changes and profile hold notifications
+dbus (receive)
+    bus=system
+    path=/net/hadess/PowerProfiles
+    interface=org.freedesktop.DBus.Properties
+    member=PropertiesChanged
+    peer=(label=unconfined),
+dbus (receive)
+    bus=system
+    path=/net/hadess/PowerProfiles
+    interface=net.hadess.PowerProfiles
+    member=ProfileReleased
+    peer=(label=unconfined),
 `
 
 func init() {
