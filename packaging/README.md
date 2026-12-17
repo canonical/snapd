@@ -350,6 +350,12 @@ per-distribution packaging scripts.
 ./kulturysta
 ```
 
+Both `kulturysta` and `pack-source` use `git archive`, so only committed files
+are included. Spread does not copy the `.git` directory to the test systems, so
+`run-spread` calls `export-source` to create `built-src/snapd.tar`, and
+`pack-source` uses that archive instead. When calling `spread` directly, run
+`packaging/export-source` first if native packages are built on the test system.
+
 ## Build Container
 
 The choice of container image (`ubuntu:noble` below) determines the version of

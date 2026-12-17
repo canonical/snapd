@@ -196,4 +196,8 @@ if [ "$maybe_has_ts" = "0" ]; then
     exit 1
 fi
 
+# Export the source code, as it is needed to build native packages on the test
+# systems and spread does not copy the .git directory.
+./packaging/export-source
+
 exec env "${SPREAD_ENV[@]}" spread "$@"
