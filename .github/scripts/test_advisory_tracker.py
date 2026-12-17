@@ -231,6 +231,7 @@ class FakeClient(tracker.HttpClient):
         self.jira_comments = []
         self.jira_comment_status = None
         self.transitions = []
+        self.omit_done_for = ()
         self.transition_status = None
         self.edits = []
         self.edit_status = None
@@ -402,16 +403,15 @@ class FakeClient(tracker.HttpClient):
         return {"id": "1"}
 
     def get_transitions(self, key):
-        del key
         if self.transition_status is not None:
             raise _jira_http_error(self.transition_status)
-        return {
-            "transitions": [
-                {"id": "11", "to": {"name": "Done"}},
-                {"id": "21", "to": {"name": "In Progress"}},
-                {"id": "31", "to": {"name": "Untriaged"}},
-            ]
-        }
+        transitions = [
+            {"id": "21", "to": {"name": "In Progress"}},
+            {"id": "31", "to": {"name": "Untriaged"}},
+        ]
+        if key not in self.omit_done_for:
+            transitions.insert(0, {"id": "11", "to": {"name": "Done"}})
+        return {"transitions": transitions}
 
     def do_transition(self, key, data=None):
         if self.transition_status is not None:
@@ -2282,3 +2282,70 @@ class AdvisoryTrackerTests(unittest.TestCase):
         self.assertEqual(client.jira_comments[0][0], "SNAPDENG-21")
         self.assertIn("to In Progress", client.jira_comments[0][1])
         self.assertNotIn("BLOCKED", client.jira_comments[0][1])
+
+    def test_shared_ticket_is_not_moved_back_down(self):
+        published = sample_advisory(
+            EMBER, "pins a map (Ember Falcon)", state="published"
+        )
+        draft = sample_advisory(QUIET, "notes a pin (Quiet Lantern)", state="draft")
+        client = FakeClient(
+            [published, draft],
+            [
+                jira_issue(
+                    "SNAPDENG-21",
+                    "shared",
+                    "Untriaged",
+                    ghsa=EMBER,
+                    description=f"{EMBER} {QUIET}",
+                )
+            ],
+        )
+        client.parent_issue = jira_issue(
+            PARENT, "advisories", "To Do", issue_type="Epic", parent=None
+        )
+        report = run(
+            client,
+            config=state_config(
+                [
+                    ("triage", "Untriaged", "none"),
+                    ("draft", "In Progress", "to-jira"),
+                    ("published", "Done", "to-jira"),
+                ]
+            ),
+        )
+        self.assertEqual(report.errors, [])
+        self.assertEqual(client.transitions, [("SNAPDENG-21", "11")])
+        self.assertIn("set SNAPDENG-21 to Done", report.advisories[0].notifications)
+        self.assertNotIn(
+            "set SNAPDENG-21 to In Progress", report.advisories[1].notifications
+        )
+        self.assertIn("from Untriaged to Done", client.jira_comments[0][1])
+
+    def test_failed_transition_does_not_stop_the_next_child(self):
+        advisory = sample_advisory(
+            EMBER, "pins a map (Ember Falcon)", state="published"
+        )
+        client = FakeClient(
+            [advisory],
+            [
+                jira_issue("SNAPDENG-20", "Ember Falcon", "In Progress", EMBER),
+                jira_issue("SNAPDENG-21", "Ember Falcon", "In Progress", EMBER),
+            ],
+        )
+        client.omit_done_for = ("SNAPDENG-20",)
+        client.parent_issue = jira_issue(
+            PARENT, "advisories", "To Do", issue_type="Epic", parent=None
+        )
+        report = run(
+            client,
+            config=state_config(
+                [
+                    ("draft", "In Progress", "none"),
+                    ("published", "Done", "to-jira"),
+                ]
+            ),
+        )
+        self.assertIn("cannot move SNAPDENG-20 to Done", report.errors[0])
+        self.assertEqual(client.transitions, [("SNAPDENG-21", "11")])
+        self.assertIn("set SNAPDENG-21 to Done", report.advisories[0].notifications)
+        self.assertNotIn("SNAPDENG-20", report.advisories[0].notifications[0])

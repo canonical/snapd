@@ -2176,6 +2176,21 @@ def _comment_change(tracker: Tracker, report: Report, row: AdvisoryRow, body: st
         _remember_error(report, row, f"{row.ghsa_id}: {exc}")
 
 
+def _status_of(latest: dict[str, str], issue: Issue) -> str:
+    return latest.get(issue.key, issue.status)
+
+
+def _jira_is_behind(
+    config: Config, status: str, advisory_state: str, target: str
+) -> bool:
+    """A to-jira move is allowed only while the ticket is strictly lower."""
+    relation = _relation_for_jira(config, status)
+    rank = ADVISORY_STATE_RANK.get(advisory_state)
+    if relation is None or rank is None:
+        return False
+    return ADVISORY_STATE_RANK[relation.advisory] < rank and status != target
+
+
 def _sync_states(
     tracker: Tracker,
     report: Report,
@@ -2183,12 +2198,15 @@ def _sync_states(
     children: Sequence[Issue],
     writes: Permissions,
     mode: str,
+    latest: dict[str, str],
 ) -> None:
     if not children:
         return
     paired: list[tuple[Issue, StateRelation]] = []
     for issue in children:
-        relation = _relation_for_jira(tracker.config, issue.status)
+        relation = _relation_for_jira(
+            tracker.config, _status_of(latest, issue)
+        )
         if relation is None:
             continue
         paired.append((issue, relation))
@@ -2208,7 +2226,7 @@ def _sync_states(
     )
     if any(relation.drives_advisory() for _, relation in lowest) and jira_ahead:
         described = ", ".join(
-            f"{issue.status} ({issue.key})" for issue, _ in lowest
+            f"{_status_of(latest, issue)} ({issue.key})" for issue, _ in lowest
         )
         if target == "triage":
             _remember_error(report, row, f"{row.ghsa_id}: cannot set advisory state triage")
@@ -2240,32 +2258,39 @@ def _sync_states(
         return
     lagging = [
         issue
-        for issue, relation in paired
-        if ADVISORY_STATE_RANK[relation.advisory] < ADVISORY_STATE_RANK[row.state]
-        and issue.status != backward.jira
+        for issue, _relation in paired
+        if _jira_is_behind(
+            tracker.config, _status_of(latest, issue), row.state, backward.jira
+        )
     ]
     if not lagging:
         return
     keys = ", ".join(issue.key for issue in lagging)
     if not writes.advisory_tracker_create:
         _sync_note(tracker, report, row, mode, f"set {keys} to {backward.jira}")
+        for issue in lagging:
+            latest[issue.key] = backward.jira
         return
     changed: list[str] = []
     for issue in lagging:
+        status = _status_of(latest, issue)
+        if not _jira_is_behind(tracker.config, status, row.state, backward.jira):
+            continue
         try:
             tracker.set_status(issue.key, backward.jira)
         except TrackerError as exc:
             if exc.status in {401, 403}:
                 raise
             _remember_error(report, row, f"{row.ghsa_id}: {exc}")
-            return
+            continue
+        latest[issue.key] = backward.jira
         changed.append(issue.key)
         if issue.key == row.issue_key:
             row.issue_status = backward.jira
         try:
             tracker.comment_on_issue(
                 issue.key,
-                f"{AUTOMATION_MARK} set status from {issue.status} to {backward.jira} "
+                f"{AUTOMATION_MARK} set status from {status} to {backward.jira} "
                 f"because the advisory state is {row.state}.",
             )
         except TrackerError as exc:
@@ -2285,6 +2310,7 @@ def _process(
     writes: Permissions,
     used: set[str],
     mode: str,
+    latest: dict[str, str],
 ) -> None:
     row = _row_from_advisory(advisory, tracker.config, tracker.repo)
     report.advisories.append(row)
@@ -2342,7 +2368,7 @@ def _process(
         _ensure_priority(tracker, report, row, issue, writes, mode)
     sync_children = epic if epic else [issue]
     if named_on_advisory:
-        _sync_states(tracker, report, row, sync_children, writes, mode)
+        _sync_states(tracker, report, row, sync_children, writes, mode, latest)
         return
     try:
         _publish_codename(tracker, report, row, related, writes, mode, used)
@@ -2350,7 +2376,7 @@ def _process(
         if exc.status in {401, 403}:
             raise
         _remember_error(report, row, str(exc))
-    _sync_states(tracker, report, row, sync_children, writes, mode)
+    _sync_states(tracker, report, row, sync_children, writes, mode, latest)
 
 
 def execute(
@@ -2397,9 +2423,13 @@ def execute(
         advisory_tracker_notify=active and tracker.permissions.advisory_tracker_notify,
     )
     used = collect_used_codenames(advisories, children)
+    # Issue is frozen and the child list is loaded once. A status written
+    # for one advisory has to be visible to the next, or a shared ticket
+    # can be moved back down.
+    latest: dict[str, str] = {}
     for advisory in advisories:
         try:
-            _process(tracker, report, advisory, children, writes, used, mode)
+            _process(tracker, report, advisory, children, writes, used, mode, latest)
         except TrackerError as exc:
             if exc.status in {401, 403}:
                 raise

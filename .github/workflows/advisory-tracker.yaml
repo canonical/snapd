@@ -5,8 +5,9 @@ name: advisory tracker
 # this job polls the advisories API. A Jira automation rule can POST
 # {"event_type":"advisory-tracker"} to
 # /repos/canonical/snapd-security-release/dispatches when a child of
-# SNAPDENG-37541 changes status. That token needs Actions write on this
-# private repository. The run still syncs every advisory, because the lowest
+# SNAPDENG-37541 changes status. That token needs Contents write on this
+# private repository. Actions write is for workflow dispatch, not this
+# endpoint. The run still syncs every advisory, because the lowest
 # status may belong to a sibling of the ticket that changed.
 #
 # This workflow runs only in canonical/snapd-security-release. It reads
