@@ -121,6 +121,10 @@ Now the snapd snap that was just built can be installed with:
 sudo snap install --dangerous snapd_*.snap
 ```
 
+Note that **this does not replace the system `snapd` on Ubuntu!** Ubuntu 26.04
+ships a `snapd.service` that loads `/usr/lib/snapd/snapd` from the `snapd` APT
+package.
+
 To go back to using snapd from the store instead of the custom version we 
 installed (since it will not get updates as it was installed dangerously), you
 can either use `snap revert snapd`, or you can refresh directly with 
