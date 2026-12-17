@@ -1703,6 +1703,7 @@ func (stateSuite) TestMigrateRefreshInhibitWarningDoesNotPreserveMismatchedLastS
 	notice := notices[0]
 	c.Check(notice.Key(), check.Equals, wantKey)
 	c.Check(notice.LastData()["details"], check.Equals, wantDetails)
+	c.Check(notice.LastData()["details-last-changed"], check.Equals, warningFirst.Format(time.RFC3339Nano))
 	_, hasLastShown := notice.LastData()["last-shown"]
 	c.Check(hasLastShown, check.Equals, false)
 

@@ -112,8 +112,11 @@ func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 		}
 		// Migrated refresh-inhibition warnings used the message as the key and
 		// embedded the snap list in it. Convert them to the stable key and
-		// details format used by the current fallback.
-		if strings.HasSuffix(w.Message, ") due running apps; close running apps to continue refresh.") {
+		// details format used by the current fallback. The legacy
+		// refresh-inhibition warnings are formatted as follows:
+		// "cannot refresh (snap-a, snapb) due running apps; close running apps to continue refresh."
+		if strings.HasPrefix(w.Message, "cannot refresh (") &&
+			strings.HasSuffix(w.Message, ") due running apps; close running apps to continue refresh.") {
 			snapsStr := w.Message[strings.IndexAny(w.Message, "(")+1 : strings.LastIndexAny(w.Message, ")")]
 			var snaps []string
 			for _, snap := range strings.Split(snapsStr, ",") {
@@ -123,6 +126,8 @@ func (s *State) migrateWarnings(oldWarnings []*jsonWarning) {
 			}
 			sort.Strings(snaps)
 			addNoticeOptions.Data["details"] = fmt.Sprintf("(%s); close running apps to continue refresh.", strutil.Quoted(snaps))
+			// Store w.FirstAdded instead of the new notice timestamp here because
+			// w.FirstAdded correctly represents when these details were changed.
 			addNoticeOptions.Data["details-last-changed"] = w.FirstAdded.UTC().Format(time.RFC3339Nano)
 			w.Message = "cannot refresh snaps due to running apps"
 		}
