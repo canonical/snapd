@@ -91,32 +91,32 @@ func (s *PowerControlInterfaceSuite) TestPowerProfilesAppArmor(c *C) {
 	for _, rule := range []string{
 		`dbus (send)
     bus=system
-    path=/net/hadess/PowerProfiles
-    interface=net.hadess.PowerProfiles
+    path="/{net/hadess,org/freedesktop/UPower}/PowerProfiles"
+    interface="{net.hadess,org.freedesktop.UPower}.PowerProfiles"
     member={HoldProfile,ReleaseProfile}
-    peer=(name=net.hadess.PowerProfiles),`,
+    peer=(name="{net.hadess,org.freedesktop.UPower}.PowerProfiles"),`,
 		`dbus (send)
     bus=system
-    path=/net/hadess/PowerProfiles
+    path="/{net/hadess,org/freedesktop/UPower}/PowerProfiles"
     interface=org.freedesktop.DBus.Properties
     member={Get,GetAll,Set}
-    peer=(name=net.hadess.PowerProfiles),`,
+    peer=(name="{net.hadess,org.freedesktop.UPower}.PowerProfiles"),`,
 		`dbus (send)
     bus=system
-    path=/net/hadess/PowerProfiles
+    path="/{net/hadess,org/freedesktop/UPower}/PowerProfiles"
     interface=org.freedesktop.DBus.Introspectable
     member=Introspect
-    peer=(name=net.hadess.PowerProfiles),`,
+    peer=(name="{net.hadess,org.freedesktop.UPower}.PowerProfiles"),`,
 		`dbus (receive)
     bus=system
-    path=/net/hadess/PowerProfiles
+    path="/{net/hadess,org/freedesktop/UPower}/PowerProfiles"
     interface=org.freedesktop.DBus.Properties
     member=PropertiesChanged
     peer=(label=unconfined),`,
 		`dbus (receive)
     bus=system
-    path=/net/hadess/PowerProfiles
-    interface=net.hadess.PowerProfiles
+    path="/{net/hadess,org/freedesktop/UPower}/PowerProfiles"
+    interface="{net.hadess,org.freedesktop.UPower}.PowerProfiles"
     member=ProfileReleased
     peer=(label=unconfined),`,
 	} {

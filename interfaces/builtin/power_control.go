@@ -75,39 +75,40 @@ const powerControlConnectedPlugAppArmor = `
 /sys/firmware/acpi/platform_profile rw,
 
 # Allow configuring power profiles through power-profiles-daemon
+# Support both the legacy net.hadess and modern org.freedesktop.UPower APIs.
 #include <abstractions/dbus-strict>
 
 # Do not constrain the peer label here since the service is D-Bus activated.
 dbus (send)
     bus=system
-    path=/net/hadess/PowerProfiles
-    interface=net.hadess.PowerProfiles
+    path="/{net/hadess,org/freedesktop/UPower}/PowerProfiles"
+    interface="{net.hadess,org.freedesktop.UPower}.PowerProfiles"
     member={HoldProfile,ReleaseProfile}
-    peer=(name=net.hadess.PowerProfiles),
+    peer=(name="{net.hadess,org.freedesktop.UPower}.PowerProfiles"),
 dbus (send)
     bus=system
-    path=/net/hadess/PowerProfiles
+    path="/{net/hadess,org/freedesktop/UPower}/PowerProfiles"
     interface=org.freedesktop.DBus.Properties
     member={Get,GetAll,Set}
-    peer=(name=net.hadess.PowerProfiles),
+    peer=(name="{net.hadess,org.freedesktop.UPower}.PowerProfiles"),
 dbus (send)
     bus=system
-    path=/net/hadess/PowerProfiles
+    path="/{net/hadess,org/freedesktop/UPower}/PowerProfiles"
     interface=org.freedesktop.DBus.Introspectable
     member=Introspect
-    peer=(name=net.hadess.PowerProfiles),
+    peer=(name="{net.hadess,org.freedesktop.UPower}.PowerProfiles"),
 
 # Receive power profile changes and profile hold notifications
 dbus (receive)
     bus=system
-    path=/net/hadess/PowerProfiles
+    path="/{net/hadess,org/freedesktop/UPower}/PowerProfiles"
     interface=org.freedesktop.DBus.Properties
     member=PropertiesChanged
     peer=(label=unconfined),
 dbus (receive)
     bus=system
-    path=/net/hadess/PowerProfiles
-    interface=net.hadess.PowerProfiles
+    path="/{net/hadess,org/freedesktop/UPower}/PowerProfiles"
+    interface="{net.hadess,org.freedesktop.UPower}.PowerProfiles"
     member=ProfileReleased
     peer=(label=unconfined),
 `
