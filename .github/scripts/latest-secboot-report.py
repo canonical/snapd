@@ -339,22 +339,47 @@ def job_failed(job):
     )
 
 
+def streak_result(jobs, tasks):
+    """The notice and exit result: failure, cancelled, or success.
+
+    A day whose only counted problems are cancelled jobs is cancelled.
+    same_streak ignores that, and the process exits 0 so GitHub does
+    not store the day as a failure. A failed task is a real failure.
+    """
+    cancelled = False
+    for job in jobs:
+        if not job_failed(job):
+            continue
+        if conclusion_of(job) == "cancelled":
+            cancelled = True
+            continue
+        return "failure"
+    if any(result == "failed" for result, _, _, _ in tasks):
+        return "failure"
+    if cancelled:
+        return "cancelled"
+    return "success"
+
+
+def _result_label(result):
+    if result == "failure":
+        return "failed"
+    if result == "cancelled":
+        return "cancelled"
+    return "passed"
+
+
 def markdown(jobs, tasks):
     grouped = {name: [] for name in GROUPS}
-    failed = False
     for job in jobs:
         if disabled_arch_package(job):
             continue
-        if job_failed(job):
-            failed = True
         section = classify(job.get("name") or "")
         if section is None:
             continue
         grouped[section].append(job)
-    if any(result == "failed" for result, _, _, _ in tasks):
-        failed = True
 
-    return _render(grouped, tasks, failed)
+    return _render(grouped, tasks, streak_result(jobs, tasks))
 
 
 def _package_row(job):
@@ -403,9 +428,9 @@ def _failed_nested_groups(jobs):
     ]
 
 
-def _render(grouped, tasks, failed):
+def _render(grouped, tasks, result):
     lines = ["# Snapd with latest secboot", ""]
-    lines.append(f"**Result:** {'failed' if failed else 'passed'}")
+    lines.append(f"**Result:** {_result_label(result)}")
     lines.append("")
     lines.extend(
         table(
@@ -483,7 +508,7 @@ def _render(grouped, tasks, failed):
                 rows = [("no spread results", "")]
             lines.extend(table(("Result", "Group"), rows))
         lines.append("")
-    return "\n".join(lines).rstrip() + "\n", failed
+    return "\n".join(lines).rstrip() + "\n", result == "failure"
 
 
 def is_true(value):
@@ -787,6 +812,9 @@ def post_mattermost(url, message):
         raise NotifyError(f"HTTP {exc.code}") from exc
     except urllib.error.URLError as exc:
         raise NotifyError(str(exc.reason)) from exc
+    except OSError as exc:
+        # getresponse() raises TimeoutError, which is not a URLError.
+        raise NotifyError(str(exc)) from exc
     if status >= 300:
         raise NotifyError(f"HTTP {status}")
 
@@ -879,7 +907,7 @@ def main():
     tasks = spread_rows(
         glob.glob("spread-results/**/results.json", recursive=True)
     )
-    body, failed = markdown(jobs, tasks)
+    body, _ = markdown(jobs, tasks)
     with open(
         "snapd-latest-secboot-report.md", "w", encoding="utf-8"
     ) as handle:
@@ -889,7 +917,7 @@ def main():
         with open(summary, "a", encoding="utf-8") as handle:
             handle.write(body)
     print(body)
-    current = "failure" if failed else "success"
+    current = streak_result(jobs, tasks)
     note = None
     # A hand-started run still writes the report and does not move the streak.
     # A failure before the last attempt can still be re-run,
@@ -931,7 +959,9 @@ def main():
         if summary:
             with open(summary, "a", encoding="utf-8") as handle:
                 handle.write(extra)
-    if failed:
+    # A cancel-only day exits 0. GitHub then keeps the run cancelled
+    # instead of recording a failure because this job failed.
+    if current == "failure":
         sys.exit(1)
 
 
