@@ -634,6 +634,68 @@ func (s *noticesSuite) TestPreserveDataKeysIfNotCalledForExpiredNotice(c *C) {
 	c.Check(n2["last-data"], DeepEquals, map[string]any{"other": "new"})
 }
 
+func (s *noticesSuite) TestAddNoticeWithTimestampDataKeys(c *C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	timestamp := time.Now()
+	restore := state.MockNextNoticeTimestamp(timestamp)
+	defer restore()
+
+	id, err := st.AddNotice(nil, state.ChangeUpdateNotice, "foo", &state.AddNoticeOptions{
+		Data:              map[string]string{"other": "value"},
+		TimestampDataKeys: []string{"first-ts", "last-ts"},
+	})
+	c.Assert(err, IsNil)
+	notice := st.Notice(id)
+	c.Assert(notice, NotNil)
+	n := noticeToMap(c, notice)
+	c.Check(n["last-data"], DeepEquals, map[string]any{
+		"other":    "value",
+		"first-ts": timestamp.UTC().Format(time.RFC3339Nano),
+		"last-ts":  timestamp.UTC().Format(time.RFC3339Nano),
+	})
+
+	// TimestampDataKeys works when no Data map is provided
+	id2, err := st.AddNotice(nil, state.ChangeUpdateNotice, "bar", &state.AddNoticeOptions{
+		TimestampDataKeys: []string{"ts"},
+	})
+	c.Assert(err, IsNil)
+	notice2 := st.Notice(id2)
+	c.Assert(notice2, NotNil)
+	n2 := noticeToMap(c, notice2)
+	c.Check(n2["last-data"], DeepEquals, map[string]any{
+		"ts": timestamp.UTC().Format(time.RFC3339Nano),
+	})
+
+	// When a key is both preserved and in TimestampDataKeys, the preserved
+	// value from the previous occurrence takes precedence over the new
+	// notice timestamp.
+	newTimestamp := timestamp.Add(time.Hour)
+	restore = state.MockNextNoticeTimestamp(newTimestamp)
+	id3, err := st.AddNotice(nil, state.ChangeUpdateNotice, "bar", &state.AddNoticeOptions{
+		TimestampDataKeys: []string{"ts"},
+		PreserveDataKeysIf: map[string]func(map[string]string) bool{
+			"ts": func(oldData map[string]string) bool {
+				return true
+			},
+		},
+	})
+	restore()
+	c.Assert(err, IsNil)
+	// Notice reoccurred.
+	c.Assert(id2, Equals, id3)
+	notice3 := st.Notice(id3)
+	c.Assert(notice3, NotNil)
+	n3 := noticeToMap(c, notice3)
+	c.Check(n3["last-occurred"], Equals, newTimestamp.UTC().Format(time.RFC3339Nano))
+	c.Check(n3["last-data"], DeepEquals, map[string]any{
+		"ts": timestamp.UTC().Format(time.RFC3339Nano),
+	})
+	c.Check(n3["last-data"], DeepEquals, n2["last-data"])
+}
+
 func (s *noticesSuite) TestRepeatAfterFirst(c *C) {
 	s.testRepeatAfter(c, 10*time.Second, 0, 10*time.Second)
 }

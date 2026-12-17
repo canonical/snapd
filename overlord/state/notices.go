@@ -434,6 +434,10 @@ type AddNoticeOptions struct {
 	// It has no effect on a notice's first occurrence.
 	PreserveDataKeysIf map[string]func(oldData map[string]string) bool
 
+	// TimestampDataKeys lists keys in Data to assign the notice timestamp.
+	// Preserved keys take precedence over timestamp keys on reoccurrence.
+	TimestampDataKeys []string
+
 	// RepeatAfter defines how long after this notice was last repeated we
 	// should allow it to repeat. Zero means always repeat.
 	RepeatAfter time.Duration
@@ -487,6 +491,16 @@ func (s *State) doAddNotice(userID *uint32, noticeType NoticeType, key string, o
 	}
 
 	now := s.NextNoticeTimestamp().UTC()
+	if len(options.TimestampDataKeys) > 0 {
+		if options.Data == nil {
+			options.Data = map[string]string{}
+		}
+
+		for _, key := range options.TimestampDataKeys {
+			options.Data[key] = now.Format(time.RFC3339Nano)
+		}
+	}
+
 	newOrRepeated := false
 	uid, hasUserID := flattenUserID(userID)
 	uniqueKey := noticeKey{hasUserID, uid, noticeType, key}
