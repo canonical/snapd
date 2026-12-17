@@ -1010,14 +1010,39 @@ func (r *rawTestSuite) TestRawUpdaterInternalErrors(c *C) {
 	c.Assert(rw, IsNil)
 }
 
-func (r *rawTestSuite) mockUFSLogicalUnitSysfs(c *C, name, ro, writeProtect string) {
+// mockUFSLogicalUnitSysfs mocks the sysfs entries of a UFS logical unit and
+// of the UFS controller of the device it belongs to. An empty value leaves the
+// corresponding attribute out.
+func (r *rawTestSuite) mockUFSLogicalUnitSysfs(c *C, name, ro, writeProtectMode, powerOnWPE, permanentWPE string) {
 	dirs.SetRootDir(r.dir)
 
-	luDir := filepath.Join(r.dir, "sys", "block", name)
-	c.Assert(os.MkdirAll(filepath.Join(luDir, "device", "unit_descriptor"), 0755), IsNil)
-	c.Assert(os.WriteFile(filepath.Join(luDir, "ro"), []byte(ro+"\n"), 0644), IsNil)
-	if writeProtect != "" {
-		c.Assert(os.WriteFile(filepath.Join(luDir, "device", "unit_descriptor", "lu_write_protect"), []byte(writeProtect+"\n"), 0644), IsNil)
+	ufshcDir := filepath.Join(dirs.SysfsDir, "devices/platform/soc/11270000.ufshci")
+	luDir := filepath.Join(ufshcDir, "host0/target0:0:0/0:0:0:0")
+	blockDir := filepath.Join(luDir, "block", name)
+	sysBlockDir := filepath.Join(dirs.SysfsDir, "block")
+
+	c.Assert(os.MkdirAll(filepath.Join(luDir, "unit_descriptor"), 0755), IsNil)
+	c.Assert(os.MkdirAll(filepath.Join(ufshcDir, "flags"), 0755), IsNil)
+	c.Assert(os.MkdirAll(blockDir, 0755), IsNil)
+	c.Assert(os.MkdirAll(sysBlockDir, 0755), IsNil)
+
+	// the block device links back to its logical unit, and /sys/block to
+	// the block device, as the kernel does
+	c.Assert(os.Symlink("../../../0:0:0:0", filepath.Join(blockDir, "device")), IsNil)
+	rel, err := filepath.Rel(sysBlockDir, blockDir)
+	c.Assert(err, IsNil)
+	c.Assert(os.Symlink(rel, filepath.Join(sysBlockDir, name)), IsNil)
+
+	c.Assert(os.WriteFile(filepath.Join(blockDir, "ro"), []byte(ro+"\n"), 0644), IsNil)
+	for _, attr := range []struct{ path, value string }{
+		{filepath.Join(luDir, "unit_descriptor", "lun_write_protect"), writeProtectMode},
+		{filepath.Join(ufshcDir, "flags", "power_on_wpe"), powerOnWPE},
+		{filepath.Join(ufshcDir, "flags", "permanent_wpe"), permanentWPE},
+	} {
+		if attr.value == "" {
+			continue
+		}
+		c.Assert(os.WriteFile(attr.path, []byte(attr.value+"\n"), 0644), IsNil)
 	}
 }
 
@@ -1090,24 +1115,42 @@ func (r *rawTestSuite) testRawUpdaterBackupUpdateRestoreDifferentUFS(c *C, updat
 }
 
 func (r *rawTestSuite) TestRawUpdaterBackupUpdateRestoreDifferentUFS(c *C) {
-	// lu_write_protect is not exposed by all kernels
-	for _, writeProtect := range []string{"", "0x00"} {
+	for _, tc := range []struct {
+		ro, writeProtectMode, powerOnWPE, permanentWPE string
+	}{
+		{"0", "0x00", "false", "false"},
+		// a write protect mode only takes effect when the matching
+		// device flag is set, and boot logical units are commonly
+		// configured with the power on mode
+		{"0", "0x01", "false", "false"},
+		{"0", "0x02", "false", "false"},
+	} {
 		r.SetUpTest(c)
-		r.mockUFSLogicalUnitSysfs(c, "sda", "0", writeProtect)
+		r.mockUFSLogicalUnitSysfs(c, "sda", tc.ro, tc.writeProtectMode, tc.powerOnWPE, tc.permanentWPE)
 		r.testRawUpdaterBackupUpdateRestoreDifferentUFS(c, "")
 	}
 }
 
 func (r *rawTestSuite) TestRawUpdaterUpdateUFSWriteProtected(c *C) {
 	for _, tc := range []struct {
-		ro, writeProtect, err string
+		ro, writeProtectMode, powerOnWPE, permanentWPE, err string
 	}{
-		{"1", "", `cannot open device for writing: UFS logical unit .*/sda is read-only`},
-		{"0", "0x01", `cannot open device for writing: UFS logical unit .*/sda is power on write-protected`},
-		{"0", "0x02", `cannot open device for writing: UFS logical unit .*/sda is permanently write-protected`},
+		{"1", "0x00", "false", "false", `cannot open device for writing: UFS logical unit .*/sda is read-only`},
+		{"1", "0x01", "true", "false", `cannot open device for writing: UFS logical unit .*/sda is power on write-protected`},
+		// the logical unit may have been protected since the kernel
+		// last read its write protect bit
+		{"0", "0x01", "true", "false", `cannot open device for writing: UFS logical unit .*/sda is power on write-protected`},
+		{"1", "0x02", "false", "true", `cannot open device for writing: UFS logical unit .*/sda is permanently write-protected`},
+		// a reserved mode is refused rather than assumed harmless
+		{"0", "0x03", "false", "false", `cannot open device for writing: UFS logical unit .*/sda is write-protected \(unknown mode 0x03\)`},
+		// the attributes of a logical unit that was found by its
+		// boot_lun_id are expected to be readable
+		{"0", "", "false", "false", `cannot open device for writing: cannot read the write protect mode of .*/sda: .* no such file or directory`},
+		{"0", "0x01", "", "false", `cannot open device for writing: cannot read UFS device flag power_on_wpe: .* no such file or directory`},
+		{"0", "0x02", "false", "", `cannot open device for writing: cannot read UFS device flag permanent_wpe: .* no such file or directory`},
 	} {
 		r.SetUpTest(c)
-		r.mockUFSLogicalUnitSysfs(c, "sda", tc.ro, tc.writeProtect)
+		r.mockUFSLogicalUnitSysfs(c, "sda", tc.ro, tc.writeProtectMode, tc.powerOnWPE, tc.permanentWPE)
 		r.testRawUpdaterBackupUpdateRestoreDifferentUFS(c, tc.err)
 	}
 }
