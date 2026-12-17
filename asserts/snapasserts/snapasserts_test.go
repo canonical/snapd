@@ -114,6 +114,41 @@ func makeDigest(rev int) string {
 	return string(d)
 }
 
+func (s *snapassertsSuite) TestFindSnapRevisionByID(c *C) {
+	addRevision := func(digest string) asserts.Assertion {
+		rev, err := s.storeSigning.Sign(asserts.SnapRevisionType, map[string]any{
+			"snap-id":       "snap-id-1",
+			"snap-sha3-384": digest,
+			"snap-size":     "100",
+			"snap-revision": "12",
+			"developer-id":  s.dev1Acct.AccountID(),
+			"timestamp":     time.Now().Format(time.RFC3339),
+		}, nil, "")
+		c.Assert(err, IsNil)
+		c.Assert(s.localDB.Add(rev), IsNil)
+		return rev
+	}
+
+	want := addRevision(makeDigest(12))
+	got, err := snapasserts.FindSnapRevisionByID(s.localDB, "snap-id-1", snap.R(12))
+	c.Assert(err, IsNil)
+	c.Check(got, DeepEquals, want)
+
+	got, err = snapasserts.FindSnapRevisionByID(s.localDB, "snap-id-2", snap.R(12))
+	c.Check(errors.Is(err, &asserts.NotFoundError{}), Equals, true)
+	c.Check(got, IsNil)
+
+	got, err = snapasserts.FindSnapRevisionByID(s.localDB, "snap-id-1", snap.R(13))
+	c.Check(errors.Is(err, &asserts.NotFoundError{}), Equals, true)
+	c.Check(got, IsNil)
+
+	// A different digest can identify another assertion for the same ID and revision.
+	addRevision(makeDigest(13))
+	got, err = snapasserts.FindSnapRevisionByID(s.localDB, "snap-id-1", snap.R(12))
+	c.Check(err, ErrorMatches, `internal error: multiple snap-revision assertions found that match \(snap-id=snap-id-1, snap-revision=12\)`)
+	c.Check(got, IsNil)
+}
+
 func (s *snapassertsSuite) TestCrossCheckHappy(c *C) {
 	digest := makeDigest(12)
 	size := uint64(len(fakeSnap(12)))
