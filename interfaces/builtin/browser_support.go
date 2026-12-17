@@ -25,6 +25,7 @@ import (
 	"github.com/snapcore/snapd/interfaces"
 	"github.com/snapcore/snapd/interfaces/apparmor"
 	"github.com/snapcore/snapd/interfaces/seccomp"
+	"github.com/snapcore/snapd/interfaces/udev"
 	apparmor_sandbox "github.com/snapcore/snapd/sandbox/apparmor"
 	"github.com/snapcore/snapd/snap"
 	"github.com/snapcore/snapd/strutil"
@@ -210,6 +211,14 @@ deny /sys/devices/virtual/block/dm-[0-9]*/dm/name r,
 /run/udev/data/b230:[0-9]* r, # /dev/zvol*
 /run/udev/data/c21:[0-9]* r,  # /dev/sg*
 /run/udev/data/+usb:[0-9]* r,
+
+# serial device access (WebSerial)
+# This one is Chromium-specific.
+/proc/tty/drivers r,
+# These are the actual serial ports
+# Note that we exclude consoles (/dev/ttyN).
+/dev/ttyS[0-9][0-9]* rwk,
+/dev/tty[A-Z][A-Z][A-Z][0-9][0-9]* rwk,
 
 # experimental
 /run/udev/data/b252:[0-9]* r,
@@ -421,6 +430,20 @@ func (iface *browserSupportInterface) SecCompConnectedPlug(spec *seccomp.Specifi
 		snippet += browserSupportConnectedPlugSecCompWithSandbox
 	}
 	spec.AddSnippet(snippet)
+	return nil
+}
+
+func (iface *browserSupportInterface) UDevConnectedPlug(spec *udev.Specification, plug *interfaces.ConnectedPlug, slot *interfaces.ConnectedSlot) error {
+	// Tag devices to expose for WebSerial.
+	// This covers built-in serial ports on x86 and derivatives.
+	spec.TagDevice(`SUBSYSTEM=="tty", KERNEL=="ttyS[0-9][0-9]*"`)
+	// This covers the other ones, which all seem to use three-letter
+	// acronyms (see <https://unix.stackexchange.com/a/367882/44348>).
+	// - ttyUSB0
+	// - ttyACM0
+	// - ttyAMA0 (used for UART on ARM)
+	// - ttySAC0 (observed on some ARM devices)
+	spec.TagDevice(`SUBSYSTEM=="tty", KERNEL=="tty[A-Z][A-Z][A-Z][0-9][0-9]*"`)
 	return nil
 }
 
