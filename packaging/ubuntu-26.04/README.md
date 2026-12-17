@@ -16,7 +16,7 @@ build.  The `--interactive` switch allows us to pass a script to bash on stdin.
 The `--userns host` option maps the ID of the calling user to root inside the
 container.
 
-We are using a Ubuntu 24.04 container (noble) for the build.
+We are using a Ubuntu 26.04 container (resolute) for the build.
 
 The `BASH_XTRACEFD` environment variable is preserved, along with the file
 descriptor. This allows the outer script to differentiate trace output from
