@@ -569,27 +569,75 @@ func (s *noticesSuite) TestAddNoticeWithTimestampDataKeys(c *C) {
 		"ts": timestamp.UTC().Format(time.RFC3339Nano),
 	})
 
-	// When a key is both preserved and in TimestampDataKeys, the preserved
-	// value from the previous occurrence takes precedence over the new
-	// notice timestamp.
-	newTimestamp := timestamp.Add(time.Hour)
-	restore = state.MockNextNoticeTimestamp(newTimestamp)
-	id3, err := st.AddNotice(nil, state.ChangeUpdateNotice, "bar", &state.AddNoticeOptions{
+	// A caller-supplied value in Data is overwritten by the timestamp
+	id3, err := st.AddNotice(nil, state.ChangeUpdateNotice, "baz", &state.AddNoticeOptions{
+		Data:              map[string]string{"ts": "caller-supplied"},
 		TimestampDataKeys: []string{"ts"},
-		PreserveDataKeys:  []string{"ts"},
 	})
-	restore()
 	c.Assert(err, IsNil)
-	// Notice reoccurred.
-	c.Assert(id2, Equals, id3)
 	notice3 := st.Notice(id3)
 	c.Assert(notice3, NotNil)
 	n3 := noticeToMap(c, notice3)
-	c.Check(n3["last-occurred"], Equals, newTimestamp.UTC().Format(time.RFC3339Nano))
 	c.Check(n3["last-data"], DeepEquals, map[string]any{
 		"ts": timestamp.UTC().Format(time.RFC3339Nano),
 	})
-	c.Check(n3["last-data"], DeepEquals, n2["last-data"])
+}
+
+func (s *noticesSuite) TestRepeatWithTimestampDataKeys(c *C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	first := time.Now()
+	restoreFirst := state.MockNextNoticeTimestamp(first)
+	id1, err := st.AddNotice(nil, state.ChangeUpdateNotice, "foo", &state.AddNoticeOptions{
+		TimestampDataKeys: []string{"ts"},
+	})
+	restoreFirst()
+	c.Assert(err, IsNil)
+	notice1 := st.Notice(id1)
+	c.Assert(notice1, NotNil)
+	n1 := noticeToMap(c, notice1)
+	c.Check(n1["last-data"], DeepEquals, map[string]any{
+		"ts": first.UTC().Format(time.RFC3339Nano),
+	})
+
+	// On plain reoccurrence, the timestamp is refreshed to the new timestamp
+	second := first.Add(time.Hour)
+	restoreSecond := state.MockNextNoticeTimestamp(second)
+	defer restoreSecond()
+	id2, err := st.AddNotice(nil, state.ChangeUpdateNotice, "foo", &state.AddNoticeOptions{
+		TimestampDataKeys: []string{"ts"},
+	})
+	c.Assert(err, IsNil)
+	c.Assert(id2, Equals, id1)
+	notice2 := st.Notice(id2)
+	c.Assert(notice2, NotNil)
+	n2 := noticeToMap(c, notice2)
+	c.Check(n2["last-occurred"], Equals, second.UTC().Format(time.RFC3339Nano))
+	c.Check(n2["last-data"], DeepEquals, map[string]any{
+		"ts": second.UTC().Format(time.RFC3339Nano),
+	})
+
+	// When a key is both preserved and in TimestampDataKeys, the preserved
+	// value from the previous occurrence takes precedence over the new
+	// notice timestamp.
+	third := second.Add(time.Hour)
+	restoreThird := state.MockNextNoticeTimestamp(third)
+	defer restoreThird()
+	id3, err := st.AddNotice(nil, state.ChangeUpdateNotice, "foo", &state.AddNoticeOptions{
+		TimestampDataKeys: []string{"ts"},
+		PreserveDataKeys:  []string{"ts"},
+	})
+	c.Assert(err, IsNil)
+	c.Assert(id3, Equals, id1)
+	notice3 := st.Notice(id3)
+	c.Assert(notice3, NotNil)
+	n3 := noticeToMap(c, notice3)
+	c.Check(n3["last-occurred"], Equals, third.UTC().Format(time.RFC3339Nano))
+	c.Check(n3["last-data"], DeepEquals, map[string]any{
+		"ts": second.UTC().Format(time.RFC3339Nano),
+	})
 }
 
 func (s *noticesSuite) TestRepeatAfterFirst(c *C) {
