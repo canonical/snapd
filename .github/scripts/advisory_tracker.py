@@ -545,6 +545,10 @@ def _state_map(value: Any) -> tuple[StateRelation, ...]:
             raise TrackerError(
                 f"cannot load config: state_map direction {direction} is unknown"
             )
+        if advisory in {"published", "closed"} and direction in {"to-advisory", "both"}:
+            raise TrackerError(
+                f"cannot load config: state_map cannot drive advisory {advisory} from Jira"
+            )
         if jira in seen_jira:
             raise TrackerError(f"cannot load config: duplicate Jira status {jira}")
         seen_jira.add(jira)
@@ -1694,19 +1698,6 @@ class Tracker:
             data={"body": adf_doc([text])},
         )
 
-    def comment_on_advisory(self, ghsa_id: str, body: str) -> None:
-        result = self._advisory_request(
-            "POST",
-            "https://api.github.com/repos/"
-            f"{self.repo}/security-advisories/{ghsa_id}/comments",
-            {"body": body},
-        )
-        if result.status not in {200, 201}:
-            raise TrackerError(
-                f"cannot comment on advisory: HTTP {result.status}",
-                result.status,
-            )
-
     def set_status(self, key: str, status_name: str) -> None:
         payload = _call_jira(self.jira.get_transitions, key) or {}
         if not isinstance(payload, dict):
@@ -2167,15 +2158,6 @@ def _sync_note(
         row.notifications.append("not synced")
 
 
-def _comment_change(tracker: Tracker, report: Report, row: AdvisoryRow, body: str) -> None:
-    try:
-        tracker.comment_on_advisory(row.ghsa_id, body)
-    except TrackerError as exc:
-        if exc.status in {401, 403}:
-            raise
-        _remember_error(report, row, f"{row.ghsa_id}: {exc}")
-
-
 def _status_of(latest: dict[str, str], issue: Issue) -> str:
     return latest.get(issue.key, issue.status)
 
@@ -2225,9 +2207,6 @@ def _sync_states(
         current_rank is not None and ADVISORY_STATE_RANK[target] > current_rank
     )
     if any(relation.drives_advisory() for _, relation in lowest) and jira_ahead:
-        described = ", ".join(
-            f"{_status_of(latest, issue)} ({issue.key})" for issue, _ in lowest
-        )
         if target == "triage":
             _remember_error(report, row, f"{row.ghsa_id}: cannot set advisory state triage")
         elif not writes.advisory_tracker_create:
@@ -2244,13 +2223,18 @@ def _sync_states(
                 row.state = target
                 forwarded = True
                 row.notifications.append(f"set state {target}")
-                _comment_change(
-                    tracker,
-                    report,
-                    row,
-                    f"{AUTOMATION_MARK} set state from {previous} to {target}. "
-                    f"Lowest child status is {described}.",
-                )
+                for issue, _relation in lowest:
+                    status = _status_of(latest, issue)
+                    try:
+                        tracker.comment_on_issue(
+                            issue.key,
+                            f"{AUTOMATION_MARK} set advisory state from {previous} "
+                            f"to {target} because this ticket is {status}.",
+                        )
+                    except TrackerError as exc:
+                        if exc.status in {401, 403}:
+                            raise
+                        _remember_error(report, row, f"{row.ghsa_id}: {exc}")
     if forwarded:
         return
     backward = _jira_target(tracker.config, row.state)

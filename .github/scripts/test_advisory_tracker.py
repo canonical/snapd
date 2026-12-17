@@ -2059,7 +2059,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
             config=state_config(
                 [
                     ("draft", "In Progress", "to-advisory"),
-                    ("published", "Done", "to-advisory"),
+                    ("published", "Done", "none"),
                 ]
             ),
         )
@@ -2067,10 +2067,13 @@ class AdvisoryTrackerTests(unittest.TestCase):
         self.assertEqual(advisory["state"], "draft")
         self.assertEqual(client.state_updates, [(EMBER, "draft")])
         self.assertIn("set state draft", report.advisories[0].notifications)
-        self.assertEqual(len(client.comments), 1)
-        self.assertIn("from triage to draft", client.comments[0][1])
-        self.assertIn("In Progress (SNAPDENG-21)", client.comments[0][1])
-        self.assertNotIn("Done", client.comments[0][1])
+        self.assertEqual(client.comments, [])
+        self.assertEqual(len(client.jira_comments), 1)
+        self.assertEqual(client.jira_comments[0][0], "SNAPDENG-21")
+        self.assertIn("from triage to draft", client.jira_comments[0][1])
+        self.assertIn("this ticket is In Progress", client.jira_comments[0][1])
+        self.assertNotIn("Done", client.jira_comments[0][1])
+        self.assertNotIn("SNAPDENG-20", client.jira_comments[0][1])
 
     def test_to_advisory_does_not_lower_the_advisory(self):
         advisory = sample_advisory(
@@ -2140,7 +2143,7 @@ class AdvisoryTrackerTests(unittest.TestCase):
         config = state_config(
             [
                 ("draft", "In Progress", "both"),
-                ("published", "Done", "both"),
+                ("published", "Done", "to-jira"),
             ]
         )
         run(client, config=config)
@@ -2208,11 +2211,11 @@ class AdvisoryTrackerTests(unittest.TestCase):
         )
         report = run(
             client,
-            config=state_config([("published", "Done", "to-advisory")]),
+            config=state_config([("draft", "In Progress", "to-advisory")]),
         )
         self.assertEqual(report.errors, [])
-        self.assertEqual(advisory["state"], "published")
-        self.assertEqual(client.state_updates, [(EMBER, "published")])
+        self.assertEqual(advisory["state"], "draft")
+        self.assertEqual(client.state_updates, [(EMBER, "draft")])
 
     def test_comment_failure_keeps_the_new_state(self):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)")
@@ -2220,12 +2223,12 @@ class AdvisoryTrackerTests(unittest.TestCase):
             [advisory],
             [anchor(), jira_issue("SNAPDENG-21", "Ember Falcon", "In Progress", EMBER)],
         )
-        client.comment_status = 500
+        client.jira_comment_status = 500
         report = run(
             client, config=state_config([("draft", "In Progress", "to-advisory")])
         )
         self.assertEqual(advisory["state"], "draft")
-        self.assertIn("cannot comment on advisory: HTTP 500", report.errors[0])
+        self.assertIn("cannot call Jira: HTTP 500", report.errors[0])
         self.assertNotIn("secret-body", report.errors[0])
 
     def test_state_change_auth_failure_aborts(self):
@@ -2249,6 +2252,28 @@ class AdvisoryTrackerTests(unittest.TestCase):
         with self.assertRaises(tracker.TrackerError) as caught:
             tracker.config_from_mapping(raw)
         self.assertIn("duplicate Jira status Done", str(caught.exception))
+
+    def test_state_map_rejects_jira_driven_publish_and_close(self):
+        with open(CONFIG_PATH, encoding="utf-8") as handle:
+            raw = tracker.parse_yaml(handle.read())
+        for advisory, jira, direction in (
+            ("published", "Done", "to-advisory"),
+            ("closed", "Rejected", "both"),
+        ):
+            raw["state_map"] = [
+                {"advisory": advisory, "jira": jira, "direction": direction}
+            ]
+            with self.assertRaises(tracker.TrackerError) as caught:
+                tracker.config_from_mapping(raw)
+            self.assertIn(
+                f"cannot drive advisory {advisory} from Jira",
+                str(caught.exception),
+            )
+        raw["state_map"] = [
+            {"advisory": "published", "jira": "Done", "direction": "to-jira"}
+        ]
+        config = tracker.config_from_mapping(raw)
+        self.assertEqual(config.state_map[0].direction, "to-jira")
 
     def test_to_jira_moves_up_to_the_first_listed_status(self):
         advisory = sample_advisory(EMBER, "pins a map (Ember Falcon)", state="draft")
