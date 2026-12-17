@@ -21,7 +21,9 @@ package builtin_test
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 
 	. "gopkg.in/check.v1"
 
@@ -30,9 +32,11 @@ import (
 	"github.com/snapcore/snapd/interfaces/builtin"
 	"github.com/snapcore/snapd/interfaces/configfiles"
 	"github.com/snapcore/snapd/interfaces/ldconfig"
+	"github.com/snapcore/snapd/interfaces/symlinks"
 	"github.com/snapcore/snapd/osutil"
 	"github.com/snapcore/snapd/release"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/testutil"
 )
 
@@ -99,6 +103,110 @@ func (s *CudaDriverLibsInterfaceSuite) TestName(c *C) {
 
 func (s *CudaDriverLibsInterfaceSuite) TestSanitizeSlot(c *C) {
 	c.Assert(interfaces.BeforePrepareSlot(s.iface, s.slotInfo), IsNil)
+}
+
+const cudaKernelProvider = `name: cuda-provider
+type: kernel
+version: 1
+components:
+  comp1:
+    type: standard
+  comp2:
+    type: standard
+slots:
+  cuda:
+    interface: cuda-driver-libs
+    compatibility: cuda-12-ubuntu-2404
+    expose-nvidia-tools: true
+    library-source:
+      - $SNAP_COMPONENT(comp1)/usr/lib
+      - $SNAP_COMPONENT(comp2)/usr/lib
+`
+
+func (s *CudaDriverLibsInterfaceSuite) TestCudaToolPolicy(c *C) {
+	for _, yaml := range []string{
+		strings.Replace(cudaKernelProvider, "type: kernel", "type: app", 1),
+		strings.Replace(cudaKernelProvider, "$SNAP_COMPONENT(comp1)", "$SNAP", 1),
+		strings.Replace(cudaKernelProvider, "true", "invalid", 1),
+		strings.Replace(cudaKernelProvider, "type: standard", "type: kernel-modules", 1),
+		strings.Split(cudaKernelProvider, "library-source:")[0] + "library-source: []\n",
+	} {
+		slot := MockSlot(c, yaml, nil, "cuda")
+		c.Check(interfaces.BeforePrepareSlot(s.iface, slot), NotNil)
+	}
+}
+
+func (s *CudaDriverLibsInterfaceSuite) TestCudaToolLinks(c *C) {
+	defer release.MockOnClassic(true)()
+	defer dirs.SetRootDir(dirs.GlobalRootDir)
+	dirs.SetRootDir(c.MkDir())
+	comps := []compRawInfo{
+		{"component: cuda-provider+comp1\ntype: standard", snap.R(11)},
+		{"component: cuda-provider+comp2\ntype: standard", snap.R(22)},
+	}
+	bin := filepath.Join(snap.ComponentMountDir("comp1", snap.R(11), "cuda-provider"), "usr/bin")
+	c.Assert(os.MkdirAll(bin, 0755), IsNil)
+	for _, name := range []string{"nvidia-smi", "nvidia-debugdump", "unrelated"} {
+		c.Assert(os.WriteFile(filepath.Join(bin, name), nil, 0755), IsNil)
+	}
+	for n := 0; n <= 2; n++ {
+		slot, info := mockConnectedSlotWithComps(c, cudaKernelProvider, &snap.SideInfo{Revision: snap.R(5)}, comps[:n], "cuda")
+		c.Assert(interfaces.BeforePrepareSlot(s.iface, info), IsNil)
+		spec := &symlinks.Specification{}
+		c.Assert(spec.AddConnectedPlug(s.iface, s.plug, slot), IsNil)
+		if n == 1 {
+			c.Check(spec.Symlinks(), DeepEquals, map[string]symlinks.SymlinkToTarget{
+				filepath.Join(dirs.GlobalRootDir, "var/lib/snapd/export/cuda-bin"): {
+					"nvidia-smi":       filepath.Join(bin, "nvidia-smi"),
+					"nvidia-debugdump": filepath.Join(bin, "nvidia-debugdump"),
+				},
+			})
+		} else {
+			c.Check(spec.Symlinks(), HasLen, 0)
+		}
+	}
+	spec := &symlinks.Specification{}
+	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.slot), IsNil)
+	c.Check(spec.Symlinks(), HasLen, 0)
+}
+
+func (s *CudaDriverLibsInterfaceSuite) TestCudaToolDisconnect(c *C) {
+	defer release.MockOnClassic(true)()
+	defer dirs.SetRootDir(dirs.GlobalRootDir)
+	dirs.SetRootDir(c.MkDir())
+	repo := interfaces.NewRepository()
+	backend := &symlinks.Backend{}
+	c.Assert(repo.AddBackend(backend), IsNil)
+	c.Assert(repo.AddInterface(s.iface), IsNil)
+	c.Assert(repo.AddAppSet(s.plug.AppSet()), IsNil)
+	comps := []compRawInfo{{"component: cuda-provider+comp1\ntype: standard", snap.R(11)}}
+	slot, info := mockConnectedSlotWithComps(c, cudaKernelProvider, &snap.SideInfo{Revision: snap.R(5)}, comps, "cuda")
+	c.Assert(repo.AddAppSet(slot.AppSet()), IsNil)
+	ref := interfaces.NewConnRef(s.plugInfo, info)
+	_, err := repo.Connect(ref, nil, nil, nil, nil, nil)
+	c.Assert(err, IsNil)
+	setup := func() error {
+		return backend.Setup(s.plug.AppSet(), interfaces.ConfinementOptions{}, interfaces.SetupContext{}, repo, nil)
+	}
+	bin := filepath.Join(snap.ComponentMountDir("comp1", snap.R(11), "cuda-provider"), "usr/bin")
+	c.Assert(os.MkdirAll(bin, 0755), IsNil)
+	tool := filepath.Join(bin, "nvidia-smi")
+	link := filepath.Join(dirs.SnapExportDirUnder(dirs.GlobalRootDir), "cuda-bin/nvidia-smi")
+	// A bad payload is skipped rather than failing the system snap setup.
+	c.Assert(os.Symlink("other", tool), IsNil)
+	c.Assert(setup(), IsNil)
+	c.Check(link, testutil.LFileAbsent)
+	c.Assert(os.Remove(tool), IsNil)
+	c.Assert(os.WriteFile(tool, nil, 0755), IsNil)
+	c.Assert(setup(), IsNil)
+	// Links not pointing into snap content are not snapd's to remove.
+	foreign := filepath.Join(filepath.Dir(link), "foreign")
+	c.Assert(os.Symlink("/usr/bin/true", foreign), IsNil)
+	c.Check(link, testutil.SymlinkTargetEquals, tool)
+	c.Assert(repo.Disconnect(ref.PlugRef.Snap, ref.PlugRef.Name, ref.SlotRef.Snap, ref.SlotRef.Name), IsNil)
+	c.Assert(setup(), IsNil)
+	c.Check(link, testutil.LFileAbsent)
+	c.Check(foreign, testutil.SymlinkTargetEquals, "/usr/bin/true")
 }
 
 func (s *CudaDriverLibsInterfaceSuite) TestSanitizeSlotError(c *C) {
@@ -325,4 +433,52 @@ func (s *CudaDriverLibsInterfaceSuite) TestAutoConnect(c *C) {
 
 func (s *CudaDriverLibsInterfaceSuite) TestInterfaces(c *C) {
 	c.Check(builtin.Interfaces(), testutil.DeepContains, s.iface)
+}
+
+func (s *CudaDriverLibsInterfaceSuite) TestCudaToolRevisionsAndPayloads(c *C) {
+	defer dirs.SetRootDir(dirs.GlobalRootDir)
+	dirs.SetRootDir(c.MkDir())
+	out := filepath.Join(dirs.GlobalRootDir, "var/lib/snapd/export/cuda-bin")
+	mk := func(inst string, rev snap.Revision, tools map[string]os.FileMode) string {
+		bin := filepath.Join(snap.ComponentMountDir("comp1", rev, naming.InstanceName(inst)), "usr/bin")
+		c.Assert(os.MkdirAll(bin, 0755), IsNil)
+		for n, m := range tools {
+			c.Assert(os.WriteFile(filepath.Join(bin, n), nil, m), IsNil)
+		}
+		return bin
+	}
+	gen := func(key string, rev snap.Revision) (map[string]symlinks.SymlinkToTarget, error) {
+		yaml := cudaKernelProvider
+		si := &snap.SideInfo{Revision: snap.R(5)}
+		comps := []compRawInfo{{"component: cuda-provider+comp1\ntype: standard", rev}}
+		slot, _ := mockConnectedSlotWithComps(c, yaml, si, comps, "cuda")
+		if key != "" {
+			slot.AppSet().Info().InstanceKey = key
+		}
+		spec := &symlinks.Specification{}
+		err := spec.AddConnectedPlug(s.iface, s.plug, slot)
+		return spec.Symlinks(), err
+	}
+	restore := release.MockOnClassic(true)
+	mk("cuda-provider", snap.R(1), map[string]os.FileMode{"nvidia-smi": 0755})
+	bin2 := mk("cuda-provider", snap.R(2), map[string]os.FileMode{"nvidia-smi": 0755, "nvidia-debugdump": 0755})
+	l, err := gen("", snap.R(1))
+	c.Assert(err, IsNil)
+	c.Check(l[out], HasLen, 1)
+	l, err = gen("", snap.R(2))
+	c.Assert(err, IsNil)
+	c.Check(l[out]["nvidia-debugdump"], Equals, filepath.Join(bin2, "nvidia-debugdump"))
+	mk("cuda-provider", snap.R(3), map[string]os.FileMode{"nvidia-smi": 0644})
+	l, err = gen("", snap.R(3))
+	c.Assert(err, IsNil)
+	c.Check(l, HasLen, 0)
+	binP := mk("cuda-provider_foo", snap.R(4), map[string]os.FileMode{"nvidia-smi": 0755})
+	l, err = gen("foo", snap.R(4))
+	c.Assert(err, IsNil)
+	c.Check(l[out]["nvidia-smi"], Equals, filepath.Join(binP, "nvidia-smi"))
+	restore()
+	defer release.MockOnClassic(false)()
+	l, err = gen("", snap.R(2))
+	c.Assert(err, IsNil)
+	c.Check(l, HasLen, 0)
 }
