@@ -135,7 +135,7 @@ post:
                 its YAML stdout when the FDE state managed by Snapd exists and
                 contains at least one primary key. If that state is absent or
                 contains no primary keys, the line is omitted. Encrypted systems
-                are therefore not detected cases such as the following:
+                are therefore not detected in cases such as the following:
 
                 - the system is not in run mode (Snapd only initialises its FDE
                   state in run mode);
