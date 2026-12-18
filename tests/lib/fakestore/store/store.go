@@ -45,6 +45,7 @@ import (
 	"github.com/snapcore/snapd/asserts/systestkeys"
 	"github.com/snapcore/snapd/logger"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/integrity"
 	"github.com/snapcore/snapd/snap/snapfile"
 	"github.com/snapcore/snapd/snapdenv"
 	"github.com/snapcore/snapd/store"
@@ -269,6 +270,7 @@ func makeRevision(info *snap.Info) int {
 }
 
 type essentialInfo struct {
+	Integrity   []asserts.IntegrityData
 	Name        string
 	SnapID      string
 	DeveloperID string
@@ -328,7 +330,9 @@ func (s *Store) snapEssentialInfo(fn, snapID string, bs asserts.Backstore) (*ess
 
 	var devel, develID string
 	var revision int
+	var integrityData []asserts.IntegrityData
 	if snapRev != nil {
+		integrityData = snapRev.SnapIntegrityData()
 		snapID = snapRev.SnapID()
 		develID = snapRev.DeveloperID()
 		devel = devAcct.Username()
@@ -341,6 +345,7 @@ func (s *Store) snapEssentialInfo(fn, snapID string, bs asserts.Backstore) (*ess
 	}
 
 	return &essentialInfo{
+		Integrity:   integrityData,
 		Name:        cached.info.SnapName().String(),
 		SnapID:      snapID,
 		DeveloperID: develID,
@@ -1088,7 +1093,45 @@ type detailsResultV2 struct {
 	Confinement string               `json:"confinement"`
 	Type        string               `json:"type"`
 	Resources   []snapResourceResult `json:"resources,omitempty"`
+	Integrity   []integrityResult    `json:"integrity,omitempty"`
 	SnapYAML    string               `json:"snap-yaml"`
+}
+
+type integrityResult struct {
+	Type          string       `json:"type"`
+	Version       uint         `json:"version,string"`
+	HashAlg       string       `json:"hash-algorithm"`
+	DataBlockSize uint         `json:"data-block-size"`
+	HashBlockSize uint         `json:"hash-block-size"`
+	Digest        string       `json:"digest"`
+	Salt          string       `json:"salt"`
+	Download      downloadInfo `json:"download"`
+}
+
+func (s *Store) integrityDownloads(info *essentialInfo, baseURL string) ([]integrityResult, error) {
+	var results []integrityResult
+	for _, data := range info.Integrity {
+		params := integrity.IntegrityDataParams{Type: data.Type, Digest: data.Digest}
+		name, err := params.IntegrityFile(fmt.Sprintf("%s_%d.snap", info.Name, info.Revision))
+		if err != nil {
+			return nil, err
+		}
+		digest, size, err := asserts.SnapFileSHA3_384(filepath.Join(s.blobDir, "dm-verity", name))
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, integrityResult{
+			Type: data.Type, Version: data.Version, HashAlg: data.HashAlg,
+			DataBlockSize: data.DataBlockSize, HashBlockSize: data.HashBlockSize,
+			Digest: data.Digest, Salt: data.Salt,
+			Download: downloadInfo{
+				URL:      baseURL + "/download/dm-verity/" + name,
+				Sha3_384: hexify(digest),
+				Size:     size,
+			},
+		})
+	}
+	return results, nil
 }
 
 type downloadInfo struct {
@@ -1288,6 +1331,11 @@ func (s *Store) snapActionEndpoint(w http.ResponseWriter, req *http.Request) {
 		res.Snap.Download.URL = fmt.Sprintf("%s/download/%s", s.RealURL(req), filepath.Base(sn.path))
 		res.Snap.Download.Sha3_384 = hexify(essInfo.Digest)
 		res.Snap.Download.Size = essInfo.Size
+		res.Snap.Integrity, err = s.integrityDownloads(essInfo, s.RealURL(req))
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
 		replyData.Results = append(replyData.Results, res)
 	}
 

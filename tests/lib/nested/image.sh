@@ -426,14 +426,29 @@ users:
 EOF
 }
 
-nested_add_file_to_image() {
-    local IMAGE=$1
-    local FILE=$2
-    local devloop ubuntuSeedDev tmp
-    # Bind the image the a free loop device
-    devloop="$(retry -n 3 --wait 1 losetup -f --show -P --sector-size "${NESTED_DISK_LOGICAL_BLOCK_SIZE}" "${IMAGE}")"
+# Copy one or more files into a directory relative to ubuntu-seed.
+nested_add_file_to_image() (
+    set -e
+    local IMAGE=$1 destination=$2
+    shift 2
+    local devloop ubuntuSeedDev tmp=""
+    # Called by the subshell's EXIT trap.
+    # shellcheck disable=SC2329
+    cleanup() {
+        if [ -n "$tmp" ]; then
+            if mountpoint -q "$tmp"; then
+                umount "$tmp"
+            fi
+            rmdir "$tmp"
+        fi
+        losetup -d "$devloop"
+    }
 
-    # we add cloud-init data to the 2nd partition, which is ubuntu-seed
+    # Bind the image to a free loop device.
+    devloop="$(retry -n 3 --wait 1 losetup -f --show -P --sector-size "${NESTED_DISK_LOGICAL_BLOCK_SIZE}" "${IMAGE}")"
+    trap cleanup EXIT
+
+    # The second partition is ubuntu-seed on amd64.
     ubuntuSeedDev="${devloop}p2"
     if os.query is-arm; then
         # In arm the BIOS partition does not exist, so ubuntu-seed is the p1
@@ -455,18 +470,15 @@ nested_add_file_to_image() {
 
     tmp=$(mktemp -d)
     retry -n 5 --wait 2 mount "$ubuntuSeedDev" "$tmp"
-    mkdir -p "$tmp/data/etc/cloud/cloud.cfg.d/"
-    cp -f "$FILE" "$tmp/data/etc/cloud/cloud.cfg.d/"
-    sync
-    umount "$tmp"
-    losetup -d "${devloop}"
-}
+    mkdir -p "$tmp/$destination"
+    cp -f -- "$@" "$tmp/$destination/"
+)
 
 nested_configure_cloud_init_on_core20_vm() {
     local IMAGE=$1
     nested_create_cloud_init_uc20_config "$NESTED_ASSETS_DIR/data.cfg"
 
-    nested_add_file_to_image "$IMAGE" "$NESTED_ASSETS_DIR/data.cfg"
+    nested_add_file_to_image "$IMAGE" data/etc/cloud/cloud.cfg.d "$NESTED_ASSETS_DIR/data.cfg"
 }
 
 nested_create_classic_vm() {
@@ -506,4 +518,3 @@ nested_build_seed_cdrom() {
     genisoimage -output "$ORIG_DIR/$SEED_NAME" -volid "$LABEL" -joliet -rock "$@"
     popd || return 1
 }
-

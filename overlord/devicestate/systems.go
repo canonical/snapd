@@ -35,6 +35,7 @@ import (
 	"github.com/snapcore/snapd/seed"
 	"github.com/snapcore/snapd/seed/seedwriter"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/integrity"
 	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/snap/snapfile"
 	"github.com/snapcore/snapd/strutil"
@@ -675,7 +676,7 @@ func createSystemForModelFromValidatedSnaps(
 		logger.Noticef("system %q contains unasserted snaps %s", label, strutil.Quoted(locals))
 	}
 
-	copySnap := func(name, src, dst string) error {
+	copySeedFile := func(name, src, dst string) error {
 		// if the destination snap is in the asserted snaps dir and already
 		// exists, we don't need to copy it since asserted snaps are shared
 		if strings.HasPrefix(dst, assertedSnapsDir+"/") && osutil.FileExists(dst) {
@@ -691,6 +692,27 @@ func createSystemForModelFromValidatedSnaps(
 			}
 		}
 		return osutil.CopyFile(src, dst, 0)
+	}
+	copySnap := func(name, src, dst string) error {
+		if err := copySeedFile(name, src, dst); err != nil {
+			return err
+		}
+		// Only look beside canonical store snaps, not components or local
+		// uploads. The snap and its trees may be shared independently.
+		info := modelSnaps[src]
+		if info == nil || !info.Revision.Store() || src != info.MountFile() {
+			return nil
+		}
+		trees, err := integrity.FindIntegrityFilesForSnap(src, nil)
+		if err != nil {
+			return err
+		}
+		for _, tree := range trees {
+			if err := copySeedFile(name, tree, filepath.Join(filepath.Dir(dst), filepath.Base(tree))); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	if err := w.SeedSnaps(copySnap); err != nil {
 		return "", err

@@ -34,6 +34,7 @@ type cmdNewSnapRevision struct {
 
 	TopDir          string `long:"dir" description:"Directory to be used by the store to keep and serve snaps, <dir>/asserts is used for assertions"`
 	SnapRevJsonPath string `long:"snap-rev-json" description:"Path to a json encoded snap revision"`
+	DmVerity        bool   `long:"dm-verity" description:"Sign dm-verity parameters and save the hash tree in <dir>/dm-verity"`
 }
 
 func (x *cmdNewSnapRevision) Execute(args []string) error {
@@ -48,7 +49,7 @@ func (x *cmdNewSnapRevision) Execute(args []string) error {
 		}
 	}
 
-	p, err := refresh.NewSnapRevision(x.TopDir, x.Positional.Snap, headers)
+	p, err := refresh.NewSnapRevision(x.TopDir, x.Positional.Snap, headers, x.DmVerity)
 	if err != nil {
 		return err
 	}

@@ -7395,6 +7395,9 @@ func (s *deviceMgrSystemsCreateSuite) testRemoveRecoverySystem(c *C, mockRetry b
 
 	const removeLabel = "remove"
 	s.createSystemForRemoval(c, removeLabel, 0, []*asserts.ValidationSet{vsetAssert.(*asserts.ValidationSet)}, markDefault)
+	for _, tree := range []string{"core20_12_abcd.dmverity", "pc_1_ef01.dmverity"} {
+		c.Assert(os.WriteFile(filepath.Join(boot.InitramfsUbuntuSeedDir, "snaps", tree), nil, 0644), IsNil)
+	}
 
 	chg, err := devicestate.RemoveRecoverySystem(s.state, removeLabel)
 	c.Assert(err, IsNil)
@@ -7428,7 +7431,7 @@ func (s *deviceMgrSystemsCreateSuite) testRemoveRecoverySystem(c *C, mockRetry b
 	c.Check(chg.Status(), Equals, state.DoneStatus)
 
 	// these snaps are left over from the first recovery system
-	remainingSnaps := []string{"pc_1.snap", "pc-kernel_2.snap", "core20_3.snap", "snapd_4.snap"}
+	remainingSnaps := []string{"pc_1.snap", "pc_1_ef01.dmverity", "pc-kernel_2.snap", "core20_3.snap", "snapd_4.snap"}
 	verifySystemRemoved(c, removeLabel, remainingSnaps...)
 }
 
