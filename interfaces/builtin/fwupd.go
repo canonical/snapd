@@ -194,6 +194,9 @@ const fwupdPermanentSlotAppArmor = `
   # Required by plugin synaptics-rmi
   /sys/devices/**/drvctl w,
 
+  # Required by plugin thelio-io
+  /sys/devices/**/bootloader w,
+
   # Needed for reboot notification, both reboot-required and reboot-required.pkgs.
   # As well as temporary files for atomic write.
   /run/reboot-required* rw,
