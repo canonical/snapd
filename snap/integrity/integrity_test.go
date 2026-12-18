@@ -268,7 +268,7 @@ func makeMockSnapRevisionAssertion(c *C, integrityData string) *asserts.SnapRevi
 func (s *IntegrityTestSuite) TestNewIntegrityDataParamsFromRevision(c *C) {
 	verity_hash := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	verity_salt := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	integrityData := "integrity:\n" +
+	integrityData := "snap-integrity:\n" +
 		"  -\n" +
 		"    type: dm-verity\n" +
 		"    digest: " + verity_hash + "\n" +
