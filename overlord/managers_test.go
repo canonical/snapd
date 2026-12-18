@@ -1358,7 +1358,7 @@ func (s *baseMgrsSuite) mockStore(c *C) *httptest.Server {
 				w.WriteHeader(418)
 				return
 			}
-			if revno, ok := strings.CutSuffix(comps[2], ".dmverity"); ok {
+			if revno := strings.TrimSuffix(comps[2], ".dmverity"); revno != comps[2] {
 				data, ok := s.serveIntegrity[comps[1]+"_"+revno]
 				if !ok {
 					panic("unexpected integrity data download: " + r.URL.Path)
