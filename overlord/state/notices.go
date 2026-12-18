@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/snapcore/snapd/logger"
@@ -136,14 +137,21 @@ func NewNotice(id string, userID *uint32, nType NoticeType, key string, timestam
 // Returns whether the notice was repeated. It is the caller's responsibility
 // to replace the receiver with the new notice in the notice backend from
 // whence it came.
-func (n *Notice) Reoccur(now time.Time, data map[string]string, preserveDataKeys []string, repeatAfter time.Duration) (newNotice *Notice, repeated bool) {
-	newData := make(map[string]string, len(data)+len(preserveDataKeys))
+func (n *Notice) Reoccur(now time.Time,
+	data map[string]string,
+	preserveDataKeysIf map[string]func(oldData map[string]string) bool,
+	repeatAfter time.Duration,
+) (newNotice *Notice, repeated bool) {
+	newData := make(map[string]string, len(data)+len(preserveDataKeysIf))
 	if data != nil {
 		for k, v := range data {
 			newData[k] = v
 		}
 	}
-	for _, k := range preserveDataKeys {
+	for k, check := range preserveDataKeysIf {
+		if check != nil && !check(n.lastData) {
+			continue
+		}
 		if v, ok := n.lastData[k]; ok {
 			newData[k] = v
 		}
@@ -418,10 +426,17 @@ type AddNoticeOptions struct {
 	// Data is the optional key-value data for this occurrence.
 	Data map[string]string
 
-	// PreserveDataKeys lists keys to retain from the previous occurrence's data
-	// when this notice reoccurs. Preserved values take precedence over values for
-	// the same key in Data. It has no effect on a notice's first occurrence.
-	PreserveDataKeys []string
+	// PreserveDataKeysIf maps keys to predicates deciding whether the previous
+	// occurrence's value should be retained. Predicates are called on repeat with
+	// the previous occurrence's last-data.
+	//
+	// Preserved values take precedence over values for the same key in Data.
+	// It has no effect on a notice's first occurrence.
+	PreserveDataKeysIf map[string]func(oldData map[string]string) bool
+
+	// TimestampDataKeys lists keys in Data to assign the notice timestamp.
+	// Preserved keys take precedence over timestamp keys on reoccurrence.
+	TimestampDataKeys []string
 
 	// RepeatAfter defines how long after this notice was last repeated we
 	// should allow it to repeat. Zero means always repeat.
@@ -434,25 +449,58 @@ type AddNoticeOptions struct {
 }
 
 // AddNotice records an occurrence of a notice with the specified type and key
-// and options.
+// and options. Warning notices must be created through AddWarning so that
+// warning-specific data invariants are preserved.
 func (s *State) AddNotice(userID *uint32, noticeType NoticeType, key string, options *AddNoticeOptions) (string, error) {
-	if options == nil {
-		options = &AddNoticeOptions{}
-	}
-	err := ValidateNotice(noticeType, key, options)
-	if err != nil {
-		return "", fmt.Errorf("internal error: %w", err)
+	if noticeType == WarningNotice {
+		return "", fmt.Errorf("cannot create warning notices with AddNotice")
 	}
 
 	s.writing()
 	s.noticesMu.Lock()
 	defer s.noticesMu.Unlock()
 
-	now := s.NextNoticeTimestamp().UTC()
-	expireAfter := options.ExpireAfter
-	if expireAfter == 0 {
-		expireAfter = defaultNoticeExpireAfter
+	notice, err := s.doAddNotice(userID, noticeType, key, options)
+	if err != nil {
+		return "", fmt.Errorf("internal error: %w", err)
 	}
+
+	return notice.id, nil
+}
+
+// doAddNotice records an occurrence of a notice with the specified type and
+// key and options. Returns a pointer to the notice.
+//
+// The caller is responsible for holding the notices mutex for writing.
+func (s *State) doAddNotice(userID *uint32, noticeType NoticeType, key string, options *AddNoticeOptions) (*Notice, error) {
+	if options == nil {
+		options = &AddNoticeOptions{}
+	}
+
+	if options.ExpireAfter == 0 {
+		switch noticeType {
+		case WarningNotice:
+			options.ExpireAfter = defaultWarningExpireAfter
+		default:
+			options.ExpireAfter = defaultNoticeExpireAfter
+		}
+	}
+
+	if err := ValidateNotice(noticeType, key, options); err != nil {
+		return nil, err
+	}
+
+	now := s.NextNoticeTimestamp().UTC()
+	if len(options.TimestampDataKeys) > 0 {
+		if options.Data == nil {
+			options.Data = map[string]string{}
+		}
+
+		for _, key := range options.TimestampDataKeys {
+			options.Data[key] = now.Format(time.RFC3339Nano)
+		}
+	}
+
 	newOrRepeated := false
 	uid, hasUserID := flattenUserID(userID)
 	uniqueKey := noticeKey{hasUserID, uid, noticeType, key}
@@ -460,35 +508,66 @@ func (s *State) AddNotice(userID *uint32, noticeType NoticeType, key string, opt
 	if !ok || notice.Expired(now) {
 		// First non-expired occurrence of this notice userID+type+key
 		s.lastNoticeId++
-		notice = NewNotice(strconv.Itoa(s.lastNoticeId), userID, noticeType, key, now, options.Data, options.RepeatAfter, expireAfter)
+		notice = NewNotice(strconv.Itoa(s.lastNoticeId), userID, noticeType, key, now, options.Data, options.RepeatAfter, options.ExpireAfter)
 		s.notices[uniqueKey] = notice
 		newOrRepeated = true
 	} else {
 		// Additional occurrence, update existing notice
-		notice, newOrRepeated = notice.Reoccur(now, options.Data, options.PreserveDataKeys, options.RepeatAfter)
+		notice, newOrRepeated = notice.Reoccur(now, options.Data, options.PreserveDataKeysIf, options.RepeatAfter)
 		s.notices[uniqueKey] = notice
 	}
-
 	if newOrRepeated {
 		s.noticeCond.Broadcast()
 	}
 
-	return notice.id, nil
+	return notice, nil
 }
 
-// ValidateNotice validates notice type and key before adding.
+// ValidateNotice validates notice type, key, and options before adding.
 func ValidateNotice(noticeType NoticeType, key string, options *AddNoticeOptions) error {
 	if !noticeType.Valid() {
 		return fmt.Errorf("cannot add notice with invalid type %q", noticeType)
 	}
-	if key == "" {
+	if key == "" || strings.TrimSpace(key) != key {
 		return fmt.Errorf("cannot add %s notice with invalid key %q", noticeType, key)
 	}
-	if len(key) > maxNoticeKeyLength {
+	if noticeType != WarningNotice && len(key) > maxNoticeKeyLength {
 		return fmt.Errorf("cannot add %s notice with invalid key: key must be %d bytes or less", noticeType, maxNoticeKeyLength)
 	}
 	if noticeType == RefreshInhibitNotice && key != "-" {
 		return fmt.Errorf(`cannot add %s notice with invalid key %q: only "-" key is supported`, noticeType, key)
+	}
+	if err := validateNoticeOptions(noticeType, options); err != nil {
+		return fmt.Errorf(`cannot add %s notice with %w`, noticeType, err)
+	}
+	return nil
+}
+
+// validateNoticeOptions validates contents of AddNoticeOptions. Currently,
+// only for warning notices.
+func validateNoticeOptions(noticeType NoticeType, options *AddNoticeOptions) error {
+	if noticeType == WarningNotice {
+		if options == nil {
+			return fmt.Errorf("no options")
+		}
+		if showAgainAfter, ok := options.Data["show-again-after"]; ok {
+			if _, err := time.ParseDuration(showAgainAfter); err != nil {
+				return fmt.Errorf("invalid show-again-after duration: %w", err)
+			}
+		}
+		if lastShown, ok := options.Data["last-shown"]; ok {
+			if _, err := time.Parse(time.RFC3339Nano, lastShown); err != nil {
+				return fmt.Errorf("invalid last-shown time: %w", err)
+			}
+		}
+		if detailsLastChanged, ok := options.Data["details-last-changed"]; ok {
+			if _, err := time.Parse(time.RFC3339Nano, detailsLastChanged); err != nil {
+				return fmt.Errorf("invalid details-last-changed time: %w", err)
+			}
+		}
+		if options.ExpireAfter == 0 {
+			return fmt.Errorf("empty expire-after duration")
+		}
 	}
 	return nil
 }
@@ -691,6 +770,14 @@ func (s *State) unflattenNotices(flat []*Notice) {
 		}
 		if n.lastRepeated.IsZero() {
 			logger.Noticef("%s skipped due to invalid last-repeated time: %v", n.String(), n.lastRepeated)
+			continue
+		}
+		err := validateNoticeOptions(n.Type(), &AddNoticeOptions{
+			Data:        n.lastData,
+			ExpireAfter: n.expireAfter,
+		})
+		if err != nil {
+			logger.Noticef("%s skipped due to invalid option: %v", n.String(), err)
 			continue
 		}
 		if n.Expired(now) {
