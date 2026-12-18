@@ -171,6 +171,8 @@ const fwupdPermanentSlotAppArmor = `
   /sys/devices/**/psp_vbflash_status r,
   /sys/devices/**/fw_version/pldm_fw_version r,
   /sys/devices/**/vbios_version r,
+  /sys/devices/**/uma/carveout rw,
+  /sys/devices/**/uma/carveout_options r,
 
   # Required by plugin thunderbolt
   /sys/devices/**/nvm_non_active*/nvmem a,
