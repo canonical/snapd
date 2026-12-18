@@ -25,8 +25,41 @@ environment:
     # Only build arch:all
     BUILD_MODE/all: all
     ARCH/all: amd64
+    SBUILD_SRC: /tmp/sbuild-src
+
+prepare: |
+    # Build the source package that sbuild consumes the same way a Debian
+    # upload is built: the orig tarball is the no-vendor release tarball made
+    # by packaging/pack-source, which also bakes in the version files, and
+    # debian/ comes from packaging/debian-sid.
+    version="$(dpkg-parsechangelog --file "$SPREAD_PATH/packaging/debian-sid/changelog" --show-field Version)"
+    upstream_version="${version%-*}"
+
+    # pack-source works in, and cleans up, the current directory, so run it in
+    # a scratch copy of the project. The copy keeps vendor/, which pack-source
+    # needs to generate the version files, but not the debian symbolic link.
+    mkdir -p "$SBUILD_SRC/tree"
+    tar -C "$SPREAD_PATH" -c \
+        --exclude=./.git \
+        --exclude=./debian \
+        --exclude=./built-snap \
+        --exclude='./*.snap' \
+        --exclude='./tests/nightly/sbuild/*.build' \
+        . | tar -C "$SBUILD_SRC/tree" -x
+    ( cd "$SBUILD_SRC/tree" && ./packaging/pack-source -v "$upstream_version" -o "$SBUILD_SRC" )
+    rm -rf "$SBUILD_SRC/tree" "$SBUILD_SRC/snapd_$upstream_version.only-vendor.tar.xz"
+    mv "$SBUILD_SRC/snapd_$upstream_version.no-vendor.tar.xz" "$SBUILD_SRC/snapd_$upstream_version.orig.tar.xz"
+
+    tar -C "$SBUILD_SRC" -x -J -f "$SBUILD_SRC/snapd_$upstream_version.orig.tar.xz"
+    # Ship the packaging as a real debian directory, as in the Debian source
+    # package, rather than the symbolic link used in the project tree.
+    cp -r "$SPREAD_PATH/packaging/debian-sid" "$SBUILD_SRC/snapd-$upstream_version/debian"
+    ( cd "$SBUILD_SRC" && dpkg-source -b "snapd-$upstream_version" )
+    chown -R test:test "$SBUILD_SRC"
+    test -f "$SBUILD_SRC/snapd_$version.dsc"
 
 restore: |
+    rm -rf "$SBUILD_SRC"
     rm --recursive --one-file-system /srv/chroot/"sid-$ARCH-sbuild"
     rm -f /etc/schroot/chroot.d/"sid-$ARCH-sbuild-"*
 
@@ -49,13 +82,33 @@ execute: |
     echo "Create a sid sbuild env"
     eatmydata sbuild-createchroot --include=eatmydata,ccache,gnupg --arch="$ARCH" sid /srv/chroot/"sid-$ARCH-sbuild" http://deb.debian.org/debian
 
+    # sbuild runs apt inside the chroot with a clean environment, so the
+    # http_proxy variables that let debootstrap reach the archive do not
+    # apply there. Configure apt in the chroot with the same proxy settings
+    # as the host, the environment first and then any apt drop-ins (such as
+    # pkgproxy) that take precedence on the host.
+    chroot_apt_conf=/srv/chroot/"sid-$ARCH-sbuild"/etc/apt/apt.conf.d
+    if [ -n "${http_proxy:-}" ]; then
+        echo "Acquire::http::Proxy \"$http_proxy\";" >> "$chroot_apt_conf/90spread-proxy"
+    fi
+    if [ -n "${https_proxy:-}" ]; then
+        echo "Acquire::https::Proxy \"$https_proxy\";" >> "$chroot_apt_conf/90spread-proxy"
+    fi
+    for f in /etc/apt/apt.conf.d/*proxy*; do
+        if [ -f "$f" ]; then
+            cp "$f" "$chroot_apt_conf/"
+        fi
+    done
+
     echo "Allow test user to run sbuild"
     sbuild-adduser test
 
-    BUILD_PARAM="--verbose"
+    # The chroot created above is a schroot chroot, while sbuild now defaults
+    # to the unshare backend.
+    BUILD_PARAM="--verbose --chroot-mode=schroot"
     if [ "$BUILD_MODE" == "all" ]; then
         BUILD_PARAM="$BUILD_PARAM --arch-all --no-arch-any"
     fi
 
     echo "Build mode: $BUILD_MODE"
-    su -c "sbuild $BUILD_PARAM --arch=$ARCH -d sid --run-autopkgtest $SPREAD_PATH/../*.dsc" test
+    su -c "sbuild $BUILD_PARAM --arch=$ARCH -d sid --run-autopkgtest $SBUILD_SRC/snapd_*.dsc" test
