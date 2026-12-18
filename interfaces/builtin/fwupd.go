@@ -122,6 +122,8 @@ const fwupdPermanentSlotAppArmor = `
   /dev/wwan[0-9]* rw,
   # Synaptics RMI PS/2 plugin
   /dev/serio_raw[0-9]* rw,
+  # Dell PSB plugin (SCSI generic)
+  /dev/sg[0-9]* rw,
 
   # MMC boot partitions
   /dev/mmcblk[0-9]{,[0-9],[0-9][0-9]}boot[0-9]* rwk,
@@ -436,6 +438,7 @@ func (iface *fwupdInterface) UDevPermanentSlot(spec *udev.Specification, slot *s
 		spec.TagDevice(`KERNEL=="mtd[0-9]*"`)
 		spec.TagDevice(`KERNEL=="nvme[0-9]*"`)
 		spec.TagDevice(`KERNEL=="serio_raw[0-9]*"`)
+		spec.TagDevice(`KERNEL=="sg[0-9]*"`)
 		spec.TagDevice(`KERNEL=="tpm[0-9]*"`)
 		spec.TagDevice(`KERNEL=="tpmrm[0-9]*"`)
 		spec.TagDevice(`KERNEL=="video[0-9]*"`)
