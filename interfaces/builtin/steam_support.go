@@ -393,7 +393,7 @@ func (iface *steamSupportInterface) AppArmorConnectedPlug(spec *apparmor.Specifi
 			if strutil.ListContains(features, "userns") {
 				spec.AddSnippet(steamSupportConnectedPlugAppArmorAlsoUserNS)
 			}
-			if strutil.ListContains(features, "io_uring") {
+			if strutil.ListContains(features, "io-uring") {
 				spec.AddSnippet(steamSupportConnectedPlugAppArmorAlsoIoUring)
 			}
 		}
