@@ -161,9 +161,18 @@ const fwupdPermanentSlotAppArmor = `
   /sys/devices/**/drm r,
   /sys/devices/**/drm/** r,
 
+  # Kernel firmware upload API (FuLinuxFwUploadDevice)
+  /sys/devices/**/firmware/*/{loading,data} rw,
+  /sys/devices/**/firmware/*/cancel w,
+  /sys/devices/**/firmware/*/{status,error,remaining_size} r,
+
   # Required by plugin amdgpu
   /sys/devices/**/psp_vbflash rw,
   /sys/devices/**/psp_vbflash_status r,
+  /sys/devices/**/fw_version/pldm_fw_version r,
+  /sys/devices/**/vbios_version r,
+  /sys/devices/**/uma/carveout rw,
+  /sys/devices/**/uma/carveout_options r,
 
   # Required by plugin thunderbolt
   /sys/devices/**/nvm_non_active*/nvmem a,
