@@ -120,6 +120,8 @@ const fwupdPermanentSlotAppArmor = `
   /dev/tty[^0-9]* rw,
   /dev/cdc-* rw,
   /dev/wwan[0-9]* rw,
+  # Synaptics RMI PS/2 plugin
+  /dev/serio_raw[0-9]* rw,
 
   # MMC boot partitions
   /dev/mmcblk[0-9]{,[0-9],[0-9][0-9]}boot[0-9]* rwk,
@@ -186,6 +188,9 @@ const fwupdPermanentSlotAppArmor = `
   /sys/devices/**/mhi*/trigger_edl w,
   /sys/devices/**/power/autosuspend_delay_ms w,
   /sys/module/firmware_class/parameters/path rw,
+
+  # Required by plugin synaptics-rmi
+  /sys/devices/**/drvctl w,
 
   # Needed for reboot notification, both reboot-required and reboot-required.pkgs.
   # As well as temporary files for atomic write.
@@ -430,6 +435,7 @@ func (iface *fwupdInterface) UDevPermanentSlot(spec *udev.Specification, slot *s
 		spec.TagDevice(`KERNEL=="mei[0-9]*"`)
 		spec.TagDevice(`KERNEL=="mtd[0-9]*"`)
 		spec.TagDevice(`KERNEL=="nvme[0-9]*"`)
+		spec.TagDevice(`KERNEL=="serio_raw[0-9]*"`)
 		spec.TagDevice(`KERNEL=="tpm[0-9]*"`)
 		spec.TagDevice(`KERNEL=="tpmrm[0-9]*"`)
 		spec.TagDevice(`KERNEL=="video[0-9]*"`)

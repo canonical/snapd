@@ -168,6 +168,8 @@ func (s *FwupdInterfaceSuite) TestUsedSecuritySystems(c *C) {
 	c.Check(apparmorSpec.SnippetForTag("snap.uefi-fw-tools.app2"), testutil.Contains, `/sys/devices/**/power/autosuspend_delay_ms w,`)
 	c.Check(apparmorSpec.SnippetForTag("snap.uefi-fw-tools.app2"), testutil.Contains, `/sys/module/firmware_class/parameters/path rw,`)
 	c.Check(apparmorSpec.SnippetForTag("snap.uefi-fw-tools.app2"), testutil.Contains, `/sys/devices/**/power/control w,`)
+	c.Check(apparmorSpec.SnippetForTag("snap.uefi-fw-tools.app2"), testutil.Contains, `/sys/devices/**/drvctl w,`)
+	c.Check(apparmorSpec.SnippetForTag("snap.uefi-fw-tools.app2"), testutil.Contains, `/dev/serio_raw[0-9]* rw,`)
 
 	dbusSpec := dbus.NewSpecification(s.appSlot.AppSet())
 	err = dbusSpec.AddPermanentSlot(s.iface, s.appSlotInfo)
@@ -253,7 +255,7 @@ func (s *FwupdInterfaceSuite) TestPermanentSlotUdevImplicit(c *C) {
 	c.Assert(err, IsNil)
 
 	snippets := spec.Snippets()
-	c.Assert(snippets, HasLen, 13+1)
+	c.Assert(snippets, HasLen, 14+1)
 
 	c.Assert(snippets[0], Equals, `# fwupd
 KERNEL=="drm_dp_aux[0-9]*", TAG+="snap_uefi-fw-tools_app2"`)
@@ -270,21 +272,23 @@ KERNEL=="mtd[0-9]*", TAG+="snap_uefi-fw-tools_app2"`)
 	c.Assert(snippets[6], Equals, `# fwupd
 KERNEL=="nvme[0-9]*", TAG+="snap_uefi-fw-tools_app2"`)
 	c.Assert(snippets[7], Equals, `# fwupd
-KERNEL=="tpm[0-9]*", TAG+="snap_uefi-fw-tools_app2"`)
+KERNEL=="serio_raw[0-9]*", TAG+="snap_uefi-fw-tools_app2"`)
 	c.Assert(snippets[8], Equals, `# fwupd
-KERNEL=="tpmrm[0-9]*", TAG+="snap_uefi-fw-tools_app2"`)
+KERNEL=="tpm[0-9]*", TAG+="snap_uefi-fw-tools_app2"`)
 	c.Assert(snippets[9], Equals, `# fwupd
-KERNEL=="video[0-9]*", TAG+="snap_uefi-fw-tools_app2"`)
+KERNEL=="tpmrm[0-9]*", TAG+="snap_uefi-fw-tools_app2"`)
 	c.Assert(snippets[10], Equals, `# fwupd
-KERNEL=="wmi/dell-smbios", TAG+="snap_uefi-fw-tools_app2"`)
+KERNEL=="video[0-9]*", TAG+="snap_uefi-fw-tools_app2"`)
 	c.Assert(snippets[11], Equals, `# fwupd
-SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", TAG+="snap_uefi-fw-tools_app2"`)
+KERNEL=="wmi/dell-smbios", TAG+="snap_uefi-fw-tools_app2"`)
 	c.Assert(snippets[12], Equals, `# fwupd
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", TAG+="snap_uefi-fw-tools_app2"`)
+	c.Assert(snippets[13], Equals, `# fwupd
 SUBSYSTEM=="wwan", ENV{DEVTYPE}=="wwan_port", TAG+="snap_uefi-fw-tools_app2"`)
 
 	expected := fmt.Sprintf(`TAG=="snap_uefi-fw-tools_app2", SUBSYSTEM!="module", SUBSYSTEM!="subsystem", RUN+="%v/snap-device-helper $env{ACTION} snap_uefi-fw-tools_app2 $devpath $major:$minor"`,
 		dirs.StripRootDir(dirs.DistroLibExecDir))
-	c.Assert(snippets[13], Equals, expected)
+	c.Assert(snippets[14], Equals, expected)
 
 	// The implicit slot found on classic systems does not generate any rules
 	spec = udev.NewSpecification(s.coreSlot.AppSet())
