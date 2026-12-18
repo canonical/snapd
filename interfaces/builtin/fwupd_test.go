@@ -160,6 +160,11 @@ func (s *FwupdInterfaceSuite) TestUsedSecuritySystems(c *C) {
 	err = apparmorSpec.AddPermanentSlot(s.iface, s.appSlotInfo)
 	c.Assert(err, IsNil)
 	c.Assert(apparmorSpec.SecurityTags(), DeepEquals, []string{"snap.uefi-fw-tools.app", "snap.uefi-fw-tools.app2"})
+	c.Check(apparmorSpec.SnippetForTag("snap.uefi-fw-tools.app2"), testutil.Contains, `/sys/devices/**/firmware/*/{loading,data} rw,`)
+	c.Check(apparmorSpec.SnippetForTag("snap.uefi-fw-tools.app2"), testutil.Contains, `/sys/devices/**/firmware/*/cancel w,`)
+	c.Check(apparmorSpec.SnippetForTag("snap.uefi-fw-tools.app2"), testutil.Contains, `/sys/devices/**/firmware/*/{status,error,remaining_size} r,`)
+	c.Check(apparmorSpec.SnippetForTag("snap.uefi-fw-tools.app2"), testutil.Contains, `/sys/devices/**/fw_version/pldm_fw_version r,`)
+	c.Check(apparmorSpec.SnippetForTag("snap.uefi-fw-tools.app2"), testutil.Contains, `/sys/devices/**/vbios_version r,`)
 
 	dbusSpec := dbus.NewSpecification(s.appSlot.AppSet())
 	err = dbusSpec.AddPermanentSlot(s.iface, s.appSlotInfo)
