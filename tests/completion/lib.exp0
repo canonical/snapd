@@ -55,7 +55,14 @@ proc cancel {} {
 proc brexit {} {
     send -s "exit\r"
     expect {
-        timeout {puts "timeout"; exit 1}
+        timeout {
+            # Something still holds the terminal after bash exited. Show the
+            # processes and their controlling terminals to identify it.
+            puts "timeout waiting for the shell to exit"
+            catch {exec ps -eo pid,ppid,user,tty,stat,etime,args --forest} out
+            puts $out
+            exit 1
+        }
         eof     {exit 0}
     }
 }

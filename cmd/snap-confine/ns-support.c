@@ -579,6 +579,18 @@ static bool is_base_transition(const sc_invocation *inv) {
 
 static bool sc_is_mount_ns_in_use(const char *snap_instance);
 
+// sc_parent_is_alive returns true if the given process, which must be the
+// original parent of the calling process, is still alive.
+//
+// Call it after arming PR_SET_PDEATHSIG: if the parent died before that, the
+// calling process has been re-parented and getppid() no longer returns the
+// PID of the original parent. This does not depend on the credentials of
+// either process, unlike kill(parent, 0). With cgroup v1 the parent
+// temporarily switches to root:root to join the freezer cgroup (see
+// snap-confine.c), while the child keeps running as the calling user without
+// CAP_KILL, so kill(2) can fail with EPERM even though the parent is alive.
+static bool sc_parent_is_alive(pid_t parent) { return getppid() == parent; }
+
 // The namespace may be stale. To check this we must actually switch into it
 // but then we use up our setns call (the kernel misbehaves if we setns twice).
 // To work around this we'll fork a child and use it to probe. The child will
@@ -626,19 +638,11 @@ static int sc_inspect_and_maybe_discard_stale_ns(int mnt_fd, const sc_invocation
             die("cannot set parent process death notification signal to SIGINT");
         }
         // Check that parent process is still alive. If this is the case then
-        // we can *almost* reliably rely on the PR_SET_PDEATHSIG signal to wake
-        // us up from eventfd_read() below. In the rare case that the PID
-        // numbers overflow and the now-dead parent PID is recycled we will
-        // still hang forever on the read from eventfd below.
-        if (kill(parent, 0) < 0) {
-            switch (errno) {
-                case ESRCH:
-                    debug("parent process has terminated");
-                    abort();
-                default:
-                    die("cannot confirm that parent process is alive");
-                    break;
-            }
+        // we can rely on the PR_SET_PDEATHSIG signal to wake us up from
+        // eventfd_read() below.
+        if (!sc_parent_is_alive(parent)) {
+            debug("parent process has terminated");
+            abort();
         }
 
         debug("joining preserved mount namespace for inspection");
@@ -874,35 +878,27 @@ static void helper_main(struct sc_mount_ns *group, struct sc_apparmor *apparmor,
         die("cannot set parent process death notification signal to SIGINT");
     }
     // Check that parent process is still alive. If this is the case then we
-    // can *almost* reliably rely on the PR_SET_PDEATHSIG signal to wake us up
-    // from read(2) below. In the rare case that the PID numbers overflow and
-    // the now-dead parent PID is recycled we will still hang forever on the
-    // read from the pipe below.
-    if (kill(parent, 0) < 0) {
-        switch (errno) {
-            case ESRCH:
-                // When snap-confine executes it will fork a helper process. That
-                // process establishes an elaborate dance to ensure both itself and
-                // the parent are operating exactly as specified, so that no
-                // processes are left behind for unbound amount of time. As a part
-                // of that dance the child pings the parent to ensure it is still
-                // alive after establishing a notification signal to be sent in
-                // case the parent dies. This is a race avoidance mechanism, we set
-                // up the notification and then check if the parent is alive by the
-                // time we are done.
-                //
-                // In the case when the parent does go away we used to call
-                // abort(). On some distributions this would trigger an unclean
-                // process termination error report to be sent. One such example is
-                // the Ubuntu error tracker. Since the parent process can be
-                // legitimately interrupted and killed, this should not generate an
-                // error report. As such, perform clean exit in this specific case.
-                debug("parent process has terminated");
-                exit(0);
-            default:
-                die("cannot confirm that parent process is alive");
-                break;
-        }
+    // can rely on the PR_SET_PDEATHSIG signal to wake us up from read(2)
+    // below.
+    if (!sc_parent_is_alive(parent)) {
+        // When snap-confine executes it will fork a helper process. That
+        // process establishes an elaborate dance to ensure both itself and
+        // the parent are operating exactly as specified, so that no
+        // processes are left behind for unbound amount of time. As a part of
+        // that dance the child checks that the parent is still alive after
+        // establishing a notification signal to be sent in case the parent
+        // dies. This is a race avoidance mechanism, we set up the
+        // notification and then check if the parent is alive by the time we
+        // are done.
+        //
+        // In the case when the parent does go away we used to call abort().
+        // On some distributions this would trigger an unclean process
+        // termination error report to be sent. One such example is the
+        // Ubuntu error tracker. Since the parent process can be legitimately
+        // interrupted and killed, this should not generate an error report.
+        // As such, perform clean exit in this specific case.
+        debug("parent process has terminated");
+        exit(0);
     }
     if (fchdir(group->dir_fd) < 0) {
         die("cannot move to directory with preserved namespaces");

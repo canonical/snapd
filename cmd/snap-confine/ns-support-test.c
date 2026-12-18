@@ -542,6 +542,97 @@ static void test_sc_store_ns_info__skips_missing_generation(void) {
     g_free(contents);
 }
 
+// wait_for_exit_status waits for the given child and returns its exit status.
+static int wait_for_exit_status(pid_t child) {
+    int status = 0;
+    g_assert_cmpint(waitpid(child, &status, 0), ==, child);
+    g_assert_true(WIFEXITED(status));
+    return WEXITSTATUS(status);
+}
+
+static void test_sc_parent_is_alive__alive(void) {
+    pid_t parent = getpid();
+    pid_t child = fork();
+    g_assert_cmpint(child, >=, 0);
+    if (child == 0) {
+        _exit(sc_parent_is_alive(parent) ? 0 : 1);
+    }
+    g_assert_cmpint(wait_for_exit_status(child), ==, 0);
+}
+
+static void test_sc_parent_is_alive__reparented(void) {
+    int go[2], result[2];
+    g_assert_cmpint(pipe2(go, O_CLOEXEC), ==, 0);
+    g_assert_cmpint(pipe2(result, O_CLOEXEC), ==, 0);
+
+    pid_t parent = fork();
+    g_assert_cmpint(parent, >=, 0);
+    if (parent == 0) {
+        // This is the parent of the process under test. It starts the
+        // process under test and exits right away.
+        pid_t self = getpid();
+        pid_t child = fork();
+        if (child < 0) {
+            _exit(1);
+        }
+        if (child == 0) {
+            // This is the process under test. Wait until the parent is gone
+            // and report what sc_parent_is_alive() says about it.
+            char c = 0;
+            close(go[1]);
+            close(result[0]);
+            if (read(go[0], &c, 1) != 1) {
+                _exit(1);
+            }
+            c = sc_parent_is_alive(self) ? 'y' : 'n';
+            if (write(result[1], &c, 1) != 1) {
+                _exit(1);
+            }
+            _exit(0);
+        }
+        _exit(0);
+    }
+    close(go[0]);
+    close(result[1]);
+
+    // The kernel re-parents the children of an exiting process before the
+    // exiting process can be reaped, so once waitpid() returns, the process
+    // under test has a different parent.
+    g_assert_cmpint(wait_for_exit_status(parent), ==, 0);
+
+    char c = 'x';
+    g_assert_cmpint(write(go[1], &c, 1), ==, 1);
+    g_assert_cmpint(read(result[0], &c, 1), ==, 1);
+    g_assert_cmpint(c, ==, 'n');
+    close(go[1]);
+    close(result[0]);
+}
+
+static void test_sc_parent_is_alive__different_credentials(void) {
+    if (geteuid() != 0) {
+        g_test_skip("this test only runs as root");
+        return;
+    }
+    // This mimics the mount namespace helper, which runs as the calling user
+    // without CAP_KILL, while snap-confine temporarily runs as root:root to
+    // join the cgroup v1 freezer.
+    pid_t parent = getpid();
+    pid_t child = fork();
+    g_assert_cmpint(child, >=, 0);
+    if (child == 0) {
+        // Switching all user IDs away from root also clears all capabilities.
+        if (setresgid(65534, 65534, 65534) != 0 || setresuid(65534, 65534, 65534) != 0) {
+            _exit(10);
+        }
+        // Make sure that the parent cannot be probed with kill(2).
+        if (kill(parent, 0) == 0 || errno != EPERM) {
+            _exit(11);
+        }
+        _exit(sc_parent_is_alive(parent) ? 0 : 12);
+    }
+    g_assert_cmpint(wait_for_exit_status(child), ==, 0);
+}
+
 static void __attribute__((constructor)) init(void) {
     static const struct invalid_managed_ca_selector dangling_selector = {
         .target = "published/missing",
@@ -555,6 +646,9 @@ static void __attribute__((constructor)) init(void) {
         .create_target = true,
     };
 
+    g_test_add_func("/ns/sc_parent_is_alive/alive", test_sc_parent_is_alive__alive);
+    g_test_add_func("/ns/sc_parent_is_alive/reparented", test_sc_parent_is_alive__reparented);
+    g_test_add_func("/ns/sc_parent_is_alive/different_credentials", test_sc_parent_is_alive__different_credentials);
     g_test_add_func("/ns/sc_alloc_mount_ns", test_sc_alloc_mount_ns);
     g_test_add_func("/ns/sc_open_mount_ns", test_sc_open_mount_ns);
     g_test_add_func("/ns/nsfs_fs_id", test_nsfs_fs_id);
