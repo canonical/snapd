@@ -117,7 +117,8 @@ type installedSnapAssertions struct {
 // Assertions read from disk are treated as untrusted until verified
 // against trusted assertions.
 func openInstalledSnapAssertions(root string) (*installedSnapAssertions, error) {
-	bs, err := asserts.OpenReadOnlyFSBackstore(filepath.Join(dirs.SnapdStateDir(root), "assertions"))
+	opts := &asserts.FsBackstoreOptions{ReadOnly: true}
+	bs, err := asserts.OpenFSBackstore(filepath.Join(dirs.SnapdStateDir(root), "assertions"), opts)
 	if err != nil {
 		return nil, err
 	}

@@ -44,7 +44,7 @@ import (
 func (s *initramfsMountsSuite) installBootAssertions(c *C, root string) *asserts.Database {
 	// Only the test root is predefined; boot must verify intermediate keys.
 	s.AddCleanup(sysdb.InjectTrusted([]asserts.Assertion{s.StoreSigning.TrustedKey}))
-	bs, err := asserts.OpenFSBackstore(filepath.Join(dirs.SnapdStateDir(root), "assertions"))
+	bs, err := asserts.OpenFSBackstore(filepath.Join(dirs.SnapdStateDir(root), "assertions"), nil)
 	c.Assert(err, IsNil)
 	db, err := asserts.OpenDatabase(&asserts.DatabaseConfig{Backstore: bs, Trusted: s.StoreSigning.Trusted})
 	c.Assert(err, IsNil)
@@ -202,7 +202,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityRejectsInvalidSignatures(
 	_, rev := s.MakeAssertedSnapWithIntegrityData(c, "name: core20\nversion: 2\ntype: base", nil, snap.R(2), []asserts.IntegrityData{id}, "canonical")
 	modified, err := asserts.Decode(bytes.Replace(asserts.Encode(rev), []byte(id.Digest), []byte(strings.Repeat("a", 64)), 1))
 	c.Assert(err, IsNil)
-	bs, err := asserts.OpenFSBackstore(filepath.Join(dirs.SnapdStateDir(root), "assertions"))
+	bs, err := asserts.OpenFSBackstore(filepath.Join(dirs.SnapdStateDir(root), "assertions"), nil)
 	c.Assert(err, IsNil)
 	c.Assert(bs.Put(modified.Type(), modified), IsNil)
 	mounts := map[snap.Type]snap.PlaceInfo{snap.TypeBase: s.core20r2}
@@ -245,7 +245,7 @@ func (s *initramfsMountsSuite) TestRunBootSnapIntegrityRejectsInvalidRevisionSig
 	// still verifies the snap-revision, but its root signature is now invalid.
 	modified, err := asserts.Decode(bytes.Replace(asserts.Encode(signer), []byte("name: revision-signer\n"), []byte("name: revision-signer\nrevision: 1\n"), 1))
 	c.Assert(err, IsNil)
-	bs, err := asserts.OpenFSBackstore(filepath.Join(dirs.SnapdStateDir(root), "assertions"))
+	bs, err := asserts.OpenFSBackstore(filepath.Join(dirs.SnapdStateDir(root), "assertions"), nil)
 	c.Assert(err, IsNil)
 	c.Assert(bs.Put(modified.Type(), modified), IsNil)
 	c.Assert(db.Check(rev), IsNil)
