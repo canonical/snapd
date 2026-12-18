@@ -85,11 +85,13 @@ func composeBaseDeclaration(ifaces []interfaces.Interface) ([]byte, error) {
 }
 
 func init() {
-	decl, err := composeBaseDeclaration(builtin.Interfaces())
-	if err != nil {
-		panic(fmt.Sprintf("cannot compose base-declaration: %v", err))
-	}
-	if err := asserts.InitBuiltinBaseDeclaration(decl); err != nil {
-		panic(fmt.Sprintf("cannot initialize the builtin base-declaration: %v", err))
-	}
+	asserts.RegisterLazyBuiltin(func() {
+		decl, err := composeBaseDeclaration(builtin.Interfaces())
+		if err != nil {
+			panic(fmt.Sprintf("cannot compose base-declaration: %v", err))
+		}
+		if err := asserts.InitBuiltinBaseDeclaration(decl); err != nil {
+			panic(fmt.Sprintf("cannot initialize the builtin base-declaration: %v", err))
+		}
+	})
 }

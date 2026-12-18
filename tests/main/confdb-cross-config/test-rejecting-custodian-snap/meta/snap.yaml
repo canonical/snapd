@@ -1,0 +1,13 @@
+name: test-rejecting-custodian-snap
+version: 1.0
+apps:
+  sh:
+    command: /bin/sh
+base: core24
+
+plugs:
+  network-wifi-admin:
+    interface: confdb
+    account: developer1
+    view: network/wifi-admin
+    role: custodian

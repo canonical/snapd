@@ -19,6 +19,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -196,7 +197,7 @@ int bpf_map_delete_batch(int map_fd, const void *keys, size_t cnt) {
     attr.batch.count = cnt;
     /* TODO: getting EINVAL? */
     int ret = sys_bpf(BPF_MAP_DELETE_BATCH, &attr, sizeof(attr));
-    debug("returned count %d", attr.batch.count);
+    debug("returned count %" PRIu32, attr.batch.count);
     return ret;
 #endif
     errno = ENOSYS;

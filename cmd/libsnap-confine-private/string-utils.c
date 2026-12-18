@@ -67,7 +67,7 @@ char *sc_strdup(const char *str) {
     len = strlen(str);
     copy = malloc(len + 1);
     if (copy == NULL) {
-        die("cannot allocate string copy (len: %zd)", len);
+        die("cannot allocate string copy (len: %zu)", len);
     }
     memcpy(copy, str, len + 1);
     return copy;

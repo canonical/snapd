@@ -205,6 +205,13 @@ const line = "..................................................................
 
 func warnMaintenance(cli *client.Client) error {
 	if maintErr := cli.Maintenance(); maintErr != nil {
+		// snapd attaches a daemon-restart maintenance to otherwise successful
+		// responses while it restarts or goes into socket-activated standby,
+		// it is available again on the next request, so only warn about it
+		if e, ok := maintErr.(*client.Error); ok && e.Kind == client.ErrorKindDaemonRestart {
+			fmt.Fprintf(Stderr, "WARNING: %s\n", e.Message)
+			return nil
+		}
 		msg, err := errorToCmdMessage("", "", maintErr, nil)
 		if err != nil {
 			return err

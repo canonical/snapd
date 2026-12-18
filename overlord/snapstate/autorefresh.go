@@ -106,8 +106,10 @@ func (rc *refreshCandidate) SnapBase() string {
 	return rc.SnapSetup.Base
 }
 
-func (rc *refreshCandidate) DownloadSize() int64 {
-	return rc.DownloadInfo.Size
+// TotalInstallSize returns the total size of the snap blob and its associated
+// integrity data.
+func (rc *refreshCandidate) TotalInstallSize() int64 {
+	return snapTotalInstallSize(rc.DownloadInfo, rc.IntegrityDataDownloadInfos)
 }
 
 func (rc *refreshCandidate) InstanceName() naming.InstanceName {
@@ -793,6 +795,18 @@ func inhibitRefresh(st *state.State, snapst *SnapState, snapsup *SnapSetup, info
 	now := time.Now()
 	// cannot inhibit refreshes for more than maxInhibitionDuration
 	maxInhibitionDurationValue := maxInhibitionDuration(st)
+
+	// a held snap is not refreshed once closed, so don't record it as
+	// inhibited (which would notify clients that it will be) nor force the
+	// refresh once the inhibition window is over
+	held, err := isHeldForAutoRefresh(st, info.InstanceName().String())
+	if err != nil {
+		return false, err
+	}
+	if held {
+		return false, busyErr
+	}
+
 	switch {
 	case snapst.RefreshInhibitedTime == nil:
 		// If the snap did not have inhibited refresh yet then commence a new

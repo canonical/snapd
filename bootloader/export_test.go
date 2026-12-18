@@ -367,6 +367,11 @@ func UbootPartEnvDevice(b Bootloader) (string, error) {
 	return u.envDevice()
 }
 
+func GrubSourceAssetName(b Bootloader) string {
+	g := b.(*grub)
+	return g.sourceAssetName()
+}
+
 var (
 	EditionFromDiskConfigAsset           = editionFromDiskConfigAsset
 	EditionFromConfigAsset               = editionFromConfigAsset

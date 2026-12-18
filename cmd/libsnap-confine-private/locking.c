@@ -25,6 +25,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -105,7 +106,7 @@ static void get_lock_name(char *lock_fname, size_t size, const char *scope, uid_
         // as home, and not in $SNAP_USER_DATA.
         sc_must_snprintf(lock_fname, size, "%s.lock", scope ?: "");
     } else {
-        sc_must_snprintf(lock_fname, size, "%s.%d.lock", scope ?: "", uid);
+        sc_must_snprintf(lock_fname, size, "%s.%ju.lock", scope ?: "", (uintmax_t)uid);
     }
 }
 
@@ -133,11 +134,11 @@ static int open_lock(const char *scope, uid_t uid) {
 static int sc_lock_generic(const char *scope, uid_t uid) {
     int lock_fd = open_lock(scope, uid);
     sc_enable_sanity_timeout();
-    debug("acquiring exclusive lock (scope %s, uid %d)", scope ?: "(global)", uid);
+    debug("acquiring exclusive lock (scope %s, uid %ju)", scope ?: "(global)", (uintmax_t)uid);
     if (flock(lock_fd, LOCK_EX) < 0) {
         sc_disable_sanity_timeout();
         close(lock_fd);
-        die("cannot acquire exclusive lock (scope %s, uid %d)", scope ?: "(global)", uid);
+        die("cannot acquire exclusive lock (scope %s, uid %ju)", scope ?: "(global)", (uintmax_t)uid);
     } else {
         sc_disable_sanity_timeout();
     }

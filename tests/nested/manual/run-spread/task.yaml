@@ -18,6 +18,7 @@ environment:
     NESTED_BUILD_SNAPD_FROM_CURRENT/smoke: true
     TESTS/custom: ""
     NESTED_BUILD_SNAPD_FROM_CURRENT/custom: false
+    SPREAD_PARAMS: '$(HOST: echo "${NESTED_SPREAD_PARAMS:-}")'
 
 artifacts: 
     - spread.log
@@ -55,5 +56,5 @@ execute: |
     (
         set -o pipefail
         # shellcheck disable=SC2086
-        "$SPREAD" $RUN_TESTS | tee spread.log
+        "$SPREAD" $SPREAD_PARAMS $RUN_TESTS | tee spread.log
     )

@@ -2776,7 +2776,7 @@ func (s *deviceMgrSerialSuite) TestDeviceSerialRestoreHappy(c *C) {
 	// there is a device directory under it
 	c.Assert(os.MkdirAll(dirs.SnapDeviceSaveDir, 0755), IsNil)
 
-	bs, err := asserts.OpenFSBackstore(dirs.SnapAssertsDBDir)
+	bs, err := asserts.OpenFSBackstore(dirs.SnapAssertsDBDir, nil)
 	c.Assert(err, IsNil)
 
 	// the test suite uses a memory backstore DB, but we need to look at the

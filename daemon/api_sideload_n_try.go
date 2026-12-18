@@ -301,6 +301,7 @@ func sideloadInfo(st *state.State, uploads []*uploadedContainer, flags sideloadF
 	uploadedOrInstalledSnapFunc := uploadedOrInstalledSnapInfoMatcher(st, snaps)
 
 	var components []sideloadComponentInfo
+	seenComponents := make(map[naming.ComponentRef]bool)
 	for _, upload := range potentialComponents {
 		snapErr, ok := snapParsingErrors[upload.tmpPath]
 		if !ok {
@@ -318,6 +319,11 @@ func sideloadInfo(st *state.State, uploads []*uploadedContainer, flags sideloadF
 			}
 			return nil, snapErr
 		}
+
+		if seenComponents[compInfo.Component] {
+			return nil, BadRequest("cannot install component %q more than once", compInfo.Component)
+		}
+		seenComponents[compInfo.Component] = true
 
 		components = append(components, sideloadComponentInfo{
 			snapInfo: snapInfo,

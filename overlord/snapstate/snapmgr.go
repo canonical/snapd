@@ -1209,7 +1209,7 @@ func (m *SnapManager) ensureVulnerableSnapRemoved(name naming.InstanceName) erro
 
 	// remove all the inactive vulnerable revisions
 	for _, rev := range inactiveVulnRevisions {
-		tss, err := Remove(m.state, name.String(), rev, nil)
+		tss, err := Remove(m.state, name, rev, nil)
 
 		if err != nil {
 			// in case of conflict, just trigger another ensure in a little

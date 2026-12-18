@@ -41,7 +41,7 @@ func (fsbss *fsBackstoreSuite) TestOpenOK(c *C) {
 
 	topDir := filepath.Join(c.MkDir(), "asserts-db")
 
-	bs, err := asserts.OpenFSBackstore(topDir)
+	bs, err := asserts.OpenFSBackstore(topDir, nil)
 	c.Check(err, IsNil)
 	c.Check(bs, NotNil)
 
@@ -61,8 +61,42 @@ func (fsbss *fsBackstoreSuite) TestOpenCreateFail(c *C) {
 	err := os.Mkdir(parent, 0555)
 	c.Assert(err, IsNil)
 
-	bs, err := asserts.OpenFSBackstore(topDir)
+	bs, err := asserts.OpenFSBackstore(topDir, nil)
 	c.Assert(err, ErrorMatches, "cannot create assert storage root: .*")
+	c.Check(bs, IsNil)
+}
+
+func (fsbss *fsBackstoreSuite) TestOpenReadOnly(c *C) {
+	dir := filepath.Join(c.MkDir(), "assertions")
+	opts := &asserts.FsBackstoreOptions{ReadOnly: true}
+	_, err := asserts.OpenFSBackstore(dir, opts)
+	c.Assert(os.IsNotExist(err), Equals, true)
+	_, err = os.Stat(dir)
+	c.Assert(os.IsNotExist(err), Equals, true)
+
+	rw, err := asserts.OpenFSBackstore(dir, &asserts.FsBackstoreOptions{})
+	c.Assert(err, IsNil)
+	a, err := asserts.Decode([]byte("type: test-only\n" +
+		"authority-id: auth-id1\n" +
+		"primary-key: foo\n" +
+		"sign-key-sha3-384: Jv8_JiHiIzJVcO9M55pPdqSDWUvuhfDIBJUS-3VW7F_idjix7Ffn5qMxB21ZQuij\n\n" +
+		"AXNpZw=="))
+	c.Assert(err, IsNil)
+	c.Assert(rw.Put(a.Type(), a), IsNil)
+
+	ro, err := asserts.OpenFSBackstore(dir, opts)
+	c.Assert(err, IsNil)
+	got, err := ro.Get(a.Type(), a.Ref().PrimaryKey, 0)
+	c.Assert(err, IsNil)
+	c.Check(asserts.Encode(got), DeepEquals, asserts.Encode(a))
+	c.Check(ro.Put(a.Type(), a), ErrorMatches, "cannot write to read-only assertion store")
+}
+
+func (fsbss *fsBackstoreSuite) TestOpenReadOnlyNotDirectory(c *C) {
+	dir := c.MkDir()
+	c.Assert(os.WriteFile(filepath.Join(dir, "asserts-v0"), nil, 0600), IsNil)
+	bs, err := asserts.OpenFSBackstore(dir, &asserts.FsBackstoreOptions{ReadOnly: true})
+	c.Assert(err, ErrorMatches, "not an assertion store directory: .*/asserts-v0")
 	c.Check(bs, IsNil)
 }
 
@@ -73,14 +107,16 @@ func (fsbss *fsBackstoreSuite) TestOpenWorldWritableFail(c *C) {
 	os.MkdirAll(filepath.Join(topDir, "asserts-v0"), 0777)
 	syscall.Umask(oldUmask)
 
-	bs, err := asserts.OpenFSBackstore(topDir)
-	c.Assert(err, ErrorMatches, "assert storage root unexpectedly world-writable: .*")
-	c.Check(bs, IsNil)
+	for _, opts := range []*asserts.FsBackstoreOptions{nil, {ReadOnly: true}} {
+		bs, err := asserts.OpenFSBackstore(topDir, opts)
+		c.Assert(err, ErrorMatches, "assert storage root unexpectedly world-writable: .*")
+		c.Check(bs, IsNil)
+	}
 }
 
 func (fsbss *fsBackstoreSuite) TestPutOldRevision(c *C) {
 	topDir := filepath.Join(c.MkDir(), "asserts-db")
-	bs, err := asserts.OpenFSBackstore(topDir)
+	bs, err := asserts.OpenFSBackstore(topDir, nil)
 	c.Assert(err, IsNil)
 
 	// Create two revisions of assertion.
@@ -111,7 +147,7 @@ func (fsbss *fsBackstoreSuite) TestPutOldRevision(c *C) {
 
 func (fsbss *fsBackstoreSuite) TestGetFormat(c *C) {
 	topDir := filepath.Join(c.MkDir(), "asserts-db")
-	bs, err := asserts.OpenFSBackstore(topDir)
+	bs, err := asserts.OpenFSBackstore(topDir, nil)
 	c.Assert(err, IsNil)
 
 	af0, err := asserts.Decode([]byte("type: test-only\n" +
@@ -176,7 +212,7 @@ func (fsbss *fsBackstoreSuite) TestGetFormat(c *C) {
 
 func (fsbss *fsBackstoreSuite) TestSearchFormat(c *C) {
 	topDir := filepath.Join(c.MkDir(), "asserts-db")
-	bs, err := asserts.OpenFSBackstore(topDir)
+	bs, err := asserts.OpenFSBackstore(topDir, nil)
 	c.Assert(err, IsNil)
 
 	af0, err := asserts.Decode([]byte("type: test-only-2\n" +
@@ -263,7 +299,7 @@ func (fsbss *fsBackstoreSuite) TestSearchFormat(c *C) {
 
 func (fsbss *fsBackstoreSuite) TestSequenceMemberAfter(c *C) {
 	topDir := filepath.Join(c.MkDir(), "asserts-db")
-	bs, err := asserts.OpenFSBackstore(topDir)
+	bs, err := asserts.OpenFSBackstore(topDir, nil)
 	c.Assert(err, IsNil)
 
 	other1, err := asserts.Decode([]byte("type: test-only-seq\n" +
@@ -377,7 +413,7 @@ func (fsbss *fsBackstoreSuite) TestSequenceMemberAfter(c *C) {
 
 func (fsbss *fsBackstoreSuite) TestOptionalPrimaryKeys(c *C) {
 	topDir := filepath.Join(c.MkDir(), "asserts-db")
-	bs, err := asserts.OpenFSBackstore(topDir)
+	bs, err := asserts.OpenFSBackstore(topDir, nil)
 	c.Assert(err, IsNil)
 
 	a1, err := asserts.Decode([]byte("type: test-only\n" +
@@ -573,7 +609,7 @@ func (fsbss *fsBackstoreSuite) TestOptionalPrimaryKeys(c *C) {
 
 func (fsbss *fsBackstoreSuite) TestOptionalPrimaryKeysSearch(c *C) {
 	topDir := filepath.Join(c.MkDir(), "asserts-db")
-	bs, err := asserts.OpenFSBackstore(topDir)
+	bs, err := asserts.OpenFSBackstore(topDir, nil)
 	c.Assert(err, IsNil)
 
 	a1, err := asserts.Decode([]byte("type: test-only\n" +
@@ -809,7 +845,7 @@ func (fsbss *fsBackstoreSuite) TestOptionalPrimaryKeysSearch(c *C) {
 
 func (fsbss *fsBackstoreSuite) TestOptionalPrimaryKeysSearchTwoOptional(c *C) {
 	topDir := filepath.Join(c.MkDir(), "asserts-db")
-	bs, err := asserts.OpenFSBackstore(topDir)
+	bs, err := asserts.OpenFSBackstore(topDir, nil)
 	c.Assert(err, IsNil)
 
 	a1, err := asserts.Decode([]byte("type: test-only\n" +

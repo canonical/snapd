@@ -42,11 +42,10 @@ type encryptedDevice interface {
 
 // encryptedDeviceLUKS represents a LUKS-backed encrypted block device.
 type encryptedDeviceLUKS struct {
-	context   secboot.ActivateContext
-	container secboot.StorageContainer
-	parent    string
-	name      string
-	node      string
+	context secboot.ActivateContext
+	parent  string
+	name    string
+	node    string
 }
 
 // expected interface is implemented
@@ -69,17 +68,14 @@ func newEncryptedDeviceLUKS(devNode string, encType device.EncryptionType, key s
 		return nil, err
 	}
 
-	container, err := secbootUnlockEncryptedVolumeUsingKey(ctxt, devNode, name, key)
-
-	if err != nil {
+	if _, err = secbootUnlockEncryptedVolumeUsingKey(ctxt, devNode, name, key); err != nil {
 		return nil, fmt.Errorf("cannot open encrypted device on %s: %s", devNode, err)
 	}
 
 	dev := &encryptedDeviceLUKS{
-		context:   ctxt,
-		container: container,
-		parent:    devNode,
-		name:      name,
+		context: ctxt,
+		parent:  devNode,
+		name:    name,
 		// A new block device is used to access the encrypted data. Note that
 		// you can't open an encrypted device under different names and a name
 		// can't be used in more than one device at the same time.
@@ -93,5 +89,5 @@ func (dev *encryptedDeviceLUKS) Node() string {
 }
 
 func (dev *encryptedDeviceLUKS) Close() error {
-	return dev.context.DeactivateContainer(context.Background(), dev.container, "normal closing")
+	return dev.context.DeactivateContainerByName(context.Background(), dev.name, "normal closing")
 }

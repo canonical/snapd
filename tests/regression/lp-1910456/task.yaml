@@ -146,8 +146,10 @@ execute: |
         else
             IMAGE_URL=$IMAGE_URL_X86
         fi  
-        # Save to the home directory to get around apparmor denials
-        curl -sL "$IMAGE_URL" -o "$HOME"/ubuntu-24.04.tar
+        # Save to the home directory to get around apparmor denials. Retry a
+        # few times, as transient network errors are not uncommon, and use
+        # --fail and --show-error so that a persistent failure is reported here.
+        retry -n 5 --wait 10 curl --fail --silent --show-error --location "$IMAGE_URL" -o "$HOME"/ubuntu-24.04.tar
         mv "$HOME"/ubuntu-24.04.tar .
         retry -n 30 --wait 1 docker load -i ubuntu-24.04.tar
     fi

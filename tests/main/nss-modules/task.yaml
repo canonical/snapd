@@ -37,6 +37,21 @@ skip:
 prepare: |
     if [[ "$MODULE" = "nis" || "$MODULE" = "winbind" ]]; then
         modprobe_err="$(mktemp)"
+        if ! modprobe vhost_vsock 2>"$modprobe_err" && grep -q "Device or resource busy" "$modprobe_err"; then
+            # On kernels without multi-transport vsock support (< 5.6, e.g.
+            # focal's 5.4), registering vhost_vsock fails with EBUSY when a
+            # guest-to-host vsock transport is already registered. Some
+            # OpenStack workers come up with an unused vmw_vsock_* module
+            # loaded; unload it and let the retry below succeed. If unloading
+            # fails the module is in use and we keep the original failure.
+            conflicting="$(lsmod | awk '/^(vmw_vsock_vmci_transport|vmw_vsock_virtio_transport|hv_sock) / {print $1}')"
+            if [ -n "$conflicting" ]; then
+                echo "vhost_vsock blocked by loaded vsock transport module(s): $conflicting"
+                echo "attempting to unload them and retry"
+                # shellcheck disable=SC2086
+                modprobe -r $conflicting || true
+            fi
+        fi
         if ! modprobe vhost_vsock 2>"$modprobe_err"; then
             echo "vhost_vsock did not load"
             echo "kernel: $(uname -r)"

@@ -76,7 +76,8 @@ func UpdateBootRevisions(st *state.State) error {
 			// FIXME: check that there is no task
 			//        for this already in progress
 			const noRestartBoundaries = false
-			installTS, err := revertToRevisionTaskSet(st, actual.SnapName().String(), actual.SnapRevision(), Flags{}, "", noRestartBoundaries)
+			// snaps that participate in boot cannot be parallel installed so snap name and instance name are interchangeable
+			installTS, err := revertToRevisionTaskSet(st, actual.SnapName().AsInstanceName(), actual.SnapRevision(), Flags{}, "", noRestartBoundaries)
 			if err != nil {
 				return err
 			}

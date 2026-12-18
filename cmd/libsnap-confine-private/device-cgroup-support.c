@@ -18,6 +18,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <stdarg.h>
 #include <string.h>
 #include <sys/resource.h>
@@ -120,10 +121,10 @@ static void _sc_cgroup_v1_close(sc_device_cgroup *self) { sc_cleanup_cgroup_fds(
 
 static void _sc_cgroup_v1_action(int fd, int kind, int major, int minor) {
     if ((uint32_t)minor != SC_DEVICE_MINOR_ANY) {
-        sc_dprintf(fd, "%c %u:%u rwm\n", (kind == S_IFCHR) ? 'c' : 'b', major, minor);
+        sc_dprintf(fd, "%c %d:%d rwm\n", (kind == S_IFCHR) ? 'c' : 'b', major, minor);
     } else {
         /* use a mask to allow/deny all minor devices for that major */
-        sc_dprintf(fd, "%c %u:* rwm\n", (kind == S_IFCHR) ? 'c' : 'b', major);
+        sc_dprintf(fd, "%c %d:* rwm\n", (kind == S_IFCHR) ? 'c' : 'b', major);
     }
 }
 
@@ -136,7 +137,7 @@ static void _sc_cgroup_v1_deny(sc_device_cgroup *self, int kind, int major, int 
 }
 
 static void _sc_cgroup_v1_attach_pid(sc_device_cgroup *self, pid_t pid) {
-    sc_dprintf(self->v1.fds.cgroup_procs_fd, "%i\n", pid);
+    sc_dprintf(self->v1.fds.cgroup_procs_fd, "%jd\n", (intmax_t)pid);
 }
 
 /**
@@ -270,8 +271,7 @@ static void _sc_cgroup_v2_set_memlock_limit(struct rlimit limit) {
     /* we may be setting the limit over the current max, which requires root
      * privileges or CAP_SYS_RESOURCE */
     if (setrlimit(RLIMIT_MEMLOCK, &limit) < 0) {
-        die("cannot set memlock limit to %llu:%llu", (long long unsigned int)limit.rlim_cur,
-            (long long unsigned int)limit.rlim_max);
+        die("cannot set memlock limit to %ju:%ju", (uintmax_t)limit.rlim_cur, (uintmax_t)limit.rlim_max);
     }
 }
 
@@ -295,7 +295,7 @@ static struct rlimit _sc_cgroup_v2_adjust_memlock_limit(void) {
     if (old_limit.rlim_max >= min_memlock_limit) {
         return old_limit;
     }
-    debug("adjusting memlock limit to %llu", (long long unsigned int)min_memlock_limit);
+    debug("adjusting memlock limit to %ju", (uintmax_t)min_memlock_limit);
     struct rlimit limit = {
         .rlim_cur = min_memlock_limit,
         .rlim_max = min_memlock_limit,
@@ -528,9 +528,9 @@ static void _sc_cgroup_v2_allow_bpf(sc_device_cgroup *self, int kind, int major,
         .type = (kind == S_IFCHR) ? 'c' : 'b',
     };
     sc_cgroup_v2_device_value value = 1;
-    debug("v2 allow %c %u:%u", (char)key.type, key.major, key.minor);
+    debug("v2 allow %c %" PRIu32 ":%" PRIu32, (char)key.type, key.major, key.minor);
     if (bpf_update_map(self->v2.devmap_fd, &key, &value) < 0) {
-        die("cannot update device map for key %c %u:%u", key.type, key.major, key.minor);
+        die("cannot update device map for key %c %" PRIu32 ":%" PRIu32, key.type, key.major, key.minor);
     }
 
     /* Remove the key from the stale set so it is not pruned afterwards.
@@ -557,9 +557,9 @@ static void _sc_cgroup_v2_deny_bpf(sc_device_cgroup *self, int kind, int major, 
         .minor = minor,
         .type = (kind == S_IFCHR) ? 'c' : 'b',
     };
-    debug("v2 deny %c %u:%u", (char)key.type, key.major, key.minor);
+    debug("v2 deny %c %" PRIu32 ":%" PRIu32, (char)key.type, key.major, key.minor);
     if (bpf_map_delete_elem(self->v2.devmap_fd, &key) < 0 && errno != ENOENT) {
-        die("cannot delete device map entry for key %c %u:%u", key.type, key.major, key.minor);
+        die("cannot delete device map entry for key %c %" PRIu32 ":%" PRIu32, key.type, key.major, key.minor);
     }
 }
 
@@ -568,9 +568,9 @@ static void _sc_cgroup_v2_deny_bpf(sc_device_cgroup *self, int kind, int major, 
 static void _sc_cgroup_v2_prune_stale_keys(sc_device_cgroup *self) {
     for (size_t i = 0; i < self->v2.stale_count; i++) {
         sc_cgroup_v2_device_key key = self->v2.stale_keys[i];
-        debug("delete key for %c %d:%d", key.type, key.major, key.minor);
+        debug("delete key for %c %" PRIu32 ":%" PRIu32, key.type, key.major, key.minor);
         if (bpf_map_delete_elem(self->v2.devmap_fd, &key) < 0 && errno != ENOENT) {
-            die("cannot delete device map entry for %c %d:%d", key.type, key.major, key.minor);
+            die("cannot delete device map entry for %c %" PRIu32 ":%" PRIu32, key.type, key.major, key.minor);
         }
     }
     self->v2.stale_count = 0;

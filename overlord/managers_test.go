@@ -142,6 +142,8 @@ type baseMgrsSuite struct {
 	serveRevision map[string]string
 	serveOldPaths map[string][]string
 	serveOldRevs  map[string][]string
+	// serveIntegrity maps "<name>_<revno>" to the integrity data served for it
+	serveIntegrity map[string][]byte
 
 	hijackServeSnap func(http.ResponseWriter)
 
@@ -354,6 +356,7 @@ func (s *baseMgrsSuite) SetUpTest(c *C) {
 	s.serveRevision = make(map[string]string)
 	s.serveOldPaths = make(map[string][]string)
 	s.serveOldRevs = make(map[string][]string)
+	s.serveIntegrity = make(map[string][]byte)
 	s.hijackServeSnap = nil
 
 	s.checkDeviceAndAuthContext = nil
@@ -1232,6 +1235,34 @@ func (s *baseMgrsSuite) mockStore(c *C) *httptest.Server {
 			baseStr = fmt.Sprintf("%q", info.Base)
 		}
 		hit = strings.Replace(hit, `@BASE@`, baseStr, -1)
+
+		if data, ok := s.serveIntegrity[name+"_"+revno]; ok {
+			h := crypto.SHA3_384.New()
+			h.Write(data)
+			var m map[string]any
+			if err := json.Unmarshal([]byte(hit), &m); err != nil {
+				panic(err)
+			}
+			m["integrity"] = []map[string]any{{
+				"type":            "dm-verity",
+				"version":         "1",
+				"hash-algorithm":  "sha256",
+				"data-block-size": 4096,
+				"hash-block-size": 4096,
+				"digest":          "abcd" + revno,
+				"salt":            "salt",
+				"download": map[string]any{
+					"url":      baseURL.String() + "/api/v1/snaps/download/" + name + "/" + revno + ".dmverity",
+					"size":     len(data),
+					"sha3-384": fmt.Sprintf("%x", h.Sum(nil)),
+				},
+			}}
+			buf, err := json.Marshal(m)
+			if err != nil {
+				panic(err)
+			}
+			hit = string(buf)
+		}
 		return hit
 	}
 
@@ -1325,6 +1356,14 @@ func (s *baseMgrsSuite) mockStore(c *C) *httptest.Server {
 			if s.failNextDownload == comps[1] {
 				s.failNextDownload = ""
 				w.WriteHeader(418)
+				return
+			}
+			if revno := strings.TrimSuffix(comps[2], ".dmverity"); revno != comps[2] {
+				data, ok := s.serveIntegrity[comps[1]+"_"+revno]
+				if !ok {
+					panic("unexpected integrity data download: " + r.URL.Path)
+				}
+				w.Write(data)
 				return
 			}
 			if s.hijackServeSnap != nil {
@@ -1606,6 +1645,62 @@ apps:
 
 	// check updated service file
 	c.Assert(svcFile, testutil.FileContains, "/var/snap/foo/"+revno)
+}
+
+func (s *mgrsSuite) TestHappyRemoteInstallUpdateRemoveWithIntegrityData(c *C) {
+	s.prereqSnapAssertions(c)
+
+	snapPath, _ := s.makeStoreTestSnap(c, "{name: foo, version: 1}", "42")
+	s.serveSnap(snapPath, "42")
+	s.serveIntegrity["foo_42"] = []byte("integrity data 42")
+
+	mockServer := s.mockStore(c)
+	defer mockServer.Close()
+
+	st := s.o.State()
+	st.Lock()
+	defer st.Unlock()
+
+	runChange := func(kind string, ts *state.TaskSet) {
+		chg := st.NewChange(kind, "...")
+		chg.AddAll(ts)
+
+		st.Unlock()
+		err := s.o.Settle(settleTimeout)
+		st.Lock()
+		c.Assert(err, IsNil)
+		c.Assert(chg.Status(), Equals, state.DoneStatus, Commentf("%s change failed with: %v", kind, chg.Err()))
+	}
+
+	ts, err := snapstate.Install(context.TODO(), st, "foo", nil, 0, snapstate.Flags{})
+	c.Assert(err, IsNil)
+	runChange("install-snap", ts)
+
+	integrity42 := filepath.Join(dirs.SnapBlobDir, "foo_42_abcd42.dmverity")
+	c.Check(integrity42, testutil.FileEquals, "integrity data 42")
+
+	snapPath, _ = s.makeStoreTestSnap(c, "{name: foo, version: 2}", "50")
+	s.serveSnap(snapPath, "50")
+	s.serveIntegrity["foo_50"] = []byte("integrity data 50")
+
+	ts, err = snapstate.Update(st, "foo", nil, 0, snapstate.Flags{})
+	c.Assert(err, IsNil)
+	runChange("upgrade-snap", ts)
+
+	info, err := snapstate.CurrentInfo(st, "foo")
+	c.Assert(err, IsNil)
+	c.Check(info.Revision, Equals, snap.R(50))
+
+	integrity50 := filepath.Join(dirs.SnapBlobDir, "foo_50_abcd50.dmverity")
+	c.Check(integrity50, testutil.FileEquals, "integrity data 50")
+	c.Check(integrity42, testutil.FilePresent)
+
+	ts, err = snapstate.Remove(st, "foo", snap.R(0), nil)
+	c.Assert(err, IsNil)
+	runChange("remove-snap", ts)
+
+	c.Check(integrity42, testutil.FileAbsent)
+	c.Check(integrity50, testutil.FileAbsent)
 }
 
 func (s *mgrsSuite) TestHappyRemoteInstallAndUpdateWithEpochBump(c *C) {
@@ -3284,7 +3379,7 @@ func (s *mgrsSuite) installLocalTestSnap(c *C, snapYamlContent string) *snap.Inf
 func (s *mgrsSuite) removeSnap(c *C, name string) {
 	st := s.o.State()
 
-	ts, err := snapstate.Remove(st, name, snap.R(0), &snapstate.RemoveFlags{Purge: true})
+	ts, err := snapstate.Remove(st, naming.InstanceName(name), snap.R(0), &snapstate.RemoveFlags{Purge: true})
 	c.Assert(err, IsNil)
 	chg := st.NewChange("remove-snap", "...")
 	chg.AddAll(ts)
@@ -4921,7 +5016,7 @@ func (s *mgrsSuite) testUpdateWithAutoconnectRetry(c *C, updateSnapName naming.I
 	chg.AddAll(ts)
 
 	// remove other-snap
-	ts2, err := snapstate.Remove(st, removeSnapName, snap.R(0), &snapstate.RemoveFlags{Purge: true})
+	ts2, err := snapstate.Remove(st, naming.InstanceName(removeSnapName), snap.R(0), &snapstate.RemoveFlags{Purge: true})
 	c.Assert(err, IsNil)
 	chg2 := st.NewChange("remove-snap", "...")
 	chg2.AddAll(ts2)
@@ -8717,21 +8812,23 @@ func (s *mgrsSuiteCore) TestRemodelUC20BackToPreviousGadget(c *C) {
 	expectedLabel := now.Format("20060102")
 
 	r := gadget.MockVolumeStructureToLocationMap(func(_ gadget.Model, oldVolumes, _ map[string]*gadget.Volume) (map[string]map[int]gadget.StructureLocation, map[string]map[int]*gadget.OnDiskStructure, error) {
-		return map[string]map[int]gadget.StructureLocation{
-				"pc": {
-					0: {
-						RootMountPoint: "/foo-seed",
-					},
-					1: {
-						RootMountPoint: "/foo-boot",
-					},
-					2: {
-						RootMountPoint: "/foo-data",
-					},
+		locations := map[string]map[int]gadget.StructureLocation{
+			"pc": {
+				0: {
+					RootMountPoint: "/foo-seed",
 				},
-			}, map[string]map[int]*gadget.OnDiskStructure{
-				"pc": gadget.OnDiskStructsFromGadget(oldVolumes["pc"]),
-			}, nil
+				1: {
+					RootMountPoint: "/foo-boot",
+				},
+				2: {
+					RootMountPoint: "/foo-data",
+				},
+			},
+		}
+		structures := map[string]map[int]*gadget.OnDiskStructure{
+			"pc": gadget.OnDiskStructsFromGadget(oldVolumes["pc"]),
+		}
+		return locations, structures, nil
 	})
 	defer r()
 
@@ -8910,21 +9007,23 @@ func (s *mgrsSuiteCore) TestRemodelUC20ExistingGadgetSnapDifferentChannel(c *C) 
 	expectedLabel := now.Format("20060102")
 
 	r := gadget.MockVolumeStructureToLocationMap(func(_ gadget.Model, oldVolumes, _ map[string]*gadget.Volume) (map[string]map[int]gadget.StructureLocation, map[string]map[int]*gadget.OnDiskStructure, error) {
-		return map[string]map[int]gadget.StructureLocation{
-				"pc": {
-					0: {
-						RootMountPoint: "/foo-seed",
-					},
-					1: {
-						RootMountPoint: "/foo-boot",
-					},
-					2: {
-						RootMountPoint: "/foo-data",
-					},
+		locations := map[string]map[int]gadget.StructureLocation{
+			"pc": {
+				0: {
+					RootMountPoint: "/foo-seed",
 				},
-			}, map[string]map[int]*gadget.OnDiskStructure{
-				"pc": gadget.OnDiskStructsFromGadget(oldVolumes["pc"]),
-			}, nil
+				1: {
+					RootMountPoint: "/foo-boot",
+				},
+				2: {
+					RootMountPoint: "/foo-data",
+				},
+			},
+		}
+		structures := map[string]map[int]*gadget.OnDiskStructure{
+			"pc": gadget.OnDiskStructsFromGadget(oldVolumes["pc"]),
+		}
+		return locations, structures, nil
 	})
 	defer r()
 
@@ -9402,21 +9501,23 @@ func (s *mgrsSuiteCore) TestRemodelRollbackValidationSets(c *C) {
 	c.Assert(err, IsNil)
 
 	r := gadget.MockVolumeStructureToLocationMap(func(_ gadget.Model, oldVolumes, _ map[string]*gadget.Volume) (map[string]map[int]gadget.StructureLocation, map[string]map[int]*gadget.OnDiskStructure, error) {
-		return map[string]map[int]gadget.StructureLocation{
-				"pc": {
-					0: {
-						RootMountPoint: "/foo-seed",
-					},
-					1: {
-						RootMountPoint: "/foo-boot",
-					},
-					2: {
-						RootMountPoint: "/foo-data",
-					},
+		locations := map[string]map[int]gadget.StructureLocation{
+			"pc": {
+				0: {
+					RootMountPoint: "/foo-seed",
 				},
-			}, map[string]map[int]*gadget.OnDiskStructure{
-				"pc": gadget.OnDiskStructsFromGadget(oldVolumes["pc"]),
-			}, nil
+				1: {
+					RootMountPoint: "/foo-boot",
+				},
+				2: {
+					RootMountPoint: "/foo-data",
+				},
+			},
+		}
+		structures := map[string]map[int]*gadget.OnDiskStructure{
+			"pc": gadget.OnDiskStructsFromGadget(oldVolumes["pc"]),
+		}
+		return locations, structures, nil
 	})
 	defer r()
 
@@ -9868,21 +9969,23 @@ func (s *mgrsSuiteCore) TestRemodelReplaceValidationSets(c *C) {
 	c.Assert(err, IsNil)
 
 	r := gadget.MockVolumeStructureToLocationMap(func(_ gadget.Model, oldVolumes, _ map[string]*gadget.Volume) (map[string]map[int]gadget.StructureLocation, map[string]map[int]*gadget.OnDiskStructure, error) {
-		return map[string]map[int]gadget.StructureLocation{
-				"pc": {
-					0: {
-						RootMountPoint: "/foo-seed",
-					},
-					1: {
-						RootMountPoint: "/foo-boot",
-					},
-					2: {
-						RootMountPoint: "/foo-data",
-					},
+		locations := map[string]map[int]gadget.StructureLocation{
+			"pc": {
+				0: {
+					RootMountPoint: "/foo-seed",
 				},
-			}, map[string]map[int]*gadget.OnDiskStructure{
-				"pc": gadget.OnDiskStructsFromGadget(oldVolumes["pc"]),
-			}, nil
+				1: {
+					RootMountPoint: "/foo-boot",
+				},
+				2: {
+					RootMountPoint: "/foo-data",
+				},
+			},
+		}
+		structures := map[string]map[int]*gadget.OnDiskStructure{
+			"pc": gadget.OnDiskStructsFromGadget(oldVolumes["pc"]),
+		}
+		return locations, structures, nil
 	})
 	defer r()
 
@@ -10199,21 +10302,23 @@ func (s *mgrsSuiteCore) testRemodelUC20ToUC22(c *C, mockSnapdRefresh bool) {
 	c.Assert(err, IsNil)
 
 	r := gadget.MockVolumeStructureToLocationMap(func(_ gadget.Model, oldVolumes, _ map[string]*gadget.Volume) (map[string]map[int]gadget.StructureLocation, map[string]map[int]*gadget.OnDiskStructure, error) {
-		return map[string]map[int]gadget.StructureLocation{
-				"pc": {
-					0: {
-						RootMountPoint: "/foo-seed",
-					},
-					1: {
-						RootMountPoint: "/foo-boot",
-					},
-					2: {
-						RootMountPoint: "/foo-data",
-					},
+		locations := map[string]map[int]gadget.StructureLocation{
+			"pc": {
+				0: {
+					RootMountPoint: "/foo-seed",
 				},
-			}, map[string]map[int]*gadget.OnDiskStructure{
-				"pc": gadget.OnDiskStructsFromGadget(oldVolumes["pc"]),
-			}, nil
+				1: {
+					RootMountPoint: "/foo-boot",
+				},
+				2: {
+					RootMountPoint: "/foo-data",
+				},
+			},
+		}
+		structures := map[string]map[int]*gadget.OnDiskStructure{
+			"pc": gadget.OnDiskStructsFromGadget(oldVolumes["pc"]),
+		}
+		return locations, structures, nil
 	})
 	defer r()
 
@@ -12151,21 +12256,23 @@ func (s *mgrsSuiteCore) testUpdateKernelBaseSingleRebootWithGadgetSetup(
 	s.serveSnap(p, "2")
 
 	r := gadget.MockVolumeStructureToLocationMap(func(_ gadget.Model, oldVolumes, _ map[string]*gadget.Volume) (map[string]map[int]gadget.StructureLocation, map[string]map[int]*gadget.OnDiskStructure, error) {
-		return map[string]map[int]gadget.StructureLocation{
-				"pc": {
-					0: {
-						RootMountPoint: "/run/mnt/ubuntu-seed",
-					},
-					1: {
-						RootMountPoint: "/run/mnt/ubuntu-boot",
-					},
-					2: {
-						RootMountPoint: "/run/mnt/ubuntu-data",
-					},
+		locations := map[string]map[int]gadget.StructureLocation{
+			"pc": {
+				0: {
+					RootMountPoint: "/run/mnt/ubuntu-seed",
 				},
-			}, map[string]map[int]*gadget.OnDiskStructure{
-				"pc": gadget.OnDiskStructsFromGadget(oldVolumes["pc"]),
-			}, nil
+				1: {
+					RootMountPoint: "/run/mnt/ubuntu-boot",
+				},
+				2: {
+					RootMountPoint: "/run/mnt/ubuntu-data",
+				},
+			},
+		}
+		structures := map[string]map[int]*gadget.OnDiskStructure{
+			"pc": gadget.OnDiskStructsFromGadget(oldVolumes["pc"]),
+		}
+		return locations, structures, nil
 	})
 	defer r()
 	s.makeMockedDisk(c, []string{"ubuntu-seed", "ubuntu-boot", "ubuntu-data"})
@@ -13758,18 +13865,20 @@ func (ms *gadgetUpdatesSuite) TestGadgetWithKernelRefUpgradeFromOldErrorKernel(c
 	structureMountDir := filepath.Join(dirs.GlobalRootDir, "/run/mnt/", structureName)
 
 	r := gadget.MockVolumeStructureToLocationMap(func(_ gadget.Model, oldVolumes, _ map[string]*gadget.Volume) (map[string]map[int]gadget.StructureLocation, map[string]map[int]*gadget.OnDiskStructure, error) {
-		return map[string]map[int]gadget.StructureLocation{
-				"volume-id": {
-					0: {
-						RootMountPoint: structureMountDir,
-					},
-					1: {
-						RootMountPoint: "/foo-data",
-					},
+		locations := map[string]map[int]gadget.StructureLocation{
+			"volume-id": {
+				0: {
+					RootMountPoint: structureMountDir,
 				},
-			}, map[string]map[int]*gadget.OnDiskStructure{
-				"volume-id": gadget.OnDiskStructsFromGadget(oldVolumes["volume-id"]),
-			}, nil
+				1: {
+					RootMountPoint: "/foo-data",
+				},
+			},
+		}
+		structures := map[string]map[int]*gadget.OnDiskStructure{
+			"volume-id": gadget.OnDiskStructsFromGadget(oldVolumes["volume-id"]),
+		}
+		return locations, structures, nil
 	})
 	defer r()
 
