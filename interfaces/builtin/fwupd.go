@@ -109,9 +109,9 @@ const fwupdPermanentSlotAppArmor = `
   /dev/wmi/dell-smbios rw,
   # MTD plugin
   /dev/mtd[0-9]* rw,
-  # Plugin for Logitech Whiteboard camera
+  # Plugin for Logitech Whiteboard camera and video4linux devices (e.g. sunplus-camera)
   /dev/bus/usb/[0-9][0-9][0-9]/[0-9][0-9][0-9] r,
-  /dev/video[0-9]* r,
+  /dev/video[0-9]* rw,
   # Realtek MST plugin
   /dev/i2c-[0-9]* rw,
   # Redfish plugin
@@ -120,6 +120,10 @@ const fwupdPermanentSlotAppArmor = `
   /dev/tty[^0-9]* rw,
   /dev/cdc-* rw,
   /dev/wwan[0-9]* rw,
+  # Synaptics RMI PS/2 plugin
+  /dev/serio_raw[0-9]* rw,
+  # Dell PSB plugin (SCSI generic)
+  /dev/sg[0-9]* rw,
 
   # MMC boot partitions
   /dev/mmcblk[0-9]{,[0-9],[0-9][0-9]}boot[0-9]* rwk,
@@ -168,10 +172,33 @@ const fwupdPermanentSlotAppArmor = `
   # Required by plugin thunderbolt
   /sys/devices/**/nvm_non_active*/nvmem a,
   /sys/devices/**/nvm_active*/nvmem r,
+  /sys/devices/**/nvm_authenticate rw,
+  /sys/devices/**/nvm_authenticate_on_disconnect rw,
+  /sys/devices/**/usb4_port[0-9]*/{offline,rescan} w,
 
   # Required by plugin intel-cvs
   /sys/devices/**/cvs_ctrl_data_fwupd r,
   /sys/devices/**/cvs_ctrl_data_pre rw,
+
+  # Required by plugin intel-gsc
+  /sys/devices/**/power/control w,
+
+  # Required by plugin linux-fwattr
+  /sys/devices/**/firmware-attributes/** rw,
+
+  # Required by plugin modem-manager
+  /sys/devices/**/mhi*/trigger_edl w,
+  /sys/devices/**/power/autosuspend_delay_ms w,
+  /sys/module/firmware_class/parameters/path rw,
+
+  # Required by plugin synaptics-rmi
+  /sys/devices/**/drvctl w,
+
+  # Required by plugin thelio-io
+  /sys/devices/**/bootloader w,
+
+  # Required by plugins elantp, ilitek-its, fastboot (driver rebind)
+  /sys/bus/{i2c,pci,usb}/drivers/*/{bind,unbind} w,
 
   # Needed for reboot notification, both reboot-required and reboot-required.pkgs.
   # As well as temporary files for atomic write.
@@ -384,6 +411,8 @@ const fwupdPermanentSlotSecComp = `
 bind
 # for udev
 socket AF_NETLINK - NETLINK_KOBJECT_UEVENT
+# for devlink plugin
+socket AF_NETLINK - NETLINK_GENERIC
 `
 const fwupdConnectedPlugSecComp = `
 # Description: Allow using fwupd service. Reserved because this gives
@@ -416,6 +445,8 @@ func (iface *fwupdInterface) UDevPermanentSlot(spec *udev.Specification, slot *s
 		spec.TagDevice(`KERNEL=="mei[0-9]*"`)
 		spec.TagDevice(`KERNEL=="mtd[0-9]*"`)
 		spec.TagDevice(`KERNEL=="nvme[0-9]*"`)
+		spec.TagDevice(`KERNEL=="serio_raw[0-9]*"`)
+		spec.TagDevice(`KERNEL=="sg[0-9]*"`)
 		spec.TagDevice(`KERNEL=="tpm[0-9]*"`)
 		spec.TagDevice(`KERNEL=="tpmrm[0-9]*"`)
 		spec.TagDevice(`KERNEL=="video[0-9]*"`)
