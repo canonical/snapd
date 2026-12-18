@@ -1,0 +1,3 @@
+#!/bin/sh -e
+
+echo "$SNAP_COMPONENT_REVISION" > "$SNAP_DATA/remove-hook-ran"

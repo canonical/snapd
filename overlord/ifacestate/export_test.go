@@ -68,8 +68,9 @@ var (
 	BatchConnectTasks                = batchConnectTasks
 	FirstTaskAfterBootWhenPreseeding = firstTaskAfterBootWhenPreseeding
 
-	NewDelayedEffectsForSnaps = newDelayedEffectsForSnaps
-	ShouldUndoSetupProfiles   = shouldUndoSetupProfiles
+	NewDelayedEffectsForSnaps      = newDelayedEffectsForSnaps
+	ShouldUndoSetupProfiles        = shouldUndoSetupProfiles
+	AppSetForUndoComponentProfiles = appSetForUndoComponentProfiles
 )
 
 type (

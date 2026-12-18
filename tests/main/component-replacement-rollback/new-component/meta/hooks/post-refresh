@@ -1,0 +1,4 @@
+#!/bin/sh -e
+
+echo 'intentional component replacement failure' >&2
+exit 1
