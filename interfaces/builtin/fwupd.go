@@ -109,9 +109,9 @@ const fwupdPermanentSlotAppArmor = `
   /dev/wmi/dell-smbios rw,
   # MTD plugin
   /dev/mtd[0-9]* rw,
-  # Plugin for Logitech Whiteboard camera
+  # Plugin for Logitech Whiteboard camera and video4linux devices (e.g. sunplus-camera)
   /dev/bus/usb/[0-9][0-9][0-9]/[0-9][0-9][0-9] r,
-  /dev/video[0-9]* r,
+  /dev/video[0-9]* rw,
   # Realtek MST plugin
   /dev/i2c-[0-9]* rw,
   # Redfish plugin
