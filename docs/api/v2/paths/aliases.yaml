@@ -46,7 +46,7 @@ get:
                   type: object
                   description: |
                     Each top-level property is a snap instance name. Typically snap instance is
-                    the name of the snap, except when parallel-instances as used and the snap name
+                    the name of the snap, except when parallel-instances is used and the snap name
                     is followed by an underscore and then the instance key.
                   additionalProperties:
                       type: object
