@@ -243,8 +243,31 @@ endif
 	# Generate the real systemd/dbus/env config files
 	$(MAKE) -C data all
 
+# Packages that import modules which are not packaged in Debian, and are not
+# excluded by the nosecboot build tag either:
+#  - cmd/snap-bootstrap (via cmd/snap-bootstrap/triggerwatch) needs
+#    github.com/gvalkov/golang-evdev
+#  - secboot/keymgr needs github.com/snapcore/secboot
+#  - tests/nested/manual/fde-auth-support-on-hybrid needs
+#    github.com/canonical/go-tpm2
+# None of them is built into the Debian binaries. They used to be deleted from
+# the build tree by the prepare-debian-build-tree target, which is gone, so
+# leave them out of the unit tests instead. The entries are Perl regular
+# expressions matched against import paths, see DH_GOLANG_EXCLUDES in
+# dh-golang(7).
+GO_TEST_EXCLUDES = \
+    /cmd/snap-bootstrap$$ \
+    /cmd/snap-bootstrap/triggerwatch$$ \
+    /secboot/keymgr$$ \
+    /tests/nested/manual/fde-auth-support-on-hybrid$$
+
 override_dh_auto_test:
-	LANG=C.utf-8 LC_ALL=C.utf-8 SNAPD_SKIP_SLOW_TESTS=true GO111MODULE=off dh_auto_test -- $(BUILDFLAGS) -tags "$(TAGS)" $(GCCGOFLAGS) $(DH_GOPKG)/...
+	# Test all packages, not just the binaries in DH_GOLANG_BUILDPKG, minus
+	# the ones in GO_TEST_EXCLUDES.
+	LANG=C.utf-8 LC_ALL=C.utf-8 SNAPD_SKIP_SLOW_TESTS=true GO111MODULE=off \
+	    DH_GOLANG_BUILDPKG="$(DH_GOPKG)/..." \
+	    DH_GOLANG_EXCLUDES='$(strip $(GO_TEST_EXCLUDES))' \
+	    dh_auto_test -- $(BUILDFLAGS) -tags "$(TAGS)" $(GCCGOFLAGS)
 # a tested default (production) build should have no test keys
 ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
 	# check that only the main trusted account-keys are included

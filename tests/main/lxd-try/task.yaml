@@ -20,10 +20,13 @@ prepare: |
   # the retry is needed because of the error "Failed to connect to bus: No such file or directory"
   retry --wait 1 -n 10 sh -c "lxd.lxc exec ubuntu -- systemctl --wait is-system-running | grep -Eq '^(running|degraded)$'"
 
-  lxd.lxc file push --quiet "$GOHOME"/snapd_*.deb "ubuntu/root/"
+  # Push the deb to /tmp, not /root. When the deb has the same version as the
+  # one in the archive, apt fetches it from the archive first and falls back to
+  # the local file as the _apt user, which cannot read /root.
+  lxd.lxc file push --quiet "$GOHOME"/snapd_*.deb "ubuntu/tmp/"
   DEB=$(basename "$GOHOME"/snapd_*.deb)
   lxd.lxc exec ubuntu -- apt update
-  lxd.lxc exec ubuntu -- apt install -y /root/"$DEB"
+  lxd.lxc exec ubuntu -- apt install -y /tmp/"$DEB"
   lxd.lxc file push -r --quiet "$TESTSLIB"/snaps/test-snapd-tools "ubuntu/root/"
 
 restore: |

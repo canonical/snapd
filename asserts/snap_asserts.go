@@ -651,7 +651,8 @@ func (snaprev *SnapRevision) Timestamp() time.Time {
 	return snaprev.timestamp
 }
 
-// SnapIntegrityData returns the integrity data associated with the snap revision if any.
+// SnapIntegrityData returns the integrity data associated with the snap
+// revision, from the snap-integrity header, if any.
 func (snaprev *SnapRevision) SnapIntegrityData() []IntegrityData {
 	return snaprev.snapIntegrityData
 }
@@ -733,8 +734,12 @@ func checkOptionalSnapRevisionWhat(headers map[string]any, name, what string) (s
 	return checkSnapRevisionWhat(headers, name, what)
 }
 
-func checkSnapIntegrity(headers map[string]any) ([]IntegrityData, error) {
-	value, ok := headers["integrity"]
+// checkSnapIntegrity checks and returns the optional integrity data list
+// found under the given header name. It is shared by the snap-revision
+// (snap-integrity header) and snap-resource-revision (resource-integrity
+// header) assertions.
+func checkSnapIntegrity(headers map[string]any, name string) ([]IntegrityData, error) {
+	value, ok := headers[name]
 	if !ok {
 		// integrity stanzas are optional
 		return nil, nil
@@ -742,7 +747,7 @@ func checkSnapIntegrity(headers map[string]any) ([]IntegrityData, error) {
 
 	integrityList, ok := value.([]any)
 	if !ok {
-		return nil, fmt.Errorf(`"integrity" header must contain a list of integrity data`)
+		return nil, fmt.Errorf(`%q header must contain a list of integrity data`, name)
 	}
 	if len(integrityList) == 0 {
 		return nil, nil
@@ -753,7 +758,7 @@ func checkSnapIntegrity(headers map[string]any) ([]IntegrityData, error) {
 	for i, il := range integrityList {
 		id, ok := il.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf(`"integrity" header must contain a list of integrity data`)
+			return nil, fmt.Errorf(`%q header must contain a list of integrity data`, name)
 		}
 
 		what := fmt.Sprintf("of integrity data [%d]", i)
@@ -859,7 +864,11 @@ func assembleSnapRevision(assert AssertionBase) (Assertion, error) {
 		return nil, err
 	}
 
-	snapIntegrityData, err := checkSnapIntegrity(assert.headers)
+	// Older snapd versions parse an "integrity" header with a different,
+	// incompatible format and would reject assertions using the current
+	// one, hence the current format uses the "snap-integrity" header
+	// instead. Any "integrity" header is ignored.
+	snapIntegrityData, err := checkSnapIntegrity(assert.headers, "snap-integrity")
 	if err != nil {
 		return nil, err
 	}

@@ -39,6 +39,7 @@ execute: |
     rm -f /var/snap/test-failing-custodian-snap/common/*
     rm -f /var/snap/test-snap/common/*
     rm -f /var/snap/loading-custodian/common/*
+    rm -f /var/snap/test-rejecting-custodian-snap/common/*
   }
 
   if [ "$TRUST_TEST_KEYS" = "false" ]; then
@@ -112,8 +113,31 @@ execute: |
   snap get developer1/network/wifi-admin ssid | MATCH "second-custodian"
   resetTestState
 
-  # install a sole custodian that saves and loads data
   snap remove --purge test-custodian-snap test-failing-custodian-snap test-snap
+
+  echo "Test that a custodian can reject changes with snapctl fail"
+  "$TESTSTOOLS"/snaps-state install-local test-rejecting-custodian-snap
+  snap connect test-rejecting-custodian-snap:network-wifi-admin
+  resetTestState
+
+  # capture the change so unrelated changes cannot affect the assertions
+  REJECT_CHANGE=$(snap set --no-wait developer1/network/wifi-admin ssid=rejected-original)
+  snap watch "$REJECT_CHANGE" 2>&1 | MATCH "rejected changes: no thx"
+
+  # the rejection reason is recorded in the task log
+  snap change "$REJECT_CHANGE" | MATCH "ERROR cannot change confdb developer1/network: test-rejecting-custodian-snap rejected changes: no thx"
+
+  # the change-view hook sees the pending value
+  MATCH "rejected-original" < /var/snap/test-rejecting-custodian-snap/common/change-view-network-wifi-admin-ran
+
+  # the save-view phase must not run, and the pending write must be discarded
+  test ! -e /var/snap/test-rejecting-custodian-snap/common/save-view-network-wifi-admin-ran
+  snap get developer1/network/wifi-admin ssid | MATCH "second-custodian"
+
+  snap remove --purge test-rejecting-custodian-snap
+  resetTestState
+
+  # install a sole custodian that saves and loads data
   "$TESTSTOOLS"/snaps-state install-local loading-custodian
   snap ack "$TESTSLIB/assertions/network-ephemeral.confdb"
   snap connect loading-custodian:network-ephemeral-wifi-admin

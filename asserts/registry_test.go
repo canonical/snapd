@@ -183,7 +183,7 @@ func (s *registrySuite) TestExternalTypeUsesExistingPaths(c *C) {
 	c.Check(ok, Equals, true)
 	c.Check(maxFormat, Equals, 0)
 
-	backstore, err := asserts.OpenFSBackstore(c.MkDir())
+	backstore, err := asserts.OpenFSBackstore(c.MkDir(), nil)
 	c.Assert(err, IsNil)
 	db, err := asserts.OpenDatabase(&asserts.DatabaseConfig{
 		Backstore: backstore,

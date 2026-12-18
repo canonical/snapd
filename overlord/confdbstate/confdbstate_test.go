@@ -1795,7 +1795,6 @@ func (s *confdbTestSuite) TestGetTransactionInConfdbHook(c *C) {
 	c.Assert(err, IsNil)
 
 	s.state.Lock()
-	defer s.state.Unlock()
 	s.state.Set("confdb-databags", map[string]map[string]confdb.JSONDatabag{s.devAccID: {"network": bag}})
 
 	originalTx, err := confdbstate.NewTransaction(s.state, s.devAccID, "network")
@@ -1814,6 +1813,10 @@ func (s *confdbTestSuite) TestGetTransactionInConfdbHook(c *C) {
 
 	ctx, err := hookstate.NewContext(hookTask, s.state, setup, mockHandler, "")
 	c.Assert(err, IsNil)
+
+	s.state.Unlock()
+	ctx.Lock()
+	defer ctx.Unlock()
 
 	view := s.dbSchema.View("setup-wifi")
 	tx, err := confdbstate.ReadConfdbFromSnap(ctx, view, []string{"ssid"}, nil, nil)
@@ -3517,8 +3520,8 @@ plugs:
 			return nil, nil
 		}
 
-		ctx.State().Lock()
-		defer ctx.State().Unlock()
+		ctx.Lock()
+		defer ctx.Unlock()
 
 		req := []string{"my-account.my-set"}
 		tx, err := confdbstate.ReadConfdbFromSnap(ctx, view, req, nil, nil)
@@ -3827,4 +3830,166 @@ func (s *confdbTestSuite) TestSystemConfdbSyncCommit(c *C) {
 
 	c.Check(commitCalled, Equals, true)
 	c.Check(chg.Status(), Equals, state.DoneStatus)
+}
+
+func (s *confdbTestSuite) TestAbortTransactionFromSnap(c *C) {
+	s.testAbortTransactionFromSnap(c, false)
+}
+
+func (s *confdbTestSuite) TestAbortTransactionFromSnapWithPendingWrites(c *C) {
+	s.testAbortTransactionFromSnap(c, true)
+}
+
+func (s *confdbTestSuite) testAbortTransactionFromSnap(c *C, pendingWrites bool) {
+	s.state.Lock()
+	chg := s.state.NewChange("test", "")
+	commitTask := s.state.NewTask("commit-confdb-tx", "")
+	chg.AddTask(commitTask)
+	tx, err := confdbstate.NewTransaction(s.state, s.devAccID, "network")
+	c.Assert(err, IsNil)
+	c.Assert(tx.Set(parsePath(c, "wifi.ssid"), "foo"), IsNil)
+	commitTask.Set("confdb-transaction", tx)
+
+	task := s.state.NewTask("run-hook", "")
+	chg.AddTask(task)
+	task.Set("tx-task", commitTask.ID())
+	setup := &hookstate.HookSetup{Snap: "test-snap", Revision: snap.R(1), Hook: "change-view-setup"}
+	s.state.Unlock()
+
+	ctx, err := hookstate.NewContext(task, s.state, setup, hooktest.NewMockHandler(), "")
+	c.Assert(err, IsNil)
+	ctx.Lock()
+	defer ctx.Unlock()
+
+	if pendingWrites {
+		err = confdbstate.WriteConfdbFromSnap(ctx, s.dbSchema.View("setup-wifi"), map[string]any{"ssid": "bar"}, nil)
+		c.Assert(err, IsNil)
+	}
+
+	c.Assert(confdbstate.AbortTransactionFromSnap(ctx, "don't like changes"), IsNil)
+
+	tx, err = confdbstate.ReadConfdbFromSnap(ctx, s.dbSchema.View("setup-wifi"), nil, nil, nil)
+	c.Assert(err, IsNil)
+	abortingSnap, reason := tx.AbortInfo()
+	c.Assert(reason, Equals, "don't like changes")
+	c.Assert(abortingSnap, Equals, "test-snap")
+
+	// The rejection and pending writes stay in the context.
+	tx = nil
+	c.Assert(commitTask.Get("confdb-transaction", &tx), IsNil)
+	abortingSnap, reason = tx.AbortInfo()
+	c.Check(reason, Equals, "")
+	c.Check(abortingSnap, Equals, "")
+	ssid, err := tx.Get(parsePath(c, "wifi.ssid"), nil)
+	c.Assert(err, IsNil)
+	c.Check(ssid, Equals, "foo")
+
+	// The handler must see the rejection before the context saves pending writes.
+	handler := confdbstate.ChangeViewHandlerGenerator(ctx)
+	ctx.Unlock()
+	err = handler.Done()
+	ctx.Lock()
+	c.Assert(err, ErrorMatches, `cannot change confdb .*/network: test-snap rejected changes: don't like changes`)
+}
+
+func (s *confdbTestSuite) TestMultipleHookWritesArePersisted(c *C) {
+	s.state.Lock()
+	custodians := map[string]confdbHooks{"custodian-snap": allHooks}
+	s.setupConfdbScenario(c, custodians, []string{"test-snap"})
+
+	originalTx, err := confdbstate.NewTransaction(s.state, s.devAccID, "network")
+	c.Assert(err, IsNil)
+
+	chg := s.state.NewChange("test", "")
+	commitTask := s.state.NewTask("commit-confdb-tx", "")
+	commitTask.Set("confdb-transaction", originalTx)
+	chg.AddTask(commitTask)
+
+	hookTask := s.state.NewTask("run-hook", "")
+	chg.AddTask(hookTask)
+	setup := &hookstate.HookSetup{
+		Snap:     "test-snap",
+		Revision: snap.R(1),
+		Hook:     "change-view-setup",
+	}
+	mockHandler := hooktest.NewMockHandler()
+	hookTask.Set("tx-task", commitTask.ID())
+	s.state.Unlock()
+
+	ctx, err := hookstate.NewContext(hookTask, s.state, setup, mockHandler, "")
+	c.Assert(err, IsNil)
+
+	ctx.Lock()
+	view := s.dbSchema.View("setup-wifi")
+
+	// simulate two separate "snapctl set" calls from the same hook
+	err = confdbstate.WriteConfdbFromSnap(ctx, view, map[string]any{"ssid": "foo"}, nil)
+	c.Assert(err, IsNil)
+	err = confdbstate.WriteConfdbFromSnap(ctx, view, map[string]any{"password": "bar"}, nil)
+	c.Assert(err, IsNil)
+
+	pendingTx, err := confdbstate.ReadConfdbFromSnap(ctx, view, []string{"ssid"}, nil, nil)
+	c.Assert(err, IsNil)
+	wifi, err := pendingTx.Get(parsePath(c, "wifi"), nil)
+	c.Assert(err, IsNil)
+	c.Assert(wifi, DeepEquals, map[string]any{"ssid": "foo", "psk": "bar"})
+
+	// nothing was persisted yet
+	storedTx, _, _, err := confdbstate.GetStoredTransaction(hookTask)
+	c.Assert(err, IsNil)
+	c.Assert(storedTx.AlteredPaths(), HasLen, 0)
+
+	// simulate a hook finishing and flushing the writes
+	c.Assert(ctx.Done(), IsNil)
+	ctx.Unlock()
+
+	s.state.Lock()
+	defer s.state.Unlock()
+
+	tx, _, _, err := confdbstate.GetStoredTransaction(hookTask)
+	c.Assert(err, IsNil)
+
+	// both writes were preserved
+	wifi, err = tx.Get(parsePath(c, "wifi"), nil)
+	c.Assert(err, IsNil)
+	c.Assert(wifi, DeepEquals, map[string]any{"ssid": "foo", "psk": "bar"})
+}
+
+func (s *confdbTestSuite) TestHookWriteValidationErrorRestoresTransaction(c *C) {
+	s.state.Lock()
+	tx, err := confdbstate.NewTransaction(s.state, s.devAccID, "network")
+	c.Assert(err, IsNil)
+	chg := s.state.NewChange("test", "")
+	commitTask := s.state.NewTask("commit-confdb-tx", "")
+	commitTask.Set("confdb-transaction", tx)
+	chg.AddTask(commitTask)
+	hookTask := s.state.NewTask("run-hook", "")
+	hookTask.Set("tx-task", commitTask.ID())
+	chg.AddTask(hookTask)
+	s.state.Unlock()
+
+	setup := &hookstate.HookSetup{Snap: "test-snap", Revision: snap.R(1), Hook: "change-view-setup"}
+	ctx, err := hookstate.NewContext(hookTask, s.state, setup, hooktest.NewMockHandler(), "")
+	c.Assert(err, IsNil)
+	ctx.Lock()
+	defer ctx.Unlock()
+
+	view := s.dbSchema.View("setup-wifi")
+	c.Assert(confdbstate.WriteConfdbFromSnap(ctx, view, map[string]any{"ssid": "original"}, nil), IsNil)
+	err = confdbstate.WriteConfdbFromSnap(ctx, view, map[string]any{"ssid": 42}, nil)
+	c.Assert(err, ErrorMatches, `cannot write data: .*`)
+
+	tx, err = confdbstate.ReadConfdbFromSnap(ctx, view, []string{"ssid"}, nil, nil)
+	c.Assert(err, IsNil)
+	ssid, err := tx.Get(parsePath(c, "wifi.ssid"), nil)
+	c.Assert(err, IsNil)
+	c.Assert(ssid, Equals, "original")
+	c.Assert(confdbstate.WriteConfdbFromSnap(ctx, view, map[string]any{"password": "later"}, nil), IsNil)
+	c.Assert(ctx.Done(), IsNil)
+
+	tx, _, _, err = confdbstate.GetStoredTransaction(hookTask)
+	c.Assert(err, IsNil)
+	wifi, err := tx.Get(parsePath(c, "wifi"), nil)
+	c.Assert(err, IsNil)
+	c.Assert(wifi, DeepEquals, map[string]any{"ssid": "original", "psk": "later"})
 }

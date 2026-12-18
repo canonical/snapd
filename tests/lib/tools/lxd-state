@@ -105,8 +105,28 @@ launch() {
         image="$(default_image)"
     fi
 
-    # shellcheck disable=SC2086
-    lxc launch --quiet "${remote}:${image}" "$name" $params
+    # The LXD daemon resolves the image from the simplestreams remote at
+    # launch time. When it cannot download the remote index, it drops the
+    # error from the alias lookup, tries the alias as a fingerprint, and then
+    # reports "Failed getting remote image info: ... could not be found for
+    # fingerprint", or the download error if the second download fails as
+    # well. Retry a few times on that error only. Other errors fail at once.
+    local attempt out
+    for attempt in 1 2 3; do
+        # shellcheck disable=SC2086
+        if out="$(lxc launch --quiet "${remote}:${image}" "$name" $params 2>&1)"; then
+            if [ -n "$out" ]; then
+                echo "$out"
+            fi
+            break
+        fi
+        echo "$out" >&2
+        if ! echo "$out" | grep -q "Failed getting remote image info" || [ "$attempt" -eq 3 ]; then
+            exit 1
+        fi
+        echo "lxd-state: cannot get remote image info for ${remote}:${image}, attempt $attempt of 3 failed, retrying" >&2
+        sleep $((attempt * 10))
+    done
 
     # wait for the machine to become available
     wait_for_exec "$name"

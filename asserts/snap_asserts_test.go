@@ -1078,7 +1078,7 @@ func (srs *snapRevSuite) makeValidEncoded() string {
 }
 
 func (srs *snapRevSuite) makeValidEncodedWithIntegrity() string {
-	integrityData := "integrity:\n" +
+	integrityData := "snap-integrity:\n" +
 		"  -\n" +
 		"    type: dm-verity\n" +
 		"    digest: " + hexSHA256 + "\n" +
@@ -1184,6 +1184,50 @@ func (srs *snapRevSuite) TestDecodeOKWithIntegrity(c *C) {
 	c.Check(snapRev.SnapIntegrityData()[0].Salt, Equals, hexSHA256)
 }
 
+func (srs *snapRevSuite) TestDecodeIgnoresLegacyIntegrityHeader(c *C) {
+	legacyHdrs := []string{
+		// format parsed by older snapd versions
+		"integrity:\n" +
+			"  sha3-384: " + blobSHA3_384 + "\n" +
+			"  size: 128\n",
+		// current format under the legacy name
+		"integrity:\n" +
+			"  -\n" +
+			"    type: dm-verity\n" +
+			"    digest: " + hexSHA256 + "\n" +
+			"    version: 1\n" +
+			"    hash-algorithm: sha256\n" +
+			"    data-block-size: 4096\n" +
+			"    hash-block-size: 4096\n" +
+			"    salt: " + hexSHA256 + "\n",
+		// invalid under the legacy name
+		"integrity: invalid\n",
+	}
+
+	for _, legacyHdr := range legacyHdrs {
+		encoded := strings.Replace(srs.makeValidEncoded(), "developer-id: dev-id1\n", legacyHdr+"developer-id: dev-id1\n", 1)
+		a, err := asserts.Decode([]byte(encoded))
+		c.Assert(err, IsNil, Commentf("%s", legacyHdr))
+		snapRev := a.(*asserts.SnapRevision)
+		c.Check(snapRev.SnapIntegrityData(), IsNil)
+
+		// alongside snap-integrity only the latter is used
+		encoded = strings.Replace(srs.makeValidEncodedWithIntegrity(), "developer-id: dev-id1\n", legacyHdr+"developer-id: dev-id1\n", 1)
+		a, err = asserts.Decode([]byte(encoded))
+		c.Assert(err, IsNil, Commentf("%s", legacyHdr))
+		snapRev = a.(*asserts.SnapRevision)
+		c.Check(snapRev.SnapIntegrityData(), DeepEquals, []asserts.IntegrityData{{
+			Type:          "dm-verity",
+			Version:       1,
+			HashAlg:       "sha256",
+			DataBlockSize: 4096,
+			HashBlockSize: 4096,
+			Digest:        hexSHA256,
+			Salt:          hexSHA256,
+		}})
+	}
+}
+
 const (
 	snapRevErrPrefix = "assertion snap-revision: "
 )
@@ -1227,7 +1271,7 @@ func (srs *snapRevSuite) TestDecodeInvalid(c *C) {
 func (srs *snapRevSuite) TestDecodeInvalidWithIntegrity(c *C) {
 	encoded := srs.makeValidEncodedWithIntegrity()
 
-	integrityHdr := "integrity:\n" +
+	integrityHdr := "snap-integrity:\n" +
 		"  -\n" +
 		"    type: dm-verity\n" +
 		"    digest: " + hexSHA256 + "\n" +
@@ -1250,7 +1294,7 @@ func (srs *snapRevSuite) TestDecodeInvalidWithIntegrity(c *C) {
 		invalid,
 		expectedErr string
 	}{
-		{integrityHdr, "integrity: test\n", `"integrity" header must contain a list of integrity data`},
+		{integrityHdr, "snap-integrity: test\n", `"snap-integrity" header must contain a list of integrity data`},
 		{integrityTypeHdr, "", `"type" of integrity data \[0\] is mandatory`},
 		{integrityTypeHdr, "    type: foo\n", `"type" of integrity data \[0\] must be one of \(dm-verity\)`},
 		{integrityVersionHdr, "", `"version" of integrity data \[0\] of type "dm-verity" is mandatory`},
