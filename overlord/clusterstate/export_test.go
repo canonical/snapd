@@ -25,6 +25,7 @@ import (
 	"github.com/snapcore/snapd/overlord/snapstate"
 	"github.com/snapcore/snapd/overlord/state"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/naming"
 	"github.com/snapcore/snapd/testutil"
 )
 
@@ -34,7 +35,7 @@ func MockInstallWithGoal(f func(context.Context, *state.State, snapstate.Install
 	return restore
 }
 
-func MockRemoveMany(f func(*state.State, []string, *snapstate.RemoveFlags) ([]string, []*state.TaskSet, error)) func() {
+func MockRemoveMany(f func(*state.State, []naming.InstanceName, *snapstate.RemoveFlags) ([]naming.InstanceName, []*state.TaskSet, error)) func() {
 	restore := testutil.Backup(&removeMany)
 	removeMany = f
 	return restore

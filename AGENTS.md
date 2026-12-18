@@ -114,6 +114,10 @@ use `DeviceCtxFromState` or another context-specific helper. See
   return a parameterless restore function.
 - Keep `*util` packages low-level: they should not import non-`*util` packages
   and should minimize dependencies.
+- C code under `cmd` follows the integer formatting rules in
+  [CODING.md](CODING.md): native specifiers without casts, POSIX types
+  upcast to `(intmax_t)`/`(uintmax_t)`, fixed-width types via `inttypes.h`
+  macros. `make -C cmd check` enforces this with `-Wformat -Werror`.
 - Most code under `overlord` is daemon-only and must not be imported into other
   snapd tools. The controlled `nomanagers` subset of
   `overlord/configstate/configcore` is an exception.

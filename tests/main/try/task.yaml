@@ -21,7 +21,7 @@ prepare: |
 
 restore: |
     systemctl stop "$SERVICE_NAME"
-    rm -f "$READABLE_FILE"
+    rm -f "$READABLE_FILE" kmsg.err
 
 execute: |
     echo "Given a buildable snap in a known directory"
@@ -44,10 +44,11 @@ execute: |
 
     if [ "$(snap debug confinement)" = strict ] ; then
         echo "Then the snap command is not able to access the protected resource"
-        if test-snapd-tools.head -1 /dev/kmsg; then
+        if test-snapd-tools.head -1 /dev/kmsg 2>kmsg.err; then
             echo "Expected confinement denial in try mode didn't work"
             exit 1
         fi
+        MATCH "cannot open '/dev/kmsg' for reading: Permission denied" < kmsg.err
     fi
 
     echo "Given a buildable snap which access confinement-protected resources in a known directory"
@@ -55,7 +56,17 @@ execute: |
     snap try "$TESTSLIB"/snaps/test-snapd-tools --devmode
 
     echo "Then the snap command is able to access the protected resource"
-    test-snapd-tools.head -1 /dev/kmsg
+    # A read from /dev/kmsg fails with EPIPE when the record at the reader's
+    # position is overwritten in the kernel ring buffer before it is read. On
+    # a busy system with a full buffer, this can happen between open and the
+    # first read. Each attempt opens the device again, so retry a few times.
+    # If the kernel log stays too busy, accept EPIPE from the last attempt:
+    # it is only returned after open succeeded and the read reached the
+    # kernel, so it still shows that access was allowed.
+    if ! retry -n 5 --wait 1 sh -c 'test-snapd-tools.head -1 /dev/kmsg 2>kmsg.err'; then
+        cat kmsg.err
+        MATCH "error reading '/dev/kmsg': Broken pipe" < kmsg.err
+    fi
 
     echo "Given a buildable snap which access confinement-enabled network resources in a known directory"
     echo "When try is executed on that directory"

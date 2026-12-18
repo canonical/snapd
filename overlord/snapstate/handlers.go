@@ -301,6 +301,27 @@ func maybeCloudName(st *state.State) (name string, err error) {
 	return cloudInfo.Name, nil
 }
 
+// integrityDataToDownload returns the integrity data to download for the snap,
+// if any, and the path to download it to.
+func integrityDataToDownload(snapsup *SnapSetup) (*snap.IntegrityDataDownloadInfo, string, error) {
+	if len(snapsup.IntegrityDataDownloadInfos) > 1 {
+		// TODO: in the future a policy can select which integrity data to download
+		return nil, "", fmt.Errorf("cannot download integrity data for snap %q: expected at most one entry, got %d", snapsup.InstanceName(), len(snapsup.IntegrityDataDownloadInfos))
+	}
+	if len(snapsup.IntegrityDataDownloadInfos) == 0 {
+		// TODO: in the future a policy can decide if missing integrity info
+		// is considered an error
+		return nil, "", nil
+	}
+
+	info := &snapsup.IntegrityDataDownloadInfos[0]
+	targetFn, err := info.IntegrityDataParams.IntegrityFile(snapsup.BlobPath())
+	if err != nil {
+		return nil, "", fmt.Errorf("cannot download integrity data for snap %q: %v", snapsup.InstanceName(), err)
+	}
+	return info, targetFn, nil
+}
+
 func (m *SnapManager) doDownloadSnap(t *state.Task, tomb *tomb.Tomb) error {
 	st := t.State()
 	var rate int64
@@ -324,6 +345,11 @@ func (m *SnapManager) doDownloadSnap(t *state.Task, tomb *tomb.Tomb) error {
 	}
 
 	if err := waitForPreDownload(t, snapsup); err != nil {
+		return err
+	}
+
+	integrityInfo, integrityTargetFn, err := integrityDataToDownload(snapsup)
+	if err != nil {
 		return err
 	}
 
@@ -392,6 +418,15 @@ func (m *SnapManager) doDownloadSnap(t *state.Task, tomb *tomb.Tomb) error {
 		}
 	}
 
+	if integrityInfo != nil {
+		timings.Run(perfTimings, "download-integrity-data", fmt.Sprintf("download integrity data for snap %q", snapsup.SnapName()), func(timings.Measurer) {
+			err = theStore.Download(tomb.Context(nil), snapsup.SnapName().String(), integrityTargetFn, &integrityInfo.DownloadInfo, meter, user, dlOpts)
+		})
+		if err != nil {
+			return err
+		}
+	}
+
 	snapsup.SnapPath = targetFn
 
 	// update the snap setup for the follow up tasks
@@ -415,13 +450,22 @@ func (m *SnapManager) undoDownloadSnap(t *state.Task, _ *tomb.Tomb) error {
 	}
 
 	fname := snapsup.BlobPath()
+	// on error nothing was downloaded, so there is nothing to clean up
+	integrityInfo, integrityFn, _ := integrityDataToDownload(snapsup)
 
 	err = func() error {
 		st.Unlock()
 		defer st.Lock()
-		// Remove the snap blob from downloads directory but keep the cache
-		// entry for reuse if the download is triggered again in another change
-		// pertaining to the same snap revision.
+		if integrityInfo != nil {
+			// Keep the snap until its integrity files are gone so periodic
+			// cleanup can still discover them after an error or restart.
+			if err := theStore.CleanupDownloadArtifacts(integrityFn+".partial", nil); err != nil {
+				return err
+			}
+			if err := theStore.CleanupDownloadArtifacts(integrityFn, &integrityInfo.DownloadInfo); err != nil {
+				return err
+			}
+		}
 		return theStore.CleanupDownloadArtifacts(fname, snapsup.DownloadInfo)
 	}()
 	if err != nil {
@@ -476,6 +520,11 @@ func (m *SnapManager) doPreDownloadSnap(t *state.Task, tomb *tomb.Tomb) error {
 		return err
 	}
 
+	integrityInfo, integrityTargetFn, err := integrityDataToDownload(snapsup)
+	if err != nil {
+		return err
+	}
+
 	targetFn := snapsup.BlobPath()
 	dlOpts := &store.DownloadOptions{
 		// pre-downloads are only triggered in auto-refreshes
@@ -488,6 +537,9 @@ func (m *SnapManager) doPreDownloadSnap(t *state.Task, tomb *tomb.Tomb) error {
 	st.Unlock()
 	timings.Run(perfTimings, "pre-download", fmt.Sprintf("pre-download snap %q", snapsup.SnapName()), func(timings.Measurer) {
 		err = theStore.Download(tomb.Context(nil), snapsup.SnapName().String(), targetFn, snapsup.DownloadInfo, nil, user, dlOpts)
+		if err == nil && integrityInfo != nil {
+			err = theStore.Download(tomb.Context(nil), snapsup.SnapName().String(), integrityTargetFn, &integrityInfo.DownloadInfo, nil, user, dlOpts)
+		}
 	})
 	st.Lock()
 	if err != nil {
@@ -548,6 +600,13 @@ func (m *SnapManager) doPreDownloadSnap(t *state.Task, tomb *tomb.Tomb) error {
 func asyncRefreshOnSnapClose(st *state.State, snapName string) error {
 	// there's already a goroutine waiting for this snap to close
 	if IsSnapMonitored(st, snapName) {
+		return nil
+	}
+
+	// a held snap will not be refreshed once closed, so don't wait for it
+	if held, err := isHeldForAutoRefresh(st, snapName); err != nil {
+		return err
+	} else if held {
 		return nil
 	}
 
@@ -682,6 +741,14 @@ func continueInhibitedAutoRefresh(st *state.State, snapName string) error {
 	hint, ok := refreshHints[snapName]
 	if !ok {
 		return fmt.Errorf("cannot get refresh-candidates for %q: not found", snapName)
+	}
+
+	// the snap may have been held after its auto-refresh was inhibited
+	if held, err := isHeldForAutoRefresh(st, snapName); err != nil {
+		return err
+	} else if held {
+		logger.Noticef("auto-refresh of %q is held, not continuing inhibited auto-refresh", snapName)
+		return nil
 	}
 
 	flags := &Flags{IsAutoRefresh: true, IsContinuedAutoRefresh: true}
@@ -4954,16 +5021,16 @@ var maybeRestoreValidationSetsAndRevertSnaps = func(st *state.State, refreshedSn
 
 	// revert some or all snaps
 	var tss []*state.TaskSet
-	for _, snapName := range refreshedSnaps {
-		if verr.WrongRevisionSnaps[snapName.String()] != nil {
+	for _, instanceName := range refreshedSnaps {
+		if verr.WrongRevisionSnaps[instanceName.String()] != nil {
 			// XXX: should we be extra paranoid and use RevertToRevision with
 			// the specific revision from verr.WrongRevisionSnaps?
-			ts, err := Revert(st, snapName.String(), Flags{RevertStatus: NotBlocked}, fromChange)
+			ts, err := Revert(st, instanceName, Flags{RevertStatus: NotBlocked}, fromChange)
 			if err != nil {
-				return nil, fmt.Errorf("cannot revert snap %q: %v", snapName, err)
+				return nil, fmt.Errorf("cannot revert snap %q: %v", instanceName, err)
 			}
 			tss = append(tss, ts)
-			delete(verr.WrongRevisionSnaps, snapName.String())
+			delete(verr.WrongRevisionSnaps, instanceName.String())
 		}
 	}
 

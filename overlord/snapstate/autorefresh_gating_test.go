@@ -687,7 +687,7 @@ func (s *autorefreshGatingSuite) TestHoldAndProceedWithRefreshHelper(c *C) {
 	c.Check(held, testutil.DeepUnsortedMatches, map[string][]string{"snap-b": {"snap-a"}, "snap-c": {"snap-a", "snap-d"}, "snap-d": {"snap-d"}, "snap-e": {"snap-e"}, "snap-f": {"snap-e"}})
 
 	// check that specifying a subset of snaps held by snap-e only unblocks those snaps
-	c.Assert(snapstate.ProceedWithRefresh(st, "snap-e", []string{"snap-f"}), IsNil)
+	c.Assert(snapstate.ProceedWithRefresh(st, "snap-e", []naming.InstanceName{"snap-f"}), IsNil)
 
 	held, err = snapstate.HeldSnaps(st, snapstate.HoldAutoRefresh)
 	c.Assert(err, IsNil)
@@ -822,7 +822,7 @@ func (s *autorefreshGatingSuite) TestPruneGatingHelperWithSystemHeld(c *C) {
 	_, err = snapstate.HoldRefresh(st, snapstate.HoldAutoRefresh, "snap-d", 0, "snap-d", "snap-c")
 	c.Assert(err, IsNil)
 	// snap-b is also held by system forever
-	err = snapstate.HoldRefreshesBySystem(st, snapstate.HoldGeneral, "forever", []string{"snap-b"})
+	err = snapstate.HoldRefreshesBySystem(st, snapstate.HoldGeneral, "forever", []naming.InstanceName{"snap-b"})
 	c.Assert(err, IsNil)
 	// validity
 	held, err := snapstate.HeldSnaps(st, snapstate.HoldAutoRefresh)
@@ -940,7 +940,7 @@ func (s *autorefreshGatingSuite) TestResetGatingForRefreshedHelperWithSystemHeld
 	_, err = snapstate.HoldRefresh(st, snapstate.HoldAutoRefresh, "snap-d", 0, "snap-d", "snap-c")
 	c.Assert(err, IsNil)
 	// snap-b is also held by system forever
-	err = snapstate.HoldRefreshesBySystem(st, snapstate.HoldGeneral, "forever", []string{"snap-b"})
+	err = snapstate.HoldRefreshesBySystem(st, snapstate.HoldGeneral, "forever", []naming.InstanceName{"snap-b"})
 	c.Assert(err, IsNil)
 
 	c.Assert(snapstate.ResetGatingForRefreshed(st, "snap-b", "snap-c"), IsNil)
@@ -1913,7 +1913,7 @@ func (s *autorefreshGatingSuite) TestHoldRefreshesBySystemIndefinitely(c *C) {
 	})
 	defer restore()
 
-	err = snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldAutoRefresh, "forever", []string{"some-snap"})
+	err = snapstate.HoldRefreshesBySystem(s.state, snapstate.HoldAutoRefresh, "forever", []naming.InstanceName{"some-snap"})
 	c.Assert(err, IsNil)
 
 	var gating map[string]map[string]*snapstate.HoldState
@@ -1951,7 +1951,7 @@ func (s *autorefreshGatingSuite) TestUnholdSnaps(c *C) {
 	}
 	s.state.Set("snaps-hold", gating)
 
-	err = snapstate.ProceedWithRefresh(s.state, "system", []string{"some-snap"})
+	err = snapstate.ProceedWithRefresh(s.state, "system", []naming.InstanceName{"some-snap"})
 	c.Assert(err, IsNil)
 
 	gating = make(map[string]map[string]*snapstate.HoldState)
@@ -2944,7 +2944,7 @@ func (s *autorefreshGatingSuite) TestHoldRefreshesBySystem(c *C) {
 	c.Assert(err, IsNil)
 
 	// the user holds the snap for a long time
-	err = snapstate.HoldRefreshesBySystem(st, snapstate.HoldGeneral, "9999-01-01T00:00:00Z", []string{"snap-a"})
+	err = snapstate.HoldRefreshesBySystem(st, snapstate.HoldGeneral, "9999-01-01T00:00:00Z", []naming.InstanceName{"snap-a"})
 	c.Assert(err, IsNil)
 
 	var gating map[string]map[string]*snapstate.HoldState
@@ -2971,7 +2971,7 @@ func (s *autorefreshGatingSuite) TestHoldRefreshesBySystemFailsIfNotInstalled(c 
 
 	mockInstalledSnap(c, st, snapAyaml, false)
 
-	err := snapstate.HoldRefreshesBySystem(st, snapstate.HoldAutoRefresh, "3000-01-01T00:00:00Z", []string{"snap-a", "snap-b"})
+	err := snapstate.HoldRefreshesBySystem(st, snapstate.HoldAutoRefresh, "3000-01-01T00:00:00Z", []naming.InstanceName{"snap-a", "snap-b"})
 	c.Assert(err, ErrorMatches, `snap "snap-b" is not installed`)
 
 	var gating map[string]map[string]*snapstate.HoldState
@@ -2999,14 +2999,14 @@ func (s *autorefreshGatingSuite) TestHoldLevels(c *C) {
 	})
 	defer restore()
 
-	err := snapstate.HoldRefreshesBySystem(st, snapstate.HoldAutoRefresh, "forever", []string{"snap-b", "snap-c"})
+	err := snapstate.HoldRefreshesBySystem(st, snapstate.HoldAutoRefresh, "forever", []naming.InstanceName{"snap-b", "snap-c"})
 	c.Assert(err, IsNil)
 	_, err = snapstate.HoldRefresh(st, snapstate.HoldAutoRefresh, "snap-d", 0, "snap-c")
 	c.Assert(err, IsNil)
 	// holding self
 	_, err = snapstate.HoldRefresh(st, snapstate.HoldGeneral, "snap-d", time.Hour*24*4, "snap-d")
 	c.Assert(err, IsNil)
-	err = snapstate.HoldRefreshesBySystem(st, snapstate.HoldGeneral, "forever", []string{"snap-e", "snap-f"})
+	err = snapstate.HoldRefreshesBySystem(st, snapstate.HoldGeneral, "forever", []naming.InstanceName{"snap-e", "snap-f"})
 	c.Assert(err, IsNil)
 
 	held, err := snapstate.HeldSnaps(st, snapstate.HoldAutoRefresh)
@@ -3125,7 +3125,7 @@ func (s *autorefreshGatingSuite) TestSystemHold(c *C) {
 
 	mockInstalledSnap(c, st, snapAyaml, false)
 
-	err := snapstate.HoldRefreshesBySystem(st, snapstate.HoldGeneral, "forever", []string{"snap-a"})
+	err := snapstate.HoldRefreshesBySystem(st, snapstate.HoldGeneral, "forever", []naming.InstanceName{"snap-a"})
 	c.Assert(err, IsNil)
 
 	holdTime, err := snapstate.SystemHold(st, "snap-a")

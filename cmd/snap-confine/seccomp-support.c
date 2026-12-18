@@ -20,6 +20,7 @@
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -78,7 +79,7 @@ static void validate_path_has_strict_perms(const char *path) {
 
     errno = 0;
     if (stat_buf.st_uid != 0 || stat_buf.st_gid != 0) {
-        die("%s not root-owned %i:%i", path, stat_buf.st_uid, stat_buf.st_gid);
+        die("%s not root-owned %ju:%ju", path, (uintmax_t)stat_buf.st_uid, (uintmax_t)stat_buf.st_gid);
     }
 
     if (stat_buf.st_mode & S_IWOTH) {
@@ -139,19 +140,19 @@ static void sc_must_read_filter_from_file(FILE *file, uint32_t len_bytes, char *
         die("%s filter may only be empty in unrestricted profiles", what);
     }
     if (len_bytes > MAX_BPF_SIZE) {
-        die("%s filter size too big %u", what, len_bytes);
+        die("%s filter size too big %" PRIu32, what, len_bytes);
     }
     prog->len = len_bytes / sizeof(struct sock_filter);
     prog->filter = malloc(len_bytes);
     if (prog->filter == NULL) {
-        die("cannot allocate %u bytes of memory for %s seccomp filter ", len_bytes, what);
+        die("cannot allocate %" PRIu32 " bytes of memory for %s seccomp filter ", len_bytes, what);
     }
     size_t num_read = fread(prog->filter, 1, prog->len * sizeof(struct sock_filter), file);
     if (ferror(file)) {
         die("cannot read %s filter", what);
     }
     if (num_read != len_bytes) {
-        die("short read for filter %s %zu != %i", what, num_read, len_bytes);
+        die("short read for filter %s %zu != %" PRIu32, what, num_read, len_bytes);
     }
 }
 
@@ -174,13 +175,13 @@ static void sc_must_read_and_validate_header_from_file(FILE *file, const char *p
         die("unexpected seccomp file version: %x", hdr->version);
     }
     if (hdr->len_allow_filter > MAX_BPF_SIZE) {
-        die("allow filter size too big %u", hdr->len_allow_filter);
+        die("allow filter size too big %" PRIu32, hdr->len_allow_filter);
     }
     if (hdr->len_allow_filter % sizeof(struct sock_filter) != 0) {
         die("allow filter size not multiple of sock_filter");
     }
     if (hdr->len_deny_filter > MAX_BPF_SIZE) {
-        die("deny filter size too big %u", hdr->len_deny_filter);
+        die("deny filter size too big %" PRIu32, hdr->len_deny_filter);
     }
     if (hdr->len_deny_filter % sizeof(struct sock_filter) != 0) {
         die("deny filter size not multiple of sock_filter");

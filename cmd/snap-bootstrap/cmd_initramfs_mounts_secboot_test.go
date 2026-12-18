@@ -41,7 +41,7 @@ func (f *fakeActivateContext) ActivateContainer(ctx context.Context, container s
 	return nil
 }
 
-func (f *fakeActivateContext) DeactivateContainer(ctx context.Context, container sb.StorageContainer, reason sb.DeactivationReason) error {
+func (f *fakeActivateContext) DeactivateContainerByName(ctx context.Context, volumeName string, reason sb.DeactivationReason) error {
 	return errors.New("unexpected")
 }
 

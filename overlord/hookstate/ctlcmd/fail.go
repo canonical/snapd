@@ -36,6 +36,8 @@ type failCommand struct {
 	} `positional-args:"yes" required:"yes"`
 }
 
+var confdbstateAbortTransactionFromSnap = confdbstate.AbortTransactionFromSnap
+
 var shortFailHelp = i18n.G("Fail a confdb change")
 var longFailHelp = i18n.G(`
 The fail command rejects the confdb changes currently being proposed,
@@ -67,13 +69,9 @@ func (c *failCommand) Execute(args []string) error {
 		return errors.New(i18n.G(`cannot use "snapctl fail" outside of a "change-view" hook`))
 	}
 
-	t, _ := ctx.Task()
-	tx, _, saveChanges, err := confdbstate.GetStoredTransaction(t)
-	if err != nil {
+	if err := confdbstateAbortTransactionFromSnap(ctx, c.Positional.Reason); err != nil {
 		return fmt.Errorf(i18n.G("internal error: cannot get confdb transaction to fail: %v"), err)
 	}
 
-	tx.Abort(ctx.InstanceName().String(), c.Positional.Reason)
-	saveChanges()
 	return nil
 }

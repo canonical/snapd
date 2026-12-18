@@ -38,18 +38,31 @@ const (
 )
 
 type filesystemBackstore struct {
-	top string
-	mu  sync.RWMutex
+	top      string
+	readOnly bool
+	mu       sync.RWMutex
+}
+
+// FsBackstoreOptions controls how OpenFSBackstore opens the assertion store.
+type FsBackstoreOptions struct {
+	// ReadOnly requires an existing store and disallows writes.
+	ReadOnly bool
 }
 
 // OpenFSBackstore opens a filesystem backed assertions backstore under path.
-func OpenFSBackstore(path string) (Backstore, error) {
+func OpenFSBackstore(path string, opts *FsBackstoreOptions) (Backstore, error) {
 	top := filepath.Join(path, assertionsRoot)
-	err := ensureTop(top)
-	if err != nil {
+	if opts == nil {
+		opts = &FsBackstoreOptions{}
+	}
+	if opts.ReadOnly {
+		if err := checkTop(top); err != nil {
+			return nil, err
+		}
+	} else if err := ensureTop(top); err != nil {
 		return nil, err
 	}
-	return &filesystemBackstore{top: top}, nil
+	return &filesystemBackstore{top: top, readOnly: opts.ReadOnly}, nil
 }
 
 // guarantees that result assertion is of the expected type (both in the AssertionType and go type sense)
@@ -155,6 +168,9 @@ func (fsbs *filesystemBackstore) currentAssertion(assertType *AssertionType, pri
 }
 
 func (fsbs *filesystemBackstore) Put(assertType *AssertionType, assert Assertion) error {
+	if fsbs.readOnly {
+		return errors.New("cannot write to read-only assertion store")
+	}
 	fsbs.mu.Lock()
 	defer fsbs.mu.Unlock()
 

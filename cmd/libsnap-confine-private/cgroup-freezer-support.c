@@ -23,6 +23,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stdint.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -109,7 +110,7 @@ bool sc_cgroup_freezer_occupied(const char *snap_name) {
             }
             continue;
         }
-        debug("found live process %s belonging to user %d", line_buf, statbuf.st_uid);
+        debug("found live process %s belonging to user %ju", line_buf, (uintmax_t)statbuf.st_uid);
         return true;
     }
 

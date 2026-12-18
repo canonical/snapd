@@ -193,6 +193,12 @@ func MockNewStatusDecorator(f func(ctx context.Context, isGlobal bool, uid strin
 	return restore
 }
 
+func MockConfdbstateAbortTransactionFromSnap(f func(*hookstate.Context, string) error) (restore func()) {
+	restore = testutil.Backup(&confdbstateAbortTransactionFromSnap)
+	confdbstateAbortTransactionFromSnap = f
+	return restore
+}
+
 func MockConfdbstateWriteConfdb(f func(*hookstate.Context, *confdb.View, map[string]any, *client.ConfdbOptions) error) (restore func()) {
 	old := confdbstateWriteConfdb
 	confdbstateWriteConfdb = f

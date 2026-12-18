@@ -22,7 +22,6 @@ package builtin
 import (
 	"bytes"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/snapcore/snapd/interfaces"
@@ -31,6 +30,7 @@ import (
 	"github.com/snapcore/snapd/interfaces/seccomp"
 	"github.com/snapcore/snapd/release"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/strutil"
 )
 
 const dbusSummary = `allows owning a specific name on DBus`
@@ -239,7 +239,9 @@ func (iface *dbusInterface) StaticInfo() interfaces.StaticInfo {
 // so to avoid overlap with different snaps (eg, busName running as PID
 // 123 and busName-123), don't allow busName to end with -PID. If that
 // rule is removed, this limitation can be lifted.
-var isInvalidSnappyBusName = regexp.MustCompile("-[0-9]+$").MatchString
+var isInvalidSnappyBusNameRe = strutil.LazyRegexp("-[0-9]+$")
+
+func isInvalidSnappyBusName(s string) bool { return isInvalidSnappyBusNameRe().MatchString(s) }
 
 // Obtain yaml-specified bus well-known name
 func (iface *dbusInterface) getAttribs(attribs interfaces.Attrer) (string, string, error) {

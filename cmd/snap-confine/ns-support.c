@@ -23,6 +23,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <linux/magic.h>
 #ifdef HAVE_LINUX_NSFS_H
 #include <linux/nsfs.h>
@@ -263,7 +264,7 @@ static dev_t find_base_snap_device(const char *base_snap_name, const char *base_
     for (sc_mountinfo_entry *mie = sc_first_mountinfo_entry(mi); mie != NULL; mie = sc_next_mountinfo_entry(mie)) {
         if (sc_streq(mie->mount_dir, base_squashfs_path)) {
             base_snap_dev = makedev(mie->dev_major, mie->dev_minor);
-            debug("block device of snap %s, revision %s is %d:%d", base_snap_name, base_snap_rev, mie->dev_major,
+            debug("block device of snap %s, revision %s is %u:%u", base_snap_name, base_snap_rev, mie->dev_major,
                   mie->dev_minor);
             // Don't break when found, we are interested in the last
             // entry as this is the "effective" one.
@@ -299,11 +300,11 @@ static bool base_snap_device_changed(sc_mountinfo *mi, dev_t base_snap_dev) {
         if (base_snap_dev == makedev(mie->dev_major, mie->dev_minor) &&
             (sc_streq(mie->mount_dir, "/") || sc_streq(mie->mount_dir, "/usr") ||
              sc_startswith(mie->mount_dir, "/usr/"))) {
-            debug("found base snap device %d:%d on %s", mie->dev_major, mie->dev_minor, mie->mount_dir);
+            debug("found base snap device %u:%u on %s", mie->dev_major, mie->dev_minor, mie->mount_dir);
             return false;
         }
     }
-    debug("base snap device %d:%d not found in existing mount ns", major(base_snap_dev), minor(base_snap_dev));
+    debug("base snap device %u:%u not found in existing mount ns", major(base_snap_dev), minor(base_snap_dev));
     return true;
 }
 
@@ -776,7 +777,7 @@ int sc_join_preserved_ns(struct sc_mount_ns *group, struct sc_apparmor *apparmor
 int sc_join_preserved_per_user_ns(struct sc_mount_ns *group, const char *snap_name) {
     uid_t uid = getuid();
     char mnt_fname[PATH_MAX] = {0};
-    sc_must_snprintf(mnt_fname, sizeof mnt_fname, "%s.%d.mnt", group->name, (int)uid);
+    sc_must_snprintf(mnt_fname, sizeof mnt_fname, "%s.%ju.mnt", group->name, (uintmax_t)uid);
 
     int mnt_fd SC_CLEANUP(sc_cleanup_close) = -1;
     mnt_fd = openat(group->dir_fd, mnt_fname, O_RDONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
@@ -856,9 +857,7 @@ static void helper_fork(struct sc_mount_ns *group, struct sc_apparmor *apparmor)
         sc_cleanup_close(&group->pipe_master[0]);
         sc_cleanup_close(&group->pipe_helper[1]);
 
-        // Glibc defines pid as a signed 32bit integer. There's no standard way to
-        // print pid's portably so this is the best we can do.
-        debug("forked support process %d", (int)pid);
+        debug("forked support process %jd", (intmax_t)pid);
         group->child = pid;
     }
 }
@@ -948,7 +947,7 @@ static void helper_capture_ns(struct sc_mount_ns *group, pid_t parent) {
     char dst[PATH_MAX] = {0};
 
     debug("capturing per-snap mount namespace");
-    sc_must_snprintf(src, sizeof src, "/proc/%d/ns/mnt", (int)parent);
+    sc_must_snprintf(src, sizeof src, "/proc/%jd/ns/mnt", (intmax_t)parent);
     sc_must_snprintf(dst, sizeof dst, "%s.mnt", group->name);
 
     /* Ensure the bind mount destination exists. */
@@ -959,9 +958,9 @@ static void helper_capture_ns(struct sc_mount_ns *group, pid_t parent) {
     close(fd);
 
     if (mount(src, dst, NULL, MS_BIND, NULL) < 0) {
-        die("cannot preserve mount namespace of process %d as %s", (int)parent, dst);
+        die("cannot preserve mount namespace of process %jd as %s", (intmax_t)parent, dst);
     }
-    debug("mount namespace of process %d preserved as %s", (int)parent, dst);
+    debug("mount namespace of process %jd preserved as %s", (intmax_t)parent, dst);
 }
 
 static void helper_capture_per_user_ns(struct sc_mount_ns *group, pid_t parent) {
@@ -970,8 +969,8 @@ static void helper_capture_per_user_ns(struct sc_mount_ns *group, pid_t parent) 
     uid_t uid = getuid();
 
     debug("capturing per-snap, per-user mount namespace");
-    sc_must_snprintf(src, sizeof src, "/proc/%d/ns/mnt", (int)parent);
-    sc_must_snprintf(dst, sizeof dst, "%s.%d.mnt", group->name, (int)uid);
+    sc_must_snprintf(src, sizeof src, "/proc/%jd/ns/mnt", (intmax_t)parent);
+    sc_must_snprintf(dst, sizeof dst, "%s.%ju.mnt", group->name, (uintmax_t)uid);
 
     /* Ensure the bind mount destination exists. */
     int fd = open(dst, O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_RDONLY, 0600);
@@ -981,9 +980,9 @@ static void helper_capture_per_user_ns(struct sc_mount_ns *group, pid_t parent) 
     close(fd);
 
     if (mount(src, dst, NULL, MS_BIND, NULL) < 0) {
-        die("cannot preserve per-user mount namespace of process %d as %s", (int)parent, dst);
+        die("cannot preserve per-user mount namespace of process %jd as %s", (intmax_t)parent, dst);
     }
-    debug("per-user mount namespace of process %d preserved as %s", (int)parent, dst);
+    debug("per-user mount namespace of process %jd preserved as %s", (intmax_t)parent, dst);
 }
 
 static void sc_message_capture_helper(struct sc_mount_ns *group, int command_id) {
@@ -997,7 +996,7 @@ static void sc_message_capture_helper(struct sc_mount_ns *group, int command_id)
     if (group->pipe_helper[0] < 0) {
         die("precondition failed: we don't have a pipe");
     }
-    debug("sending command %d to helper process (pid: %d)", command_id, group->child);
+    debug("sending command %d to helper process (pid: %jd)", command_id, (intmax_t)group->child);
     if (write(group->pipe_master[1], &command_id, sizeof command_id) < 0) {
         die("cannot send command %d to helper process", command_id);
     }
@@ -1208,7 +1207,7 @@ void sc_ensure_mount_ns_id_ordered(struct sc_mount_ns *group) {
     }
 
     char helper_ns_path[PATH_MAX] = {0};
-    sc_must_snprintf(helper_ns_path, sizeof helper_ns_path, "/proc/%d/ns/mnt", (int)group->child);
+    sc_must_snprintf(helper_ns_path, sizeof helper_ns_path, "/proc/%jd/ns/mnt", (intmax_t)group->child);
     int helper_fd SC_CLEANUP(sc_cleanup_close) = -1;
     helper_fd = open(helper_ns_path, O_RDONLY | O_CLOEXEC);
     if (helper_fd < 0) {
@@ -1295,12 +1294,12 @@ void sc_ensure_mount_ns_id_ordered(struct sc_mount_ns *group) {
     }
 
     if (!ordered) {
-        die("cannot find a mount namespace id ordered after the capture helper's "
-            "(%llu) after %d sweeps across all allowed CPUs; this should not "
+        die("cannot find a mount namespace id ordered after the capture "
+            "helper's (%" PRIu64
+            ") after %d sweeps across all allowed CPUs; this should not "
             "happen -- see https://bugs.launchpad.net/bugs/2161539",
-            (unsigned long long)helper_ns_id, SC_NS_ID_ORDER_MAX_SWEEPS);
+            helper_ns_id, SC_NS_ID_ORDER_MAX_SWEEPS);
     }
 
-    debug("mount namespace id is now %llu, safely ordered after helper's %llu", (unsigned long long)self_ns_id,
-          (unsigned long long)helper_ns_id);
+    debug("mount namespace id is now %" PRIu64 ", safely ordered after helper's %" PRIu64, self_ns_id, helper_ns_id);
 }

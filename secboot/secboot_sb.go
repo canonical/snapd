@@ -318,7 +318,7 @@ func ActivateStateHasDegradedErrors(a *ActivateState) bool {
 // ActivateContext is a sub set interface of ActivateContext from secboot
 type ActivateContext interface {
 	ActivateContainer(ctx context.Context, container sb.StorageContainer, opts ...sb.ActivateOption) error
-	DeactivateContainer(ctx context.Context, container sb.StorageContainer, reason sb.DeactivationReason) error
+	DeactivateContainerByName(ctx context.Context, volumeName string, reason sb.DeactivationReason) error
 	State() *ActivateState
 }
 
@@ -330,8 +330,8 @@ func (a *activateContextImpl) ActivateContainer(ctx context.Context, container s
 	return a.ActivateContext.ActivateContainer(ctx, container, opts...)
 }
 
-func (a *activateContextImpl) DeactivateContainer(ctx context.Context, container sb.StorageContainer, reason sb.DeactivationReason) error {
-	return a.ActivateContext.DeactivateContainer(ctx, container, reason)
+func (a *activateContextImpl) DeactivateContainerByName(ctx context.Context, volumeName string, reason sb.DeactivationReason) error {
+	return a.ActivateContext.DeactivateContainerByName(ctx, volumeName, reason)
 }
 
 func (a *activateContextImpl) State() *ActivateState {

@@ -21,11 +21,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <glob.h>
-#include <inttypes.h>
 #include <linux/prctl.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -279,8 +279,8 @@ static void log_startup_stage(const char *stage) {
     }
     struct timeval tv;
     gettimeofday(&tv, NULL);
-    debug("-- snap startup {\"stage\":\"%s\", \"time\":\"%" PRId64 ".%06" PRId64 "\"}", stage, (int64_t)tv.tv_sec,
-          (int64_t)tv.tv_usec);
+    debug("-- snap startup {\"stage\":\"%s\", \"time\":\"%jd.%06jd\"}", stage, (intmax_t)tv.tv_sec,
+          (intmax_t)tv.tv_usec);
 }
 
 /**
@@ -343,8 +343,8 @@ int main(int argc, char **argv) {
     if (getresgid(&real_gid, &effective_gid, &saved_gid) != 0) {
         die("getresgid failed");
     }
-    debug("ruid: %d, euid: %d, suid: %d", real_uid, effective_uid, saved_uid);
-    debug("rgid: %d, egid: %d, sgid: %d", real_gid, effective_gid, saved_gid);
+    debug("ruid: %ju, euid: %ju, suid: %ju", (uintmax_t)real_uid, (uintmax_t)effective_uid, (uintmax_t)saved_uid);
+    debug("rgid: %ju, egid: %ju, sgid: %ju", (uintmax_t)real_gid, (uintmax_t)effective_gid, (uintmax_t)saved_gid);
 
     struct sc_apparmor apparmor;
     sc_init_apparmor_support(&apparmor);
@@ -1034,12 +1034,14 @@ static void enter_non_classic_execution_environment(sc_invocation *inv, struct s
         sc_cgroup_freezer_join(inv->snap_instance, getpid());
         if (rgid != 0 || egid != 0 || sgid != 0) {
             if (setresgid(rgid, egid, sgid) < 0) {
-                die("cannot setresgid(%d, %d, %d) after freezer join", rgid, egid, sgid);
+                die("cannot setresgid(%ju, %ju, %ju) after freezer join", (uintmax_t)rgid, (uintmax_t)egid,
+                    (uintmax_t)sgid);
             }
         }
         if (ruid != 0 || euid != 0 || suid != 0) {
             if (setresuid(ruid, euid, suid) < 0) {
-                die("cannot setresuid(%d, %d, %d) after freezer join", ruid, euid, suid);
+                die("cannot setresuid(%ju, %ju, %ju) after freezer join", (uintmax_t)ruid, (uintmax_t)euid,
+                    (uintmax_t)suid);
             }
         }
         /* We no longer need CAP_SETUID or CAP_SETGID in the permitted set.

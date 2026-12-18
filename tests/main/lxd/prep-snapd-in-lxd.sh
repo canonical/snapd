@@ -30,9 +30,9 @@ apt autoremove --purge -y snapd
 apt autoremove --purge -y ubuntu-core-launcher || true
 apt update
 
-# requires the snapd deb to already have been "lxd file push"d into the 
-# container
-apt install -y /root/snapd_*.deb
+# requires the snapd deb to already have been "lxd file push"d into /tmp in
+# the container
+apt install -y /tmp/snapd_*.deb
 
 # reload to take effect of the proxy that may have been set before this script
 # XXX: systemctl daemon-reload times out in 16.04:my-nesting-lxd but every

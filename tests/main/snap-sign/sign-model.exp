@@ -1,3 +1,8 @@
+# snap sign runs gpg three times (list keys, export, sign) and gpg-agent may
+# need to run pinentry. On a slow machine this can take longer than the
+# default expect timeout of 10 seconds.
+set timeout 60
+
 spawn bash
 
 if {$env(VARIANT) == "stdin"} {

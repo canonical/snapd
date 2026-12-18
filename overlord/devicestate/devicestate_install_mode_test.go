@@ -2624,7 +2624,7 @@ func makeDeviceSerialAssertionInDir(c *C, where string, storeStack *assertstest.
 	kp, err := asserts.OpenFSKeypairManager(where)
 	c.Assert(err, IsNil)
 	c.Assert(kp.Put(key), IsNil)
-	bs, err := asserts.OpenFSBackstore(where)
+	bs, err := asserts.OpenFSBackstore(where, nil)
 	c.Assert(err, IsNil)
 	db, err := asserts.OpenDatabase(&asserts.DatabaseConfig{
 		Backstore:       bs,
@@ -2701,7 +2701,7 @@ echo "mock output of: $(basename "$0") $*"
 
 	// verify that the serial assertion has been restored
 	assertsInResetSystem := filepath.Join(filepath.Join(dirs.GlobalRootDir, "/run/mnt/ubuntu-data/system-data"), "var/lib/snapd/assertions")
-	bs, err := asserts.OpenFSBackstore(assertsInResetSystem)
+	bs, err := asserts.OpenFSBackstore(assertsInResetSystem, nil)
 	c.Assert(err, IsNil)
 	db, err := asserts.OpenDatabase(&asserts.DatabaseConfig{
 		Backstore:       bs,
@@ -2829,7 +2829,7 @@ echo "mock output of: $(basename "$0") $*"
 
 	// verify that the serial assertion has been restored
 	assertsInResetSystem := filepath.Join(filepath.Join(dirs.GlobalRootDir, "/run/mnt/ubuntu-data/system-data"), "var/lib/snapd/assertions")
-	bs, err := asserts.OpenFSBackstore(assertsInResetSystem)
+	bs, err := asserts.OpenFSBackstore(assertsInResetSystem, nil)
 	c.Assert(err, IsNil)
 	db, err := asserts.OpenDatabase(&asserts.DatabaseConfig{
 		Backstore:       bs,
@@ -2923,7 +2923,7 @@ echo "mock output of: $(basename "$0") $*"
 
 	// verify that the serial assertion has been restored
 	assertsInResetSystem := filepath.Join(filepath.Join(dirs.GlobalRootDir, "/run/mnt/ubuntu-data/system-data"), "var/lib/snapd/assertions")
-	bs, err := asserts.OpenFSBackstore(assertsInResetSystem)
+	bs, err := asserts.OpenFSBackstore(assertsInResetSystem, nil)
 	c.Assert(err, IsNil)
 	db, err := asserts.OpenDatabase(&asserts.DatabaseConfig{
 		Backstore:       bs,
@@ -3160,7 +3160,7 @@ func (s *deviceMgrInstallModeSuite) TestFactoryResetSerialManyOneValid(c *C) {
 
 	// verify that only one serial assertion has been restored
 	assertsInResetSystem := filepath.Join(filepath.Join(dirs.GlobalRootDir, "/run/mnt/ubuntu-data/system-data"), "var/lib/snapd/assertions")
-	bs, err := asserts.OpenFSBackstore(assertsInResetSystem)
+	bs, err := asserts.OpenFSBackstore(assertsInResetSystem, nil)
 	c.Assert(err, IsNil)
 	db, err := asserts.OpenDatabase(&asserts.DatabaseConfig{
 		Backstore:       bs,

@@ -41,17 +41,26 @@ skip:
             }
 
 prepare: |
-    python3 "$TESTSLIB/enable-audit.py"
-
     if ! systemctl is-active systemd-journald-audit.socket; then
         touch audit-socket-was-inactive
-        # systemd refuses to listen on this socket while journald is already
-        # running, so journald has to be stopped first. That closes snapd's
-        # stdout/stderr. The snapd restart below replaces that process.
-        systemctl stop systemd-journald.service
-        systemctl start systemd-journald-audit.socket
-        systemctl restart systemd-journald.service
     fi
+    # Start from a fresh audit socket even when it is already active. Once
+    # its receive buffer has overflowed, journald stops reading the socket
+    # (a receive error such as ENOBUFS disables its event source) and does
+    # not drain it again, not even after a journald restart. The only copy
+    # of an audit record left in the journal is then the kernel's printk
+    # fallback, which is rate limited and drops records when other audit
+    # records, such as AppArmor complain-mode messages, are frequent.
+    # systemd refuses to listen on this socket while journald is already
+    # running, so journald has to be stopped first. That closes snapd's
+    # stdout/stderr. The snapd restart below replaces that process.
+    systemctl stop systemd-journald.service systemd-journald-audit.socket
+    systemctl start systemd-journald-audit.socket
+    systemctl restart systemd-journald.service
+    # Enable auditing only once journald runs. journald applies its Audit=
+    # setting when it starts, and on some systems (Debian 12) that turns
+    # kernel auditing off, which drops snapd's audit records.
+    python3 "$TESTSLIB/enable-audit.py"
 
     cp "$OVERRIDES_FILE" "$OVERRIDES_FILE.bak"
     sed -i 's/Environment=/Environment=SNAPD_STANDBY_WAIT=1s /' "$OVERRIDES_FILE"

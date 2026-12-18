@@ -234,9 +234,16 @@ install_dependencies_gce_bucket(){
 ###
 
 prepare_project() {
+    # shellcheck source=tests/lib/prepare.sh
+    . "$TESTSLIB"/prepare.sh
+
+    # Make apt download through pkgproxy before installing anything via apt,
+    # so that build dependencies are covered too. apt is a classic-only thing.
+    if os.query is-classic; then
+        setup_apt_pkgproxy
+    fi
+
     if os.query is-classic && [ -n "$TAG_FEATURES" ]; then
-        # shellcheck source=tests/lib/prepare.sh
-        . "$TESTSLIB"/prepare.sh
         add_to_grub_kernel_cmdline "tag.features=1"
     fi
     if [ "$SNAPD_SKIP_EARLY_REFRESH" = true ] && command -v snap >/dev/null 2>&1; then
@@ -380,6 +387,17 @@ prepare_project() {
         if [[ "$(pacman -Ql linux | cut -f2 -d' ' |grep '/usr/lib/modules/.*/modules'|cut -f5 -d/ | uniq)" != "$(uname -r)" ]]; then
             echo "running unexpected kernel version $(uname -r)"
             exit 1
+        fi
+
+        # The stock tar profile allows paths below / but not opening /
+        # itself, which tar needs when restoring the test state with -C /.
+        if [ -f /etc/apparmor.d/tar ] && systemctl is-active --quiet apparmor.service; then
+            install -d /etc/apparmor.d/local
+            touch /etc/apparmor.d/local/tar
+            if ! grep -Fxq '/ r,' /etc/apparmor.d/local/tar; then
+                printf '\n/ r,\n' >> /etc/apparmor.d/local/tar
+            fi
+            apparmor_parser --replace /etc/apparmor.d/tar
         fi
     fi
 
