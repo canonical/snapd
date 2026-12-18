@@ -229,6 +229,7 @@ func (s *FwupdInterfaceSuite) TestPermanentSlotSnippetSecComp(c *C) {
 	c.Assert(err, IsNil)
 	c.Assert(seccompSpec.SecurityTags(), DeepEquals, []string{"snap.uefi-fw-tools.app2"})
 	c.Check(seccompSpec.SnippetForTag("snap.uefi-fw-tools.app2"), testutil.Contains, "bind\n")
+	c.Check(seccompSpec.SnippetForTag("snap.uefi-fw-tools.app2"), testutil.Contains, "socket AF_NETLINK - NETLINK_GENERIC\n")
 
 	// On classic systems, fwupd is an implicit slot
 	seccompSpec = seccomp.NewSpecification(s.coreSlot.AppSet())

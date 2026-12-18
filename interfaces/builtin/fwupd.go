@@ -405,6 +405,8 @@ const fwupdPermanentSlotSecComp = `
 bind
 # for udev
 socket AF_NETLINK - NETLINK_KOBJECT_UEVENT
+# for devlink plugin
+socket AF_NETLINK - NETLINK_GENERIC
 `
 const fwupdConnectedPlugSecComp = `
 # Description: Allow using fwupd service. Reserved because this gives
