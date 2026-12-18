@@ -168,6 +168,9 @@ const fwupdPermanentSlotAppArmor = `
   # Required by plugin thunderbolt
   /sys/devices/**/nvm_non_active*/nvmem a,
   /sys/devices/**/nvm_active*/nvmem r,
+  /sys/devices/**/nvm_authenticate rw,
+  /sys/devices/**/nvm_authenticate_on_disconnect rw,
+  /sys/devices/**/usb4_port[0-9]*/{offline,rescan} w,
 
   # Required by plugin intel-cvs
   /sys/devices/**/cvs_ctrl_data_fwupd r,
