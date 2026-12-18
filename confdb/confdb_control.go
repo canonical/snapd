@@ -1,7 +1,7 @@
 // -*- Mode: Go; indent-tabs-mode: t -*-
 
 /*
- * Copyright (C) 2024 Canonical Ltd
+ * Copyright (C) 2024-2026 Canonical Ltd
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -31,6 +31,70 @@ var (
 	validAccountID = regexp.MustCompile("^(?:[a-z0-9A-Z]{32}|[-a-z0-9]{2,28})$")
 )
 
+func parseDelegateParams(operatorID string, views, authMeth []string) (authentication, []viewRef, error) {
+	if !validAccountID.MatchString(operatorID) {
+		return 0, nil, fmt.Errorf("invalid operator ID: %s", operatorID)
+	}
+
+	if len(authMeth) == 0 {
+		return 0, nil, errors.New(`"authentications" must be a non-empty list`)
+	}
+
+	auth, err := newAuthentication(authMeth)
+	if err != nil {
+		return 0, nil, err
+	}
+
+	if len(views) == 0 {
+		return 0, nil, errors.New(`"views" must be a non-empty list`)
+	}
+
+	viewRefs, err := convertToViewRefs(views)
+	if err != nil {
+		return 0, nil, err
+	}
+
+	return auth, viewRefs, nil
+}
+
+func parseUndelegateParams(operatorID string, views, authMeth []string) (authentication, []viewRef, error) {
+	if !validAccountID.MatchString(operatorID) {
+		return 0, nil, fmt.Errorf("invalid operator ID: %s", operatorID)
+	}
+
+	auth := allAuth // if no authentication is provided, revoke all auth methods
+	if len(authMeth) > 0 {
+		var err error
+		auth, err = newAuthentication(authMeth)
+		if err != nil {
+			return 0, nil, err
+		}
+	}
+
+	var viewRefs []viewRef
+	if len(views) > 0 {
+		var err error
+		viewRefs, err = convertToViewRefs(views)
+		if err != nil {
+			return 0, nil, err
+		}
+	}
+
+	return auth, viewRefs, nil
+}
+
+// ValidateDelegation validates the parameters for a delegate action.
+func ValidateDelegation(operatorID string, views, authMeth []string) error {
+	_, _, err := parseDelegateParams(operatorID, views, authMeth)
+	return err
+}
+
+// ValidateUndelegation validates the parameters for an undelegate action.
+func ValidateUndelegation(operatorID string, views, authMeth []string) error {
+	_, _, err := parseUndelegateParams(operatorID, views, authMeth)
+	return err
+}
+
 // Control holds the delegations done by the device to operators.
 type Control struct {
 	// the key is the operator ID
@@ -39,8 +103,9 @@ type Control struct {
 
 // Delegate delegates the given views with the provided authentication methods to the operator.
 func (cc *Control) Delegate(operatorID string, views, authMeth []string) error {
-	if !validAccountID.MatchString(operatorID) {
-		return fmt.Errorf("invalid operator ID: %s", operatorID)
+	auth, viewRefs, err := parseDelegateParams(operatorID, views, authMeth)
+	if err != nil {
+		return err
 	}
 
 	if cc.operators == nil {
@@ -52,27 +117,24 @@ func (cc *Control) Delegate(operatorID string, views, authMeth []string) error {
 		op = &operator{ID: operatorID}
 	}
 
-	err := op.delegate(views, authMeth)
-	if err != nil {
-		return err
-	}
-
+	op.delegate(viewRefs, auth)
 	cc.operators[operatorID] = op
 	return nil
 }
 
 // Undelegate withdraws access to the views that have been delegated with the provided authentication methods.
 func (cc *Control) Undelegate(operatorID string, views, authMeth []string) error {
+	auth, viewRefs, err := parseUndelegateParams(operatorID, views, authMeth)
+	if err != nil {
+		return err
+	}
+
 	op, ok := cc.operators[operatorID]
 	if !ok {
 		return nil // nothing is delegated to this operator
 	}
 
-	err := op.undelegate(views, authMeth)
-	if err != nil {
-		return err
-	}
-
+	op.undelegate(viewRefs, auth)
 	if len(op.Delegations) == 0 {
 		delete(cc.operators, operatorID)
 	}
@@ -247,25 +309,7 @@ func convertToViewRefs(views []string) ([]viewRef, error) {
 }
 
 // delegate grants remote access to the views under the given auth.
-func (op *operator) delegate(views, authMeth []string) error {
-	if len(authMeth) == 0 {
-		return errors.New(`cannot delegate: "authentications" must be a non-empty list`)
-	}
-
-	auth, err := newAuthentication(authMeth)
-	if err != nil {
-		return fmt.Errorf("cannot delegate: %w", err)
-	}
-
-	if len(views) == 0 {
-		return errors.New(`cannot delegate: "views" must be a non-empty list`)
-	}
-
-	viewRefs, err := convertToViewRefs(views)
-	if err != nil {
-		return fmt.Errorf("cannot delegate: %w", err)
-	}
-
+func (op *operator) delegate(viewRefs []viewRef, auth authentication) {
 	if op.Delegations == nil {
 		op.Delegations = map[viewRef]authentication{}
 	}
@@ -273,31 +317,14 @@ func (op *operator) delegate(views, authMeth []string) error {
 	for _, viewRef := range viewRefs {
 		op.Delegations[viewRef] |= auth
 	}
-
-	return nil
 }
 
 // undelegate withdraws remote access to the views that have been delegated with the given auth.
-func (op *operator) undelegate(views, authMeth []string) error {
-	auth := allAuth // if no authentication is provided, revoke all auth methods
-	var err error
-	if len(authMeth) > 0 {
-		auth, err = newAuthentication(authMeth)
-		if err != nil {
-			return fmt.Errorf("cannot undelegate: %w", err)
-		}
-	}
-
-	var viewRefs []viewRef
-	if len(views) == 0 {
+func (op *operator) undelegate(viewRefs []viewRef, auth authentication) {
+	if len(viewRefs) == 0 {
 		// if no views are provided, operate on all views
 		for viewRef := range op.Delegations {
 			viewRefs = append(viewRefs, viewRef)
-		}
-	} else {
-		viewRefs, err = convertToViewRefs(views)
-		if err != nil {
-			return fmt.Errorf("cannot undelegate: %w", err)
 		}
 	}
 
@@ -310,8 +337,6 @@ func (op *operator) undelegate(views, authMeth []string) error {
 			}
 		}
 	}
-
-	return nil
 }
 
 // isDelegated checks if the view is delegated to the operator with the given auth.

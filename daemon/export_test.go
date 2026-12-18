@@ -27,7 +27,6 @@ import (
 
 	"github.com/gorilla/mux"
 
-	"github.com/snapcore/snapd/asserts"
 	"github.com/snapcore/snapd/asserts/snapasserts"
 	"github.com/snapcore/snapd/boot"
 	"github.com/snapcore/snapd/client/clientutil"
@@ -36,7 +35,6 @@ import (
 	"github.com/snapcore/snapd/osutil/user"
 	"github.com/snapcore/snapd/overlord"
 	"github.com/snapcore/snapd/overlord/assertstate"
-	"github.com/snapcore/snapd/overlord/devicestate"
 	"github.com/snapcore/snapd/overlord/restart"
 	"github.com/snapcore/snapd/overlord/snapstate"
 	"github.com/snapcore/snapd/overlord/state"
@@ -519,10 +517,6 @@ func MockConfdbstateReadConfdb(f func(context.Context, *state.State, *confdb.Vie
 
 func ValidateFeatureFlag(st *state.State, feature features.SnapdFeature) *apiError {
 	return validateFeatureFlag(st, feature)
-}
-
-func MockDeviceStateSignConfdbControl(f func(m *devicestate.DeviceManager, groups []any, revision int) (*asserts.ConfdbControl, error)) (restore func()) {
-	return testutil.Mock(&devicestateSignConfdbControl, f)
 }
 
 func MockDevicestateInstallPreseed(f func(st *state.State, label string, chroot string) (*state.Change, error)) (restore func()) {

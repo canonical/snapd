@@ -65,7 +65,8 @@ type mockStore struct {
 	assertionDB *asserts.Database
 	assertion   func(assertType *asserts.AssertionType, key []string) (asserts.Assertion, error)
 
-	exchangeMessages func(ctx context.Context, req *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error)
+	exchangeMessages    func(ctx context.Context, req *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error)
+	uploadConfdbControl func(ctx context.Context, cc *asserts.ConfdbControl, serial *asserts.Serial) error
 }
 
 func (s *mockStore) Assertion(assertType *asserts.AssertionType, key []string, _ *auth.UserState) (asserts.Assertion, error) {
@@ -81,13 +82,39 @@ func (s *mockStore) ExchangeMessages(ctx context.Context, req *store.MessageExch
 	return s.exchangeMessages(ctx, req)
 }
 
+func (s *mockStore) UploadConfdbControl(ctx context.Context, cc *asserts.ConfdbControl, serial *asserts.Serial) error {
+	return s.uploadConfdbControl(ctx, cc, serial)
+}
+
 type mockDeviceBackend struct {
-	serial *asserts.Serial
-	sign   func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error)
+	serial            func() (*asserts.Serial, error)
+	confdbControl     func() (*asserts.ConfdbControl, error)
+	signConfdbControl func(groups []any, revision int) (*asserts.ConfdbControl, error)
+	sign              func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error)
 }
 
 func (m *mockDeviceBackend) Serial() (*asserts.Serial, error) {
-	return m.serial, nil
+	if m.serial != nil {
+		return m.serial()
+	}
+
+	return nil, state.ErrNoState
+}
+
+func (m *mockDeviceBackend) ConfdbControl() (*asserts.ConfdbControl, error) {
+	if m.confdbControl != nil {
+		return m.confdbControl()
+	}
+
+	return nil, state.ErrNoState
+}
+
+func (m *mockDeviceBackend) SignConfdbControl(groups []any, revision int) (*asserts.ConfdbControl, error) {
+	if m.signConfdbControl != nil {
+		return m.signConfdbControl(groups, revision)
+	}
+
+	return nil, fmt.Errorf("cannot sign confdb-control without device key")
 }
 
 func (m *mockDeviceBackend) SignResponseMessage(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
@@ -140,12 +167,19 @@ type deviceMgmtMgrSuite struct {
 	runner     *state.TaskRunner
 	storeStack *assertstest.StoreStack
 	mgr        *devicemgmtstate.DeviceMgmtManager
+	store      *mockStore
 	logbuf     *bytes.Buffer
+
+	serial        *asserts.Serial
+	confdbControl *asserts.ConfdbControl
 }
 
 var _ = Suite(&deviceMgmtMgrSuite{})
 
-var fixedTestTime = time.Date(2025, 6, 14, 12, 0, 0, 0, time.UTC)
+var (
+	fixedTestTime    = time.Date(2025, 6, 14, 12, 0, 0, 0, time.UTC)
+	testDeviceKey, _ = assertstest.GenerateKey(752)
+)
 
 const (
 	testDeviceID    = "serial-1.my-model.my-brand"
@@ -192,7 +226,7 @@ func (s *deviceMgmtMgrSuite) SetUpTest(c *C) {
 
 	setRemoteMgmtFeatureFlag(c, s.st, true)
 
-	s.mockStore(func(context.Context, *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+	s.store = s.mockStore(func(context.Context, *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
 		return &store.MessageExchangeResponse{}, nil
 	})
 
@@ -211,8 +245,11 @@ func (s *deviceMgmtMgrSuite) SetUpTest(c *C) {
 		},
 	})
 
+	s.serial = s.makeSerial(c, "serial-1")
+	s.confdbControl = s.makeConfdbControl()
+
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign:   s.makeResponseMessage,
 	})
 }
@@ -236,8 +273,7 @@ func (s *deviceMgmtMgrSuite) mockModel() {
 }
 
 func (s *deviceMgmtMgrSuite) makeSerial(c *C, serial string) *asserts.Serial {
-	devKey, _ := assertstest.GenerateKey(752)
-	encDevKey, err := asserts.EncodePublicKey(devKey.PublicKey())
+	encDevKey, err := asserts.EncodePublicKey(testDeviceKey.PublicKey())
 	c.Assert(err, IsNil)
 
 	as, err := s.storeStack.Sign(asserts.SerialType, map[string]any{
@@ -246,12 +282,61 @@ func (s *deviceMgmtMgrSuite) makeSerial(c *C, serial string) *asserts.Serial {
 		"model":               "my-model",
 		"serial":              serial,
 		"device-key":          string(encDevKey),
-		"device-key-sha3-384": devKey.PublicKey().ID(),
-		"timestamp":           fixedTestTime.UTC().Format(time.RFC3339),
+		"device-key-sha3-384": testDeviceKey.PublicKey().ID(),
+		"timestamp":           time.Now().UTC().Format(time.RFC3339),
 	}, nil, "")
 	c.Assert(err, IsNil)
 
 	return as.(*asserts.Serial)
+}
+
+func (s *deviceMgmtMgrSuite) deviceSerial() (*asserts.Serial, error) {
+	return s.serial, nil
+}
+
+func (s *deviceMgmtMgrSuite) signConfdbControl(groups []any, revision int) (*asserts.ConfdbControl, error) {
+	as, err := asserts.SignWithoutAuthority(asserts.ConfdbControlType, map[string]any{
+		"brand-id": s.serial.BrandID(),
+		"model":    s.serial.Model(),
+		"serial":   s.serial.Serial(),
+		"revision": strconv.Itoa(revision),
+		"groups":   groups,
+	}, nil, testDeviceKey)
+	if err != nil {
+		return nil, err
+	}
+
+	return as.(*asserts.ConfdbControl), nil
+}
+
+func (s *deviceMgmtMgrSuite) confdbControlFromDB() (*asserts.ConfdbControl, error) {
+	a, err := assertstate.DB(s.st).Find(asserts.ConfdbControlType, map[string]string{
+		"brand-id": s.serial.BrandID(),
+		"model":    s.serial.Model(),
+		"serial":   s.serial.Serial(),
+	})
+	if _, ok := err.(*asserts.NotFoundError); ok {
+		return nil, state.ErrNoState
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return a.(*asserts.ConfdbControl), nil
+}
+
+func (s *deviceMgmtMgrSuite) makeConfdbControl() *asserts.ConfdbControl {
+	return assertstest.FakeAssertion(map[string]any{
+		"type":     "confdb-control",
+		"brand-id": "my-brand",
+		"model":    "my-model",
+		"serial":   "serial-1",
+		"groups":   []any{},
+	}).(*asserts.ConfdbControl)
+}
+
+func (s *deviceMgmtMgrSuite) deviceConfdbControl() (*asserts.ConfdbControl, error) {
+	return s.confdbControl, nil
 }
 
 func (s *deviceMgmtMgrSuite) mockStore(exchangeMessages func(context.Context, *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error)) *mockStore {
@@ -1133,7 +1218,7 @@ func (s *deviceMgmtMgrSuite) TestDoDispatchMessagesEvictedSequenceRejected(c *C)
 
 	signed := make(map[string]asserts.MessageStatus)
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			signed[messageID] = status
 
@@ -1228,7 +1313,7 @@ func (s *deviceMgmtMgrSuite) TestDoDispatchMessagesBlockedSequenceRejected(c *C)
 
 	signed := make(map[string]asserts.MessageStatus)
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			signed[messageID] = status
 
@@ -1594,7 +1679,9 @@ func (s *deviceMgmtMgrSuite) TestDoValidateMessageDeviceNotTargeted(c *C) {
 		}, nil
 	})
 
-	s.mgr.MockBackend(&mockDeviceBackend{serial: s.makeSerial(c, "other-serial")})
+	s.mgr.MockBackend(&mockDeviceBackend{
+		serial: func() (*asserts.Serial, error) { return s.makeSerial(c, "other-serial"), nil },
+	})
 
 	s.runner.AddHandler("queue-mgmt-response", noopTask, nil)
 
@@ -2309,7 +2396,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseSequencedOK(c *C) {
 	})
 
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			c.Check(accountID, Equals, "operator")
 			c.Check(messageID, Equals, "mesg-1")
@@ -2399,7 +2486,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseStatusAlreadyKnown(c *C) {
 	})
 
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			c.Check(messageID, Equals, "mesg-1")
 			c.Check(status, Equals, asserts.MessageStatusRejected)
@@ -2426,7 +2513,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseIdempotent(c *C) {
 
 	signCalls := 0
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			signCalls++
 			return s.makeResponseMessage(accountID, messageID, status, body)
@@ -2495,7 +2582,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseResultFromChangeError(c *C) {
 	})
 
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			c.Check(messageID, Equals, "mesg-1")
 			c.Check(status, Equals, asserts.MessageStatusError)
@@ -2604,7 +2691,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseSubsystemChangeError(c *C) {
 		})
 
 		s.mgr.MockBackend(&mockDeviceBackend{
-			serial: s.makeSerial(c, "serial-1"),
+			serial: s.deviceSerial,
 			sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 				c.Check(messageID, Equals, msgID, cmt)
 				c.Check(status, Equals, asserts.MessageStatusError, cmt)
@@ -2644,7 +2731,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseNoHandlerForMessageKind(c *C) {
 	s.mgr.SetState(ms)
 
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			c.Check(accountID, Equals, "operator")
 			c.Check(messageID, Equals, "msg1")
@@ -2766,7 +2853,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseSubsystemChangeNeverReady(c *C) 
 	})
 
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			c.Check(status, Equals, asserts.MessageStatusError)
 			c.Check(string(body), Equals, fmt.Sprintf(
@@ -2816,7 +2903,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseSigningError(c *C) {
 	})
 
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(_, _ string, _ asserts.MessageStatus, _ []byte) (*asserts.ResponseMessage, error) {
 			return nil, fmt.Errorf("device key not found")
 		},
@@ -2929,7 +3016,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseRejectedSequenceEvicted(c *C) {
 
 	signed := make(map[string]asserts.MessageStatus)
 	s.mgr.MockBackend(&mockDeviceBackend{
-		serial: s.makeSerial(c, "serial-1"),
+		serial: s.deviceSerial,
 		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
 			signed[messageID] = status
 
@@ -3124,6 +3211,568 @@ func (s *deviceMgmtMgrSuite) TestFindChangeByMgmtMessageKey(c *C) {
 
 	notFound := devicemgmtstate.FindChangeByMgmtMessageKey(s.st, "operator/other-msg")
 	c.Check(notFound, IsNil)
+}
+
+func queueUploadConfdbControl(st *state.State) *state.Change {
+	chg := st.NewChange("upload-confdb-control", "Upload confdb-control assertion to the Store")
+	chg.AddTask(st.NewTask("upload-confdb-control", "Upload confdb-control assertion"))
+	return chg
+}
+
+func (s *deviceMgmtMgrSuite) TestUpdateConfdbControlOK(c *C) {
+	tcs := []struct {
+		action  devicemgmtstate.ConfdbControlAction
+		summary string
+	}{
+		{
+			action: devicemgmtstate.ConfdbControlAction{
+				Action:          "delegate",
+				OperatorID:      "jane",
+				Authentications: []string{"store"},
+				Views:           []string{"account/confdb/view"},
+			},
+			summary: `Delegate confdb views to "jane"`,
+		},
+		{
+			action: devicemgmtstate.ConfdbControlAction{
+				Action:     "undelegate",
+				OperatorID: "jane",
+			},
+			summary: `Undelegate confdb views from "jane"`,
+		},
+	}
+
+	for _, tc := range tcs {
+		st := state.New(nil)
+		st.Lock()
+
+		chg, err := devicemgmtstate.UpdateConfdbControl(st, tc.action)
+		c.Assert(err, IsNil)
+		c.Assert(chg, NotNil)
+		c.Check(chg.Kind(), Equals, "update-confdb-control")
+		c.Check(chg.Summary(), Equals, tc.summary)
+
+		tasks := chg.Tasks()
+		c.Assert(tasks, HasLen, 2)
+		c.Check(tasks[0].Kind(), Equals, "update-confdb-control")
+		c.Check(tasks[0].Status(), Equals, state.DoStatus)
+		var got devicemgmtstate.ConfdbControlAction
+		c.Assert(tasks[0].Get("confdb-control-action", &got), IsNil)
+		c.Check(got, DeepEquals, tc.action)
+
+		c.Check(tasks[1].Kind(), Equals, "upload-confdb-control")
+		c.Check(tasks[1].Status(), Equals, state.DoStatus)
+		c.Check(tasks[1].WaitTasks(), DeepEquals, []*state.Task{tasks[0]})
+
+		st.Unlock()
+	}
+}
+
+func (s *deviceMgmtMgrSuite) TestUpdateConfdbControlUnknownAction(c *C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	chg, err := devicemgmtstate.UpdateConfdbControl(st, devicemgmtstate.ConfdbControlAction{
+		Action:     "invalid",
+		OperatorID: "jane",
+	})
+	c.Check(err, ErrorMatches, `unknown action "invalid"`)
+	c.Check(chg, IsNil)
+	c.Check(st.Changes(), HasLen, 0)
+}
+
+func (s *deviceMgmtMgrSuite) TestUpdateConfdbControlConflict(c *C) {
+	tcs := []struct {
+		name         string
+		changeKind   string
+		updateStatus state.Status
+		uploadStatus state.Status
+		expectErr    bool
+	}{
+		{
+			name:         "update task waiting",
+			changeKind:   "update-confdb-control",
+			updateStatus: state.DoStatus,
+			uploadStatus: state.DoStatus,
+			expectErr:    true,
+		},
+		{
+			name:         "update task running",
+			changeKind:   "update-confdb-control",
+			updateStatus: state.DoingStatus,
+			uploadStatus: state.DoStatus,
+			expectErr:    true,
+		},
+		{
+			name:         "update done upload running",
+			changeKind:   "update-confdb-control",
+			updateStatus: state.DoneStatus,
+			uploadStatus: state.DoingStatus,
+			expectErr:    false,
+		},
+		{
+			name:         "previous change done",
+			changeKind:   "update-confdb-control",
+			updateStatus: state.DoneStatus,
+			uploadStatus: state.DoneStatus,
+			expectErr:    false,
+		},
+		{
+			name:         "other change kind waiting",
+			changeKind:   "device-management-exchange",
+			updateStatus: state.DoStatus,
+			uploadStatus: state.DoStatus,
+			expectErr:    false,
+		},
+	}
+
+	action := devicemgmtstate.ConfdbControlAction{
+		Action:          "delegate",
+		OperatorID:      "jane",
+		Authentications: []string{"store"},
+		Views:           []string{"account/confdb/view"},
+	}
+
+	for _, tc := range tcs {
+		st := state.New(nil)
+		st.Lock()
+
+		existing := st.NewChange(tc.changeKind, "existing change")
+		updateTask := st.NewTask("update-confdb-control", "update")
+		existing.AddTask(updateTask)
+		uploadTask := st.NewTask("upload-confdb-control", "upload")
+		existing.AddTask(uploadTask)
+		updateTask.SetStatus(tc.updateStatus)
+		uploadTask.SetStatus(tc.uploadStatus)
+
+		chg, err := devicemgmtstate.UpdateConfdbControl(st, action)
+		if tc.expectErr {
+			c.Assert(err, FitsTypeOf, &snapstate.ChangeConflictError{}, Commentf("%s", tc.name))
+			c.Check(err, ErrorMatches, "confdb-control assertion update already in progress", Commentf("%s", tc.name))
+			c.Check(chg, IsNil, Commentf("%s", tc.name))
+			c.Check(st.Changes(), HasLen, 1, Commentf("%s", tc.name))
+		} else {
+			c.Assert(err, IsNil, Commentf("%s", tc.name))
+			c.Assert(chg, NotNil, Commentf("%s", tc.name))
+			c.Check(chg.ID(), Not(Equals), existing.ID(), Commentf("%s", tc.name))
+			c.Check(st.Changes(), HasLen, 2, Commentf("%s", tc.name))
+		}
+
+		st.Unlock()
+	}
+}
+
+func (s *deviceMgmtMgrSuite) TestDoUpdateConfdbControlOK(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	c.Assert(assertstate.Add(s.st, s.serial), IsNil)
+	s.mgr.MockBackend(&mockDeviceBackend{
+		serial:            s.deviceSerial,
+		confdbControl:     s.confdbControlFromDB,
+		signConfdbControl: s.signConfdbControl,
+		sign:              s.makeResponseMessage,
+	})
+
+	var uploaded []*asserts.ConfdbControl
+	s.store.uploadConfdbControl = func(_ context.Context, cc *asserts.ConfdbControl, serial *asserts.Serial) error {
+		uploaded = append(uploaded, cc)
+		c.Check(serial, Equals, s.serial)
+		return nil
+	}
+
+	// Initial delegation creates revision 0 and uploads it.
+	chg1, err := devicemgmtstate.UpdateConfdbControl(s.st, devicemgmtstate.ConfdbControlAction{
+		Action:          "delegate",
+		OperatorID:      "jane",
+		Authentications: []string{"store"},
+		Views:           []string{"account/confdb/view"},
+	})
+	c.Assert(err, IsNil)
+	s.settle(c)
+	c.Check(chg1.Status(), Equals, state.DoneStatus)
+
+	cc, err := s.confdbControlFromDB()
+	c.Assert(err, IsNil)
+	c.Check(cc.Revision(), Equals, 0)
+	ctrl := cc.Control()
+	c.Check(ctrl.Groups(), DeepEquals, []any{
+		map[string]any{
+			"operators":       []any{"jane"},
+			"authentications": []any{"store"},
+			"views":           []any{"account/confdb/view"},
+		},
+	})
+	c.Assert(uploaded, HasLen, 1)
+	c.Check(uploaded[0].Revision(), Equals, 0)
+
+	// Follow-up undelegation creates revision 1 and uploads it.
+	chg2, err := devicemgmtstate.UpdateConfdbControl(s.st, devicemgmtstate.ConfdbControlAction{
+		Action:          "undelegate",
+		OperatorID:      "jane",
+		Authentications: []string{"store"},
+	})
+	c.Assert(err, IsNil)
+	s.settle(c)
+	c.Check(chg2.Status(), Equals, state.DoneStatus)
+
+	cc, err = s.confdbControlFromDB()
+	c.Assert(err, IsNil)
+	c.Check(cc.Revision(), Equals, 1)
+	ctrl = cc.Control()
+	c.Check(ctrl.Groups(), HasLen, 0)
+	c.Assert(uploaded, HasLen, 2)
+	c.Check(uploaded[1].Revision(), Equals, 1)
+}
+
+func (s *deviceMgmtMgrSuite) TestDoUpdateConfdbControlNoSerial(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	s.mgr.MockBackend(&mockDeviceBackend{
+		serial:            func() (*asserts.Serial, error) { return nil, state.ErrNoState },
+		signConfdbControl: s.signConfdbControl,
+		sign:              s.makeResponseMessage,
+	})
+
+	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl, *asserts.Serial) error {
+		c.Error("unexpected upload after update failure")
+		return nil
+	}
+
+	chg, err := devicemgmtstate.UpdateConfdbControl(s.st, devicemgmtstate.ConfdbControlAction{
+		Action:          "delegate",
+		OperatorID:      "jane",
+		Authentications: []string{"store"},
+		Views:           []string{"account/confdb/view"},
+	})
+	c.Assert(err, IsNil)
+
+	s.settle(c)
+
+	c.Check(chg.Status(), Equals, state.ErrorStatus)
+	tasks := chg.Tasks()
+	c.Assert(tasks, HasLen, 2)
+	c.Check(tasks[0].Status(), Equals, state.ErrorStatus)
+	c.Check(strings.Join(tasks[0].Log(), "\n"), testutil.Contains, "device has no identity yet")
+	c.Check(tasks[1].Status(), Equals, state.HoldStatus)
+}
+
+func (s *deviceMgmtMgrSuite) TestDoUpdateConfdbControlErrors(c *C) {
+	tcs := []struct {
+		name    string
+		backend *mockDeviceBackend
+		errMsg  string
+	}{
+		{
+			name: "serial error",
+			backend: &mockDeviceBackend{
+				serial: func() (*asserts.Serial, error) { return nil, fmt.Errorf("serial lookup failed") },
+			},
+			errMsg: "serial lookup failed",
+		},
+		{
+			name: "database error",
+			backend: &mockDeviceBackend{
+				serial:        s.deviceSerial,
+				confdbControl: func() (*asserts.ConfdbControl, error) { return nil, fmt.Errorf("database unavailable") },
+			},
+			errMsg: "database unavailable",
+		},
+		{
+			name: "signing error",
+			backend: &mockDeviceBackend{
+				serial: s.deviceSerial,
+			},
+			errMsg: "cannot sign confdb-control without device key",
+		},
+		{
+			name: "ack error",
+			backend: &mockDeviceBackend{
+				serial: s.deviceSerial,
+				signConfdbControl: func(groups []any, revision int) (*asserts.ConfdbControl, error) {
+					return assertstest.FakeAssertion(map[string]any{
+						"type":     "confdb-control",
+						"brand-id": s.serial.BrandID(),
+						"model":    s.serial.Model(),
+						"serial":   s.serial.Serial(),
+						"groups":   groups,
+					}).(*asserts.ConfdbControl), nil
+				},
+			},
+			errMsg: `cannot check no-authority assertion type "confdb-control": confdb-control's signing key doesn't match the device key`,
+		},
+	}
+
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	c.Assert(assertstate.Add(s.st, s.serial), IsNil)
+
+	for _, tc := range tcs {
+		s.mgr.MockBackend(tc.backend)
+		s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl, *asserts.Serial) error {
+			c.Errorf("%s: unexpected upload after update failure", tc.name)
+			return nil
+		}
+
+		chg, err := devicemgmtstate.UpdateConfdbControl(s.st, devicemgmtstate.ConfdbControlAction{
+			Action:          "delegate",
+			OperatorID:      "jane",
+			Authentications: []string{"store"},
+			Views:           []string{"account/confdb/view"},
+		})
+		c.Assert(err, IsNil)
+
+		s.settle(c)
+
+		c.Check(chg.Status(), Equals, state.ErrorStatus, Commentf("%s", tc.name))
+		tasks := chg.Tasks()
+		c.Assert(tasks, HasLen, 2, Commentf("%s", tc.name))
+		c.Check(tasks[0].Status(), Equals, state.ErrorStatus, Commentf("%s", tc.name))
+		c.Check(strings.Join(tasks[0].Log(), "\n"), testutil.Contains, tc.errMsg, Commentf("%s", tc.name))
+		c.Check(tasks[1].Status(), Equals, state.HoldStatus, Commentf("%s", tc.name))
+	}
+}
+
+func (s *deviceMgmtMgrSuite) TestDoUpdateConfdbControlUploadErrorKeepsAssertion(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	c.Assert(assertstate.Add(s.st, s.serial), IsNil)
+	s.mgr.MockBackend(&mockDeviceBackend{
+		serial:            s.deviceSerial,
+		confdbControl:     s.confdbControlFromDB,
+		signConfdbControl: s.signConfdbControl,
+		sign:              s.makeResponseMessage,
+	})
+
+	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl, *asserts.Serial) error {
+		return fmt.Errorf("store unavailable")
+	}
+
+	chg, err := devicemgmtstate.UpdateConfdbControl(s.st, devicemgmtstate.ConfdbControlAction{
+		Action:          "delegate",
+		OperatorID:      "jane",
+		Authentications: []string{"store"},
+		Views:           []string{"account/confdb/view"},
+	})
+	c.Assert(err, IsNil)
+
+	s.settle(c)
+
+	c.Check(chg.Status(), Equals, state.ErrorStatus)
+	tasks := chg.Tasks()
+	c.Assert(tasks, HasLen, 2)
+	c.Check(tasks[0].Status(), Equals, state.DoneStatus)
+	c.Check(tasks[1].Status(), Equals, state.ErrorStatus)
+	c.Check(strings.Join(tasks[1].Log(), "\n"), testutil.Contains, "store unavailable")
+
+	// The local assertion remains committed even when the upload fails.
+	cc, err := s.confdbControlFromDB()
+	c.Assert(err, IsNil)
+	c.Check(cc.Revision(), Equals, 0)
+}
+
+func (s *deviceMgmtMgrSuite) TestDoUploadConfdbControlOK(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	s.mgr.MockBackend(&mockDeviceBackend{
+		serial:        s.deviceSerial,
+		confdbControl: s.deviceConfdbControl,
+		sign:          s.makeResponseMessage,
+	})
+
+	calls := 0
+	s.store.uploadConfdbControl = func(_ context.Context, uploaded *asserts.ConfdbControl, uploadedSerial *asserts.Serial) error {
+		// The handler must not hold the state lock during the upload.
+		s.st.Lock()
+		defer s.st.Unlock()
+
+		calls++
+		c.Check(uploaded, Equals, s.confdbControl)
+		c.Check(uploadedSerial, Equals, s.serial)
+		return nil
+	}
+
+	queueUploadConfdbControl(s.st)
+
+	s.settle(c)
+
+	c.Check(calls, Equals, 1)
+
+	changes := changesOfKind(s.st.Changes(), "upload-confdb-control")
+	c.Assert(changes, HasLen, 1)
+	c.Check(changes[0].Status(), Equals, state.DoneStatus)
+}
+
+func (s *deviceMgmtMgrSuite) TestDoUploadConfdbControlNoConfdbControl(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl, *asserts.Serial) error {
+		c.Error("unexpected upload without a confdb-control assertion")
+		return nil
+	}
+
+	queueUploadConfdbControl(s.st)
+
+	s.settle(c)
+
+	changes := changesOfKind(s.st.Changes(), "upload-confdb-control")
+	c.Assert(changes, HasLen, 1)
+	c.Check(changes[0].Status(), Equals, state.DoneStatus)
+}
+
+func (s *deviceMgmtMgrSuite) TestDoUploadConfdbControlNoSerial(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	s.mgr.MockBackend(&mockDeviceBackend{
+		serial:        func() (*asserts.Serial, error) { return nil, state.ErrNoState },
+		confdbControl: s.deviceConfdbControl,
+		sign:          s.makeResponseMessage,
+	})
+
+	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl, *asserts.Serial) error {
+		c.Error("unexpected upload without a serial")
+		return nil
+	}
+
+	queueUploadConfdbControl(s.st)
+
+	s.settle(c)
+
+	changes := changesOfKind(s.st.Changes(), "upload-confdb-control")
+	c.Assert(changes, HasLen, 1)
+	c.Check(changes[0].Status(), Equals, state.DoneStatus)
+}
+
+func (s *deviceMgmtMgrSuite) TestDoUploadConfdbControlSerialError(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	s.mgr.MockBackend(&mockDeviceBackend{
+		serial:        func() (*asserts.Serial, error) { return nil, fmt.Errorf("database unavailable") },
+		confdbControl: s.deviceConfdbControl,
+		sign:          s.makeResponseMessage,
+	})
+
+	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl, *asserts.Serial) error {
+		c.Error("unexpected upload after a serial lookup error")
+		return nil
+	}
+
+	queueUploadConfdbControl(s.st)
+
+	s.settle(c)
+
+	changes := changesOfKind(s.st.Changes(), "upload-confdb-control")
+	c.Assert(changes, HasLen, 1)
+	tasks := changes[0].Tasks()
+	c.Assert(tasks, HasLen, 1)
+	c.Check(tasks[0].Status(), Equals, state.ErrorStatus)
+	c.Check(strings.Join(tasks[0].Log(), "\n"), testutil.Contains, "database unavailable")
+}
+
+func (s *deviceMgmtMgrSuite) TestDoUploadConfdbControlDatabaseError(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	s.mgr.MockBackend(&mockDeviceBackend{
+		serial: s.deviceSerial,
+		confdbControl: func() (*asserts.ConfdbControl, error) {
+			return nil, fmt.Errorf("database unavailable")
+		},
+		sign: s.makeResponseMessage,
+	})
+
+	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl, *asserts.Serial) error {
+		c.Error("unexpected upload after a database error")
+		return nil
+	}
+
+	queueUploadConfdbControl(s.st)
+
+	s.settle(c)
+
+	changes := changesOfKind(s.st.Changes(), "upload-confdb-control")
+	c.Assert(changes, HasLen, 1)
+	tasks := changes[0].Tasks()
+	c.Assert(tasks, HasLen, 1)
+	c.Check(tasks[0].Status(), Equals, state.ErrorStatus)
+	c.Check(strings.Join(tasks[0].Log(), "\n"), testutil.Contains, "database unavailable")
+}
+
+func (s *deviceMgmtMgrSuite) TestDoUploadConfdbControlStoreError(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	s.mgr.MockBackend(&mockDeviceBackend{
+		serial:        s.deviceSerial,
+		confdbControl: s.deviceConfdbControl,
+		sign:          s.makeResponseMessage,
+	})
+
+	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl, *asserts.Serial) error {
+		return fmt.Errorf("store unavailable")
+	}
+
+	queueUploadConfdbControl(s.st)
+
+	s.settle(c)
+
+	changes := changesOfKind(s.st.Changes(), "upload-confdb-control")
+	c.Assert(changes, HasLen, 1)
+	tasks := changes[0].Tasks()
+	c.Assert(tasks, HasLen, 1)
+	c.Check(tasks[0].Status(), Equals, state.ErrorStatus)
+	c.Check(strings.Join(tasks[0].Log(), "\n"), testutil.Contains, "store unavailable")
+}
+
+func (s *deviceMgmtMgrSuite) TestDoUploadConfdbControlRetriesOnContextCancellation(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	s.mgr.MockBackend(&mockDeviceBackend{
+		serial:        s.deviceSerial,
+		confdbControl: s.deviceConfdbControl,
+		sign:          s.makeResponseMessage,
+	})
+
+	tb := &tomb.Tomb{}
+	s.store.uploadConfdbControl = func(context.Context, *asserts.ConfdbControl, *asserts.Serial) error {
+		// Kill the tomb mid-call to simulate a shutdown racing with the upload.
+		tb.Kill(fmt.Errorf("shutting down"))
+		return context.Canceled
+	}
+
+	chg := s.st.NewChange("test", "test change")
+	t := s.st.NewTask("upload-confdb-control", "upload confdb-control")
+	chg.AddTask(t)
+
+	s.st.Unlock()
+	err := s.mgr.DoUploadConfdbControl(t, tb)
+	s.st.Lock()
+
+	c.Assert(err, FitsTypeOf, &state.Retry{})
+}
+
+func (s *deviceMgmtMgrSuite) TestUploadConfdbControlBlocked(c *C) {
+	st := state.New(nil)
+	st.Lock()
+	defer st.Unlock()
+
+	upload1 := st.NewTask("upload-confdb-control", "upload 1")
+	upload2 := st.NewTask("upload-confdb-control", "upload 2")
+	other := st.NewTask("update-confdb-control", "update")
+
+	c.Check(devicemgmtstate.UploadConfdbControlBlocked(other, []*state.Task{upload1}), Equals, false)
+	c.Check(devicemgmtstate.UploadConfdbControlBlocked(upload2, nil), Equals, false)
+	c.Check(devicemgmtstate.UploadConfdbControlBlocked(upload2, []*state.Task{other}), Equals, false)
+	c.Check(devicemgmtstate.UploadConfdbControlBlocked(upload2, []*state.Task{other, upload1}), Equals, true)
 }
 
 func changesOfKind(changes []*state.Change, kind string) []*state.Change {

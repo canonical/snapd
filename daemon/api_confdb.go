@@ -28,11 +28,10 @@ import (
 
 	"github.com/snapcore/snapd/confdb"
 	"github.com/snapcore/snapd/features"
-	"github.com/snapcore/snapd/overlord/assertstate"
 	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/overlord/confdbstate"
 	"github.com/snapcore/snapd/overlord/configstate/config"
-	"github.com/snapcore/snapd/overlord/devicestate"
+	"github.com/snapcore/snapd/overlord/devicemgmtstate"
 	"github.com/snapcore/snapd/overlord/state"
 	"github.com/snapcore/snapd/strutil"
 )
@@ -216,13 +215,6 @@ func validateFeatureFlag(st *state.State, feature features.SnapdFeature) *apiErr
 	return nil
 }
 
-type confdbControlAction struct {
-	Action          string   `json:"action"`
-	OperatorID      string   `json:"operator-id"`
-	Authentications []string `json:"authentications"`
-	Views           []string `json:"views"`
-}
-
 func handleConfdbControlAction(c *Command, r *http.Request, user *auth.UserState) Response {
 	st := c.d.state
 	st.Lock()
@@ -235,22 +227,7 @@ func handleConfdbControlAction(c *Command, r *http.Request, user *auth.UserState
 		return err
 	}
 
-	devMgr := c.d.overlord.DeviceManager()
-	cc, err := devMgr.ConfdbControl()
-	if err != nil &&
-		(!errors.Is(err, state.ErrNoState) ||
-			errors.Is(err, devicestate.ErrNoDeviceIdentityYet)) {
-		return InternalError(err.Error())
-	}
-
-	var ctrl confdb.Control
-	var revision int
-	if cc != nil {
-		ctrl = cc.Control()
-		revision = cc.Revision() + 1
-	}
-
-	var a confdbControlAction
+	var a devicemgmtstate.ConfdbControlAction
 	decoder := json.NewDecoder(r.Body)
 	if err := decoder.Decode(&a); err != nil {
 		return BadRequest("cannot decode request body: %v", err)
@@ -258,24 +235,25 @@ func handleConfdbControlAction(c *Command, r *http.Request, user *auth.UserState
 
 	switch a.Action {
 	case "delegate":
-		err = ctrl.Delegate(a.OperatorID, a.Views, a.Authentications)
+		err := confdb.ValidateDelegation(a.OperatorID, a.Views, a.Authentications)
+		if err != nil {
+			return BadRequest("cannot delegate: %v", err)
+		}
 	case "undelegate":
-		err = ctrl.Undelegate(a.OperatorID, a.Views, a.Authentications)
+		err := confdb.ValidateUndelegation(a.OperatorID, a.Views, a.Authentications)
+		if err != nil {
+			return BadRequest("cannot undelegate: %v", err)
+		}
 	default:
 		return BadRequest("unknown action %q", a.Action)
 	}
+
+	chg, err := devicemgmtstate.UpdateConfdbControl(st, a)
 	if err != nil {
-		return BadRequest(err.Error())
+		return errToResponse(err, nil, InternalError, "cannot update confdb-control: %v")
 	}
 
-	cc, err = devicestateSignConfdbControl(devMgr, ctrl.Groups(), revision)
-	if err != nil {
-		return InternalError(err.Error())
-	}
+	ensureStateSoon(st)
 
-	if err := assertstate.Add(st, cc); err != nil {
-		return InternalError(err.Error())
-	}
-
-	return SyncResponse(nil)
+	return AsyncResponse(nil, chg.ID())
 }

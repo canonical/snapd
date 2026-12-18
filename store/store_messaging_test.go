@@ -1,7 +1,7 @@
 // -*- Mode: Go; indent-tabs-mode: t -*-
 
 /*
- * Copyright (C) 2025 Canonical Ltd
+ * Copyright (C) 2025-2026 Canonical Ltd
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -26,10 +26,37 @@ import (
 	"net/http/httptest"
 	"net/url"
 
+	"github.com/snapcore/snapd/asserts"
+	"github.com/snapcore/snapd/asserts/assertstest"
 	"github.com/snapcore/snapd/store"
-	"github.com/snapcore/snapd/testutil"
 	. "gopkg.in/check.v1"
 )
+
+func makeSerial(c *C) *asserts.Serial {
+	devKey, _ := assertstest.GenerateKey(752)
+	encDevKey, err := asserts.EncodePublicKey(devKey.PublicKey())
+	c.Assert(err, IsNil)
+
+	return assertstest.FakeAssertion(map[string]any{
+		"type":                "serial",
+		"authority-id":        "can0nical",
+		"brand-id":            "can0nical",
+		"model":               "generic-classic",
+		"serial":              "serial-serial",
+		"device-key":          string(encDevKey),
+		"device-key-sha3-384": devKey.PublicKey().ID(),
+	}).(*asserts.Serial)
+}
+
+func makeConfdbControl() *asserts.ConfdbControl {
+	return assertstest.FakeAssertion(map[string]any{
+		"type":     "confdb-control",
+		"brand-id": "can0nical",
+		"model":    "generic-classic",
+		"serial":   "serial-serial",
+		"groups":   []any{},
+	}).(*asserts.ConfdbControl)
+}
 
 type storeMessagingSuite struct {
 	baseStoreSuite
@@ -46,6 +73,8 @@ func (s *storeMessagingSuite) TestExchangeMessagesOK(c *C) {
 		c.Check(r.Method, Equals, "POST")
 		c.Check(r.URL.Path, Equals, "/v2/messages")
 		c.Check(r.Header.Get("Content-Type"), Equals, "application/json")
+		c.Check(r.Header.Get("Snap-Device-Authorization"), Equals, `Macaroon root="device-macaroon"`)
+		c.Check(r.Header.Get("X-Device-Authorization"), Equals, "")
 
 		body, err := io.ReadAll(r.Body)
 		c.Assert(err, IsNil)
@@ -175,16 +204,109 @@ func (s *storeMessagingSuite) TestExchangeMessagesServerError(c *C) {
 	c.Check(resp, IsNil)
 }
 
-func (s *storeMessagingSuite) TestExchangeMessagesStoreOffline(c *C) {
-	mockServerURL, _ := url.Parse("http://store.example.local")
-	dauthCtx := &testDauthContext{c: c, device: s.device, storeOffline: true}
+func (s *storeMessagingSuite) TestUploadConfdbControlOK(c *C) {
+	cc := makeConfdbControl()
+	serial := makeSerial(c)
+
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.Check(r.Method, Equals, "POST")
+		c.Check(r.URL.Path, Equals, "/v2/messages/confdb-control")
+		c.Check(r.Header.Get("Content-Type"), Equals, "application/json")
+		c.Check(r.Header.Get("Snap-Device-Authorization"), Equals, `Macaroon root="device-macaroon"`)
+		c.Check(r.Header.Get("X-Device-Authorization"), Equals, "")
+
+		body, err := io.ReadAll(r.Body)
+		c.Assert(err, IsNil)
+
+		var req map[string]string
+		err = json.Unmarshal(body, &req)
+		c.Assert(err, IsNil)
+		c.Check(req, DeepEquals, map[string]string{
+			"confdb-control": string(asserts.Encode(cc)),
+			"serial":         string(asserts.Encode(serial)),
+		})
+
+		w.WriteHeader(200)
+	}))
+	defer mockServer.Close()
+
+	mockServerURL, _ := url.Parse(mockServer.URL)
+	dauthCtx := &testDauthContext{c: c, device: s.device}
 	sto := store.New(&store.Config{
 		StoreBaseURL: mockServerURL,
 	}, dauthCtx)
 
-	req := &store.MessageExchangeRequest{Limit: 10}
+	err := sto.UploadConfdbControl(s.ctx, cc, serial)
+	c.Assert(err, IsNil)
+}
 
-	resp, err := sto.ExchangeMessages(s.ctx, req)
-	c.Assert(err, testutil.ErrorIs, store.ErrStoreOffline)
-	c.Check(resp, IsNil)
+func (s *storeMessagingSuite) TestUploadConfdbControlNilArguments(c *C) {
+	mockServerURL, _ := url.Parse("http://store.example.com")
+	dauthCtx := &testDauthContext{c: c, device: s.device}
+	sto := store.New(&store.Config{
+		StoreBaseURL: mockServerURL,
+	}, dauthCtx)
+
+	for _, t := range []struct {
+		cc     *asserts.ConfdbControl
+		serial *asserts.Serial
+		err    string
+	}{
+		{nil, makeSerial(c), "confdb-control assertion cannot be nil"},
+		{makeConfdbControl(), nil, "serial assertion cannot be nil"},
+	} {
+		err := sto.UploadConfdbControl(s.ctx, t.cc, t.serial)
+		c.Check(err, ErrorMatches, t.err)
+	}
+}
+
+func (s *storeMessagingSuite) TestUploadConfdbControlEndpointDisabled(c *C) {
+	cc := makeConfdbControl()
+
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		errResp := map[string]any{
+			"error-list": []map[string]string{
+				{
+					"code":    "endpoint-disabled",
+					"message": "messaging is not enabled",
+				},
+			},
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(404)
+		json.NewEncoder(w).Encode(errResp)
+	}))
+	defer mockServer.Close()
+
+	mockServerURL, _ := url.Parse(mockServer.URL)
+	dauthCtx := &testDauthContext{c: c, device: s.device}
+	sto := store.New(&store.Config{
+		StoreBaseURL: mockServerURL,
+	}, dauthCtx)
+
+	err := sto.UploadConfdbControl(s.ctx, cc, makeSerial(c))
+	c.Assert(
+		err,
+		ErrorMatches,
+		`cannot upload confdb-control assertion: messaging is not enabled \(code: endpoint-disabled\) \(status: 404\)`,
+	)
+}
+
+func (s *storeMessagingSuite) TestUploadConfdbControlServerError(c *C) {
+	cc := makeConfdbControl()
+
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(500)
+		w.Write([]byte("{}"))
+	}))
+	defer mockServer.Close()
+
+	mockServerURL, _ := url.Parse(mockServer.URL)
+	dauthCtx := &testDauthContext{c: c, device: s.device}
+	sto := store.New(&store.Config{
+		StoreBaseURL: mockServerURL,
+	}, dauthCtx)
+
+	err := sto.UploadConfdbControl(s.ctx, cc, makeSerial(c))
+	c.Assert(err, ErrorMatches, "cannot upload confdb-control assertion: got unexpected HTTP status code 500 via POST to .*")
 }

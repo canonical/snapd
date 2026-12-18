@@ -5,7 +5,7 @@ post:
   tags:
     - Experimental
     - AuthenticatedAccess
-    - Synchronous
+    - Asynchronous
   summary: Delegate control of confdb views to operators
   description: |-
     Grants or withdraws an operator's control over confdb views on the device.
@@ -52,32 +52,13 @@ post:
               views:
                 - bob/network/wifi-admin
   responses:
-    200:
-      description: The confdb-control assertion was updated successfully.
-      content:
-        application/json:
-          schema:
-            type: object
-            properties:
-              type:
-                type: string
-                enum:
-                  - sync
-              status-code:
-                type: integer
-                enum:
-                  - 200
-              status:
-                type: string
-                enum:
-                  - OK
-              result:
-                type: object
-                nullable: true
-                example: null
+    202:
+      $ref: '../components/responses/Accepted.yaml'
     400:
       $ref: '../components/responses/BadRequest.yaml'
     401:
       $ref: '../components/responses/AccessDenied.yaml'
+    409:
+      $ref: '../components/responses/Conflict.yaml'
     500:
       $ref: '../components/responses/InternalError.yaml'

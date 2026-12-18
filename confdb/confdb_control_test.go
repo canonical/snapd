@@ -98,53 +98,53 @@ func (s *ctrlSuite) TestDelegateFail(c *C) {
 		{err: "invalid operator ID: "},
 		{
 			operator: "alice",
-			err:      `cannot delegate: "authentications" must be a non-empty list`,
+			err:      `"authentications" must be a non-empty list`,
 		},
 		{
 			operator: "alice",
 			auth:     []string{"magic"},
-			err:      "cannot delegate: invalid authentication method: magic",
+			err:      "invalid authentication method: magic",
 		},
 		{
 			operator: "alice",
 			auth:     []string{"store"},
-			err:      `cannot delegate: "views" must be a non-empty list`,
+			err:      `"views" must be a non-empty list`,
 		},
 		{
 			operator: "alice",
 			views:    []string{"a/b/c/d"},
 			auth:     []string{"store"},
-			err:      `cannot delegate: view "a/b/c/d" must be in the format account/confdb/view`,
+			err:      `view "a/b/c/d" must be in the format account/confdb/view`,
 		},
 		{
 			operator: "alice",
 			views:    []string{"a/b"},
 			auth:     []string{"store"},
-			err:      `cannot delegate: view "a/b" must be in the format account/confdb/view`,
+			err:      `view "a/b" must be in the format account/confdb/view`,
 		},
 		{
 			operator: "alice",
 			views:    []string{"ab/"},
 			auth:     []string{"store"},
-			err:      `cannot delegate: view "ab/" must be in the format account/confdb/view`,
+			err:      `view "ab/" must be in the format account/confdb/view`,
 		},
 		{
 			operator: "alice",
 			views:    []string{"@foo/network/control-device"},
 			auth:     []string{"store"},
-			err:      "cannot delegate: invalid account ID: @foo",
+			err:      "invalid account ID: @foo",
 		},
 		{
 			operator: "alice",
 			views:    []string{"canonical/123/control-device"},
 			auth:     []string{"store"},
-			err:      "cannot delegate: invalid confdb name: 123",
+			err:      "invalid confdb name: 123",
 		},
 		{
 			operator: "alice",
 			views:    []string{"canonical/network/_view"},
 			auth:     []string{"store"},
-			err:      "cannot delegate: invalid view name: _view",
+			err:      "invalid view name: _view",
 		},
 	}
 
@@ -209,12 +209,12 @@ func (s *ctrlSuite) TestUndelegateFail(c *C) {
 		{
 			views: []string{"canonical/network/observe-interface"},
 			auth:  []string{"magic"},
-			err:   "cannot undelegate: invalid authentication method: magic",
+			err:   "invalid authentication method: magic",
 		},
 		{
 			views: []string{"invalid"},
 			auth:  []string{"store"},
-			err:   `cannot undelegate: view "invalid" must be in the format account/confdb/view`,
+			err:   `view "invalid" must be in the format account/confdb/view`,
 		},
 	}
 
@@ -357,4 +357,83 @@ func (s *ctrlSuite) TestClone(c *C) {
 	delegated, err = clone.IsDelegated("aa", "dd/ee/ff", []string{"store"})
 	c.Assert(err, IsNil)
 	c.Assert(delegated, Equals, false)
+}
+
+func (s *ctrlSuite) TestValidateDelegation(c *C) {
+	c.Check(confdb.ValidateDelegation("alice", []string{"aa/bb/cc"}, []string{"store", "operator-key"}), IsNil)
+
+	tcs := []struct {
+		operator string
+		views    []string
+		auth     []string
+		err      string
+	}{
+		{
+			operator: "INVALID",
+			views:    []string{"aa/bb/cc"},
+			auth:     []string{"store"},
+			err:      "invalid operator ID: INVALID",
+		},
+		{
+			operator: "alice",
+			views:    []string{"aa/bb/cc"},
+			auth:     nil,
+			err:      `"authentications" must be a non-empty list`,
+		},
+		{
+			operator: "alice",
+			views:    []string{"aa/bb/cc"},
+			auth:     []string{"magic"},
+			err:      "invalid authentication method: magic",
+		},
+		{
+			operator: "alice",
+			views:    nil,
+			auth:     []string{"store"},
+			err:      `"views" must be a non-empty list`,
+		},
+		{
+			operator: "alice",
+			views:    []string{"invalid"},
+			auth:     []string{"store"},
+			err:      `view "invalid" must be in the format account/confdb/view`,
+		},
+	}
+
+	for _, tc := range tcs {
+		err := confdb.ValidateDelegation(tc.operator, tc.views, tc.auth)
+		c.Check(err, ErrorMatches, tc.err)
+	}
+}
+
+func (s *ctrlSuite) TestValidateUndelegation(c *C) {
+	c.Check(confdb.ValidateUndelegation("alice", nil, nil), IsNil)
+	c.Check(confdb.ValidateUndelegation("alice", []string{"aa/bb/cc"}, []string{"store"}), IsNil)
+
+	tcs := []struct {
+		operator string
+		views    []string
+		auth     []string
+		err      string
+	}{
+		{
+			operator: "INVALID",
+			err:      "invalid operator ID: INVALID",
+		},
+		{
+			operator: "alice",
+			auth:     []string{"magic"},
+			err:      "invalid authentication method: magic",
+		},
+		{
+			operator: "alice",
+			views:    []string{"invalid"},
+			err:      `view "invalid" must be in the format account/confdb/view`,
+		},
+	}
+
+	for _, tc := range tcs {
+		err := confdb.ValidateUndelegation(tc.operator, tc.views, tc.auth)
+		c.Check(err, ErrorMatches, tc.err)
+	}
 }
