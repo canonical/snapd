@@ -22,6 +22,7 @@ package snapstate
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"time"
 
@@ -340,6 +341,23 @@ func ReadComponentInfo(snapInfo *snap.Info, csi *snap.ComponentSideInfo) (*snap.
 	compName, compRev := csi.Component.ComponentName, csi.Revision
 	mountDir := snap.ComponentMountDir(compName, compRev, snapInfo.InstanceName())
 	return readComponentInfoAt(mountDir, snapInfo, csi)
+}
+
+// ReadComponentInfoIfMounted is like ReadComponentInfo but returns a nil
+// ComponentInfo, and no error, when the component's mount directory is
+// missing. Removal paths need this: the component data can already have been
+// discarded while the component is still recorded in the state.
+func ReadComponentInfoIfMounted(snapInfo *snap.Info, csi *snap.ComponentSideInfo) (*snap.ComponentInfo, error) {
+	compName, compRev := csi.Component.ComponentName, csi.Revision
+	mountDir := snap.ComponentMountDir(compName, compRev, snapInfo.InstanceName())
+	compInfo, err := readComponentInfoAt(mountDir, snapInfo, csi)
+	if err != nil && errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return compInfo, nil
 }
 
 // Maybe we will need flags as in readInfo

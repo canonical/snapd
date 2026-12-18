@@ -232,8 +232,11 @@ func (m *InterfaceManager) doSetupProfiles(task *state.Task, tomb *tomb.Tomb) er
 
 	// this app set is derived from the current task, which will include any
 	// components that are already installed, with the addition of any new
-	// components that are getting setup up by this task
-	appSet, err := appSetForTask(task, snapInfo)
+	// components that are getting setup up by this task. Undoing the removal
+	// of a snap's security profiles can run after the component data was
+	// already discarded, so components whose mount directory is gone are
+	// ignored in that case.
+	appSet, err := appSetForTask(task, snapInfo, task.Kind() == "remove-profiles")
 	if err != nil {
 		return err
 	}
