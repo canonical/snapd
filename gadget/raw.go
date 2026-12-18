@@ -29,6 +29,8 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
+	"strings"
 
 	"github.com/snapcore/snapd/dirs"
 	"github.com/snapcore/snapd/gadget/quantity"
@@ -285,8 +287,152 @@ var setEMMCPartitionReadWrite = func(device string, rw bool) error {
 	return nil
 }
 
+// UFS logical unit write protect modes, the values of bLUWriteProtect in the
+// unit descriptor of a logical unit. A mode only describes which protection
+// applies, it takes effect when the matching device flag is set.
+const (
+	ufsLUNoWriteProtect        = 0x00
+	ufsLUPowerOnWriteProtect   = 0x01
+	ufsLUPermanentWriteProtect = 0x02
+)
+
+// ufsLUSysfsDirs returns the sysfs directory of the SCSI device of the UFS
+// logical unit with the given device node, and the one of the UFS controller
+// it belongs to, which carries the device wide flags.
+func ufsLUSysfsDirs(device string) (luDir, controllerDir string, err error) {
+	sysBlockDir := filepath.Join(dirs.SysfsDir, "block", filepath.Base(device))
+	// the link is resolved as the controller is found by walking up from
+	// the logical unit
+	luDir, err = filepath.EvalSymlinks(filepath.Join(sysBlockDir, "device"))
+	if err != nil {
+		return "", "", fmt.Errorf("cannot resolve the logical unit of %s: %v", device, err)
+	}
+	// luDir is of the form:
+	// /sys/devices/.../<controller>/hostH/targetH:C:T/H:C:T:L
+	controllerDir = filepath.Dir(filepath.Dir(filepath.Dir(luDir)))
+	if !osutil.IsDirectory(filepath.Join(controllerDir, "flags")) {
+		return "", "", fmt.Errorf("cannot find the UFS controller of %s", device)
+	}
+	return luDir, controllerDir, nil
+}
+
+// ufsDeviceFlag returns the value of the UFS device flag with the given name,
+// which the kernel formats as true or false.
+func ufsDeviceFlag(controllerDir, name string) (bool, error) {
+	content, err := os.ReadFile(filepath.Join(controllerDir, "flags", name))
+	if err != nil {
+		return false, fmt.Errorf("cannot read UFS device flag %s: %v", name, err)
+	}
+	switch value := strings.TrimSpace(string(content)); value {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	default:
+		return false, fmt.Errorf("cannot parse UFS device flag %s: unexpected value %q", name, value)
+	}
+}
+
+// ufsLUWriteProtection returns a description of the write protection in
+// effect for the UFS logical unit with the given device node, or an empty
+// string if it is not write protected.
+//
+// The bLUWriteProtect mode of a logical unit only takes effect when the
+// matching device flag is set: a mode of 01h protects the logical unit while
+// fPowerOnWPEn is set, which a boot loader typically does once it is done
+// writing the boot images, until the next power cycle or hardware reset, and
+// a mode of 02h protects it permanently once fPermanentWPEn is set. Boot
+// logical units are commonly configured with a mode of 01h, so the mode alone
+// does not tell whether they can be written to.
+func ufsLUWriteProtection(device string) (string, error) {
+	luDir, controllerDir, err := ufsLUSysfsDirs(device)
+	if err != nil {
+		return "", err
+	}
+
+	content, err := os.ReadFile(filepath.Join(luDir, "unit_descriptor", "lun_write_protect"))
+	if err != nil {
+		return "", fmt.Errorf("cannot read the write protect mode of %s: %v", device, err)
+	}
+	// the kernel formats it as 0x%02X
+	mode, err := strconv.ParseUint(strings.TrimSpace(string(content)), 0, 8)
+	if err != nil {
+		return "", fmt.Errorf("cannot parse the write protect mode of %s: %v", device, err)
+	}
+
+	switch mode {
+	case ufsLUNoWriteProtect:
+		return "", nil
+	case ufsLUPowerOnWriteProtect:
+		set, err := ufsDeviceFlag(controllerDir, "power_on_wpe")
+		if err != nil {
+			return "", err
+		}
+		if set {
+			return "power on write-protected", nil
+		}
+		return "", nil
+	case ufsLUPermanentWriteProtect:
+		set, err := ufsDeviceFlag(controllerDir, "permanent_wpe")
+		if err != nil {
+			return "", err
+		}
+		if set {
+			return "permanently write-protected", nil
+		}
+		return "", nil
+	default:
+		// a reserved mode, refuse to write rather than assume that it
+		// does not protect the logical unit
+		return fmt.Sprintf("write-protected (unknown mode %#02x)", mode), nil
+	}
+}
+
+// checkUFSLogicalUnitWritable returns an error if the UFS logical unit with
+// the given device node cannot be written to. Unlike eMMC boot partitions,
+// the write protection of UFS logical units is never changed. Documentation
+// for the sysfs attributes here:
+// https://www.kernel.org/doc/Documentation/ABI/testing/sysfs-driver-ufs
+func checkUFSLogicalUnitWritable(device string) error {
+	sysBlockDir := filepath.Join(dirs.SysfsDir, "block", filepath.Base(device))
+
+	// the kernel sets the read-only flag of a disk from the write protect
+	// bit that the logical unit reports, so this is the effective state,
+	// and it also covers a logical unit set read-only locally
+	ro, err := os.ReadFile(filepath.Join(sysBlockDir, "ro"))
+	if err != nil {
+		return fmt.Errorf("cannot check if %s is read-only: %v", device, err)
+	}
+	readOnly := strings.TrimSpace(string(ro)) != "0"
+
+	// the mode and the flags tell why, and catch a logical unit that was
+	// protected since the kernel last read its write protect bit. They are
+	// exposed by the same kernels that expose the boot_lun_id this logical
+	// unit was found by, so failing to read them means that the device node
+	// no longer resolves to it, or that the device cannot be queried, both
+	// of which are worth refusing to write.
+	writeProtection, err := ufsLUWriteProtection(device)
+	if err != nil {
+		return err
+	}
+
+	switch {
+	case writeProtection != "":
+		return fmt.Errorf("UFS logical unit %s is %s", device, writeProtection)
+	case readOnly:
+		return fmt.Errorf("UFS logical unit %s is read-only", device)
+	}
+	return nil
+}
+
 func openDiskForWrite(device string, laidOutStruct *LaidOutStructure) (*os.File, func() error, error) {
 	isEMMC := laidOutStruct.VolumeStructure.EnclosingVolume.Schema == schemaEMMC
+
+	if laidOutStruct.VolumeStructure.EnclosingVolume.Schema == schemaUFS {
+		if err := checkUFSLogicalUnitWritable(device); err != nil {
+			return nil, nil, err
+		}
+	}
 
 	var mmcDevice string
 	if isEMMC {
