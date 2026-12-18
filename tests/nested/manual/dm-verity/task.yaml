@@ -1,0 +1,169 @@
+summary: Boot Ubuntu Core with dm-verity protected snaps
+
+details: |
+  Seed asserted essential snaps and an application with dm-verity hash trees.
+  Check their mounts across daemon and system restarts. Install a protected
+  app from fakestore, refresh the gadget and base, and remodel to require the
+  app. Create a recovery system and use it for recovery and factory reset.
+
+systems: [ubuntu-26.04-64]
+
+kill-timeout: 30m
+
+environment:
+  NESTED_CUSTOM_MODEL: $TESTSLIB/assertions/developer1-26-with-app-dangerous.model
+  NESTED_ENABLE_TPM: false
+  NESTED_ENABLE_SECURE_BOOT: true
+  NESTED_BUILD_SNAPD_FROM_CURRENT: true
+  NESTED_REPACK_KERNEL_SNAP: true
+  NESTED_REPACK_GADGET_SNAP: true
+  NESTED_REPACK_BASE_SNAP: true
+  NESTED_UBUNTU_SEED_SIZE: 3000M
+
+  # TODO: Add a real-store variant when the store publishes snap-integrity.
+  NESTED_REPACK_FOR_FAKESTORE: true
+  NESTED_SIGN_SNAPS_FAKESTORE: true
+  NESTED_FAKESTORE_DM_VERITY_SNAPS: core26 pc pc-kernel snapd
+  NESTED_FAKESTORE_BLOB_DIR: $(pwd)/fake-store-blobdir
+  NESTED_UBUNTU_IMAGE_SNAPPY_FORCE_SAS_URL: http://localhost:11028
+  VERITY_APP: test-snapd-sh-core26
+  CONTROL_APP: test-snapd-tools-core26
+  STORE_APP: test-snapd-verity
+  STORE_APP_ID: 123456789abcdefghijklmnopqrstuvw
+
+skip:
+  - reason: The test uses fakestore assertions and the dm-verity testing gate
+    if: |
+      [ "$TRUST_TEST_KEYS" = false ]
+
+prepare: |
+  # shellcheck source=tests/lib/nested.sh
+  . "$TESTSLIB/nested.sh"
+
+  "$TESTSTOOLS/store-state" setup-fake-store "$NESTED_FAKESTORE_BLOB_DIR"
+  cp "$TESTSLIB/assertions/"{testrootorg-store.account-key,developer1.account,developer1.account-key} \
+      "$NESTED_FAKESTORE_BLOB_DIR/asserts/"
+
+  extra_snaps="$(tests.nested get extra-snaps-path)"
+  app_id=$(gojq -er ".snaps[] | select(.name == \"$VERITY_APP\") | .id" "${NESTED_CUSTOM_MODEL%.model}.json")
+  app=$("$TESTSTOOLS/snaps-state" pack-local "$VERITY_APP")
+  control=$("$TESTSTOOLS/snaps-state" pack-local "$CONTROL_APP")
+  "$TESTSTOOLS/store-state" make-snap-installable --noack --dm-verity "$NESTED_FAKESTORE_BLOB_DIR" "$app" "$app_id"
+  # The control is an extra snap outside the model, with a local test ID.
+  "$TESTSTOOLS/store-state" make-snap-installable --noack "$NESTED_FAKESTORE_BLOB_DIR" "$control" 0123456789abcdefghijklmnopqrstuv
+  cp "$app" "$control" "$extra_snaps/"
+
+  # TODO: Remove once dm-verity no longer needs the testing gate. cmdline.extra
+  # rejects snapd.* arguments, so set the gadget default before fakestore signs it.
+  nested_repack_core_gadget
+  unsquashfs -d gadget "$extra_snaps/pc.snap"
+  gojq --yaml-input --yaml-output \
+      '.defaults.system["system.kernel.dangerous-cmdline-append"] = "snapd.testing.dm-verity=1"' \
+      gadget/meta/gadget.yaml > gadget.yaml
+  mv gadget.yaml gadget/meta/gadget.yaml
+  snap pack --filename="$extra_snaps/pc.snap" gadget
+
+  tests.nested build-image core
+  # TODO: Remove manual injection once snap prepare-image and ubuntu-image
+  # populate ubuntu-seed with the hash devices for asserted snaps.
+  nested_add_file_to_image "$NESTED_IMAGES_DIR/$(nested_get_image_name core)" snaps \
+      "$NESTED_FAKESTORE_BLOB_DIR"/dm-verity/*.dmverity
+
+  systemd-run --collect --unit fakedevicesvc fakedevicesvc localhost:11029
+  tests.nested create-vm core
+  remote.exec 'sudo snap wait system seed.loaded'
+  remote.refresh disable-refreshes
+
+restore: |
+  systemctl stop fakedevicesvc.service || true
+  "$TESTSTOOLS/store-state" teardown-fake-store "$NESTED_FAKESTORE_BLOB_DIR"
+
+debug: |
+  remote.exec 'snap changes; sudo cat /var/lib/snapd/modeenv; sudo snap recovery' || true
+  remote.exec 'cat /proc/cmdline; snap list; findmnt -t squashfs; ls -l /dev/mapper/'
+  remote.exec 'sudo ls -l /run/mnt/ubuntu-seed/snaps/ /var/lib/snapd/snaps/'
+
+execute: |
+  # shellcheck source=tests/nested/manual/dm-verity/verify.sh
+  . ./verify.sh
+
+  echo 'Check the original seed and installed snaps'
+  # Installation in the initrd can enter run mode without a kernel reboot.
+  remote.exec 'sudo cat /var/lib/snapd/modeenv' | MATCH '^mode=run$'
+  remote.exec 'cat /proc/cmdline' | MATCH 'snapd\.testing\.dm-verity=1( |$)'
+  # snapd itself is not a boot snap copied by MakeRunnableSystem.
+  remote.exec "sudo test -f /run/mnt/ubuntu-seed/snaps/$(tree_name snapd 1)"
+  for name in core26 pc pc-kernel "$VERITY_APP"; do
+      check_seed_tree "$name" 1
+  done
+  check_system 1
+  check_loop_mount "$CONTROL_APP"
+
+  echo 'Restart snapd, then boot through the run-mode initramfs'
+  remote.exec 'sudo systemctl restart snapd.service'
+  remote.wait-for snap-command
+  check_system 1
+  reboot_into run
+  check_system 1
+  check_loop_mount "$CONTROL_APP"
+
+  echo 'Install a protected application using only the store download path'
+  cp -a "$TESTSLIB/snaps/$VERITY_APP" store-app
+  sed -i "s/^name: .*/name: $STORE_APP/" store-app/meta/snap.yaml
+  snap pack --filename="$STORE_APP.snap" store-app
+  "$TESTSTOOLS/store-state" make-snap-installable --noack --dm-verity \
+      "$NESTED_FAKESTORE_BLOB_DIR" "$STORE_APP.snap" "$STORE_APP_ID"
+  remote.exec "sudo snap install $STORE_APP"
+  check_verity_mount "$STORE_APP" 1
+
+  echo 'Refresh the gadget and base in one change'
+  for name in pc core26; do
+      snap_id=$(gojq -er ".snaps[] | select(.name == \"$name\") | .id" "${NESTED_CUSTOM_MODEL%.model}.json")
+      unsquashfs -no-progress -d "$name-rev2" "$NESTED_FAKESTORE_BLOB_DIR/$name.snap"
+      sed -i 's/^version:.*/version: 2.0/' "$name-rev2/meta/snap.yaml"
+      snap pack --filename="$name-rev2.snap" "$name-rev2"
+      "$TESTSTOOLS/store-state" make-snap-installable --noack --dm-verity --revision 2 \
+          "$NESTED_FAKESTORE_BLOB_DIR" "$name-rev2.snap" "$snap_id"
+  done
+  boot_id=$(tests.nested boot-id)
+  change=$(remote.exec 'sudo snap refresh --no-wait pc core26')
+  wait_for_reboot_change "$boot_id" "$change"
+  check_system 2
+  check_verity_mount "$STORE_APP" 1
+
+  echo 'Remodel offline to require the installed app in both run and recovery modes'
+  # shellcheck disable=SC2016
+  gojq --arg name "$STORE_APP" --arg id "$STORE_APP_ID" \
+      '.revision = "1" | .snaps += [{name: $name, id: $id, type: "app", modes: ["run", "ephemeral"]}]' \
+      "${NESTED_CUSTOM_MODEL%.model}.json" | gendeveloper1 sign-model > new.model
+  remote.push new.model
+  retry -n 60 --wait 2 remote.exec snap model --serial
+  boot_id=$(tests.nested boot-id)
+  change=$(remote.exec 'sudo snap remodel --offline --no-wait new.model')
+  wait_for_reboot_change "$boot_id" "$change"
+  remote.exec 'snap model --assertion' | MATCH '^revision: 1$'
+  check_remodelled_system
+
+  echo 'Create a recovery system from the installed revisions'
+  change=$(echo '{"action":"create","label":"verity","offline":true,"mark-default":true}' | \
+      remote.exec "sudo snap debug api -X POST -H 'Content-Type: application/json' /v2/systems" | gojq -er .change)
+  remote.exec "sudo snap watch $change"
+  remote.exec 'sudo snap recovery' | MATCH '^verity +.*default-recovery'
+  for name in pc core26; do
+      check_seed_tree "$name" 2
+  done
+  check_seed_tree "$STORE_APP" 1
+
+  echo 'Boot the new recovery system and return to run mode'
+  reboot_into recover verity
+  remote.exec 'sudo cat /var/lib/snapd/modeenv' | MATCH '^recovery_system=verity$'
+  check_remodelled_system
+  reboot_into run
+  check_remodelled_system
+
+  echo 'Factory reset from the new recovery system'
+  remote.exec 'sudo touch /var/lib/snapd/before-factory-reset'
+  reboot_into factory-reset verity
+  remote.exec 'sudo test ! -e /var/lib/snapd/before-factory-reset'
+  remote.exec 'snap model --assertion' | MATCH '^revision: 1$'
+  check_remodelled_system

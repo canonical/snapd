@@ -9,7 +9,7 @@ show_help() {
     echo "       store-state teardown-fake-store <DIR>"
     echo "       store-state setup-staging-store"
     echo "       store-state teardown-staging-store"
-    echo "       store-state make-snap-installable [--noack ] [--extra-decl-json FILE] <DIR> <SNAP_PATH> [SNAP_ID]"
+    echo "       store-state make-snap-installable [--noack] [--dm-verity] [--revision REV] [--extra-decl-json FILE] <DIR> <SNAP_PATH> [SNAP_ID]"
     echo "       store-state make-component-installable --snap-id <ID> --component-revision <REV> --snap-revision <REV> [--noack ] <DIR> <SNAP_PATH>"
     echo "       store-state init-fake-refreshes <DIR>"
     echo "       store-state add-to-channel <DIR> <FILENAME> <CHANNEL>"
@@ -50,12 +50,17 @@ init_fake_refreshes(){
 
 make_snap_installable(){
     local ack=true
+    local -a revision_args=()
     local extra_decl_json_file=""
     local revision="1"
     while [ $# -gt 0 ]; do
         case "$1" in
             (--noack) 
                 ack=false
+                shift
+                ;;
+            (--dm-verity)
+                revision_args+=(--dm-verity)
                 shift
                 ;;
             (--extra-decl-json)
@@ -116,7 +121,7 @@ EOF
     fi
     local p_decl p_rev
     p_decl=$(fakestore new-snap-declaration --dir "$dir" "$snap_path" "$snap_decl_json_param")
-    p_rev=$(fakestore new-snap-revision --dir "$dir" "$snap_path" "$snap_rev_json_param")
+    p_rev=$(fakestore new-snap-revision --dir "$dir" "${revision_args[@]}" "$snap_path" "$snap_rev_json_param")
 
     if [ "$ack" = "true" ]; then
         snap ack "$p_decl"

@@ -28,6 +28,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"syscall"
@@ -42,6 +43,7 @@ import (
 	"github.com/snapcore/snapd/osutil"
 	"github.com/snapcore/snapd/snap"
 	"github.com/snapcore/snapd/snap/snaptest"
+	"github.com/snapcore/snapd/tests/lib/fakestore/refresh"
 )
 
 // Hook up check.v1 into the "go test" runner
@@ -1037,6 +1039,37 @@ func (s *storeTestSuite) TestSnapActionEndpointChannelRefreshAll(c *C) {
 			"snap-yaml":   "name: test-snapd-tools\nversion: 1",
 		},
 	})
+}
+
+func (s *storeTestSuite) TestSnapActionIntegrityDownload(c *C) {
+	if _, err := exec.LookPath("veritysetup"); err != nil {
+		c.Skip("veritysetup not available")
+	}
+	fn := s.makeTestSnap(c, "name: example\nversion: 1")
+	_, err := refresh.NewSnapRevision(s.store.blobDir, fn, map[string]any{"snap-revision": "7"}, true)
+	c.Assert(err, IsNil)
+	resp, err := s.StorePostJSON("/v2/snaps/refresh", []byte(`{"actions":[{"action":"install","name":"example","instance-key":"install-1"}]}`))
+	c.Assert(err, IsNil)
+	defer resp.Body.Close()
+	c.Assert(resp.StatusCode, Equals, 200)
+	var body snapActionResultList
+	c.Assert(json.NewDecoder(resp.Body).Decode(&body), IsNil)
+	c.Assert(body.Results, HasLen, 1)
+	c.Assert(body.Results[0].Snap.Integrity, HasLen, 1)
+	data := body.Results[0].Snap.Integrity[0]
+	name := "example_7_" + data.Digest + ".dmverity"
+	path := filepath.Join(s.store.blobDir, "dm-verity", name)
+	digest, size := getSha(path)
+	c.Check(data.Download, Equals, downloadInfo{s.store.URL() + "/download/dm-verity/" + name, digest, size})
+	res, err := s.client.Get(data.Download.URL)
+	c.Assert(err, IsNil)
+	defer res.Body.Close()
+	c.Assert(res.StatusCode, Equals, 200)
+	got, err := io.ReadAll(res.Body)
+	c.Assert(err, IsNil)
+	want, err := os.ReadFile(path)
+	c.Assert(err, IsNil)
+	c.Check(got, DeepEquals, want)
 }
 
 func (s *storeTestSuite) TestSnapActionEndpointAssertedWithRevision(c *C) {

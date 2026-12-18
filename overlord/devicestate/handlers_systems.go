@@ -40,6 +40,7 @@ import (
 	"github.com/snapcore/snapd/overlord/snapstate"
 	"github.com/snapcore/snapd/overlord/state"
 	"github.com/snapcore/snapd/seed"
+	"github.com/snapcore/snapd/snap/integrity"
 	"github.com/snapcore/snapd/strutil"
 	"github.com/snapcore/snapd/timings"
 )
@@ -266,6 +267,15 @@ func (m *DeviceManager) doRemoveRecoverySystem(t *state.Task, _ *tomb.Tomb) erro
 
 	for _, sn := range snapsToRemove.SnapPaths {
 		path := filepath.Join(boot.InitramfsUbuntuSeedDir, "snaps", filepath.Base(sn))
+		trees, err := integrity.FindIntegrityFilesForSnap(path, nil)
+		if err != nil {
+			return err
+		}
+		for _, tree := range trees {
+			if err := os.Remove(tree); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("cannot remove integrity data %q: %w", tree, err)
+			}
+		}
 		if err := os.RemoveAll(path); err != nil {
 			return fmt.Errorf("cannot remove snap %q: %w", path, err)
 		}

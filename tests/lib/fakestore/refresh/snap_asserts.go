@@ -29,6 +29,8 @@ import (
 	"github.com/snapcore/snapd/asserts"
 	"github.com/snapcore/snapd/asserts/systestkeys"
 	"github.com/snapcore/snapd/snap"
+	"github.com/snapcore/snapd/snap/integrity"
+	"github.com/snapcore/snapd/snap/integrity/dmverity"
 	"github.com/snapcore/snapd/snap/snapfile"
 )
 
@@ -38,7 +40,7 @@ func snapNameFromPath(snapPath string) string {
 
 // TODO: also support reading/copying form a store snap
 
-func NewSnapRevision(targetDir string, snap string, headers map[string]any) (string, error) {
+func NewSnapRevision(targetDir string, snap string, headers map[string]any, withVerity bool) (string, error) {
 	db, err := newAssertsDB(systestkeys.TestStorePrivKey)
 	if err != nil {
 		return "", err
@@ -63,11 +65,88 @@ func NewSnapRevision(targetDir string, snap string, headers map[string]any) (str
 	headers["snap-size"] = fmt.Sprintf("%d", size)
 	headers["timestamp"] = time.Now().Format(time.RFC3339)
 
+	var tree string
+	if withVerity {
+		if _, ok := headers["snap-integrity"]; ok {
+			return "", fmt.Errorf("cannot generate dm-verity data with an explicit snap-integrity header")
+		}
+		tree, err = generateVerityTree(targetDir, snap, size, headers)
+		if err != nil {
+			return "", err
+		}
+		defer os.Remove(tree)
+	}
 	a, err := db.Sign(asserts.SnapRevisionType, headers, nil, systestkeys.TestStoreKeyID)
 	if err != nil {
 		return "", err
 	}
+	if withVerity {
+		if err := publishVerityTree(tree, snap, a.(*asserts.SnapRevision)); err != nil {
+			return "", err
+		}
+	}
 	return writeAssert(a, targetDir)
+}
+
+func generateVerityTree(targetDir, path string, size uint64, headers map[string]any) (string, error) {
+	const blockSize = 4096
+	if size == 0 || size%blockSize != 0 {
+		return "", fmt.Errorf("cannot generate dm-verity data for snap of size %d", size)
+	}
+	dir := filepath.Join(targetDir, "dm-verity")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return "", err
+	}
+	// The final filename depends on the root hash returned by veritysetup.
+	f, err := os.CreateTemp(dir, "tree-")
+	if err != nil {
+		return "", err
+	}
+	pathTree := f.Name()
+	f.Close()
+	opts := &dmverity.DmVerityParams{
+		Format: 1, Hash: "sha256", DataBlocks: size / blockSize,
+		DataBlockSize: blockSize, HashBlockSize: blockSize,
+	}
+	digest, err := dmverity.Format(path, pathTree, opts)
+	if err != nil {
+		os.Remove(pathTree)
+		return "", err
+	}
+	sb, err := dmverity.ReadSuperblock(pathTree)
+	if err != nil {
+		os.Remove(pathTree)
+		return "", err
+	}
+	headers["snap-integrity"] = []any{map[string]any{
+		"type": "dm-verity", "version": fmt.Sprint(opts.Format), "hash-algorithm": opts.Hash,
+		"data-block-size": fmt.Sprint(opts.DataBlockSize), "hash-block-size": fmt.Sprint(opts.HashBlockSize),
+		"digest": digest, "salt": sb.EncodedSalt(),
+	}}
+	return pathTree, nil
+}
+
+func publishVerityTree(tree, path string, rev *asserts.SnapRevision) error {
+	// Repacked snaps need not have a canonical name on disk.
+	container, err := snapfile.Open(path)
+	if err != nil {
+		return err
+	}
+	defer snap.MockSanitizePlugsSlots(func(*snap.Info) {})()
+	info, err := snap.ReadInfoFromSnapFile(container, nil)
+	if err != nil {
+		return err
+	}
+	params, err := integrity.NewIntegrityDataParamsFromRevision(rev)
+	if err != nil {
+		return err
+	}
+	name := fmt.Sprintf("%s_%d.snap", info.SnapName(), rev.SnapRevision())
+	dest, err := params.IntegrityFile(filepath.Join(filepath.Dir(tree), name))
+	if err != nil {
+		return err
+	}
+	return os.Rename(tree, dest)
 }
 
 func NewSnapResourceRevision(targetDir string, compPath string, headers map[string]any) (string, error) {

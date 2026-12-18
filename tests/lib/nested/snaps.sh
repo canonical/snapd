@@ -45,6 +45,18 @@ nested_refresh_to_new_core() {
     fi
 }
 
+nested_sign_snap() {
+    local name="$1" path="$2" id="$3" declaration="${4:-}"
+    local -a args=(--noack)
+    if [[ " $NESTED_FAKESTORE_DM_VERITY_SNAPS " == *" $name "* ]]; then
+        args+=(--dm-verity)
+    fi
+    if [ -n "$declaration" ]; then
+        args+=(--extra-decl-json "$declaration")
+    fi
+    "$TESTSTOOLS"/store-state make-snap-installable "${args[@]}" "$NESTED_FAKESTORE_BLOB_DIR" "$path" "$id"
+}
+
 nested_prepare_snapd() {
     if [ "$NESTED_BUILD_SNAPD_FROM_CURRENT" = "true" ]; then
         echo "Repacking snapd snap"
@@ -56,7 +68,7 @@ nested_prepare_snapd() {
             fi
             # sign the snapd snap with fakestore if requested
             if [ "$NESTED_SIGN_SNAPS_FAKESTORE" = "true" ]; then
-                "$TESTSTOOLS"/store-state make-snap-installable --noack "$NESTED_FAKESTORE_BLOB_DIR" "$(nested_get_extra_snaps_path)/core-from-snapd-deb.snap" "99T7MUlRhtI3U0QFgl5mXXESAiSwt776"
+                nested_sign_snap core "$(nested_get_extra_snaps_path)/core-from-snapd-deb.snap" "99T7MUlRhtI3U0QFgl5mXXESAiSwt776"
             fi
         else
             for f in "${NESTED_ASSETS_DIR}"/snapd_*.snap; do
@@ -75,7 +87,7 @@ nested_prepare_snapd() {
             fi
             # sign the snapd snap with fakestore if requested
             if [ "$NESTED_SIGN_SNAPS_FAKESTORE" = "true" ]; then
-                "$TESTSTOOLS"/store-state make-snap-installable --noack "$NESTED_FAKESTORE_BLOB_DIR" "$(nested_get_extra_snaps_path)/${snap_name}" "PMrrV4ml8uWuEUDBT8dSGnKUYbevVhc4"
+                nested_sign_snap snapd "$(nested_get_extra_snaps_path)/${snap_name}" "PMrrV4ml8uWuEUDBT8dSGnKUYbevVhc4"
             fi
         fi
     fi
@@ -123,16 +135,8 @@ nested_prepare_kernel() {
 
         # sign the pc-kernel snap with fakestore if requested
         if [ "$NESTED_SIGN_SNAPS_FAKESTORE" = "true" ]; then
-            local extra_decl_args=""
-            local kernel_decl="$NESTED_FAKESTORE_SNAP_DECL_PC_KERNEL"
-            if [ -z "$kernel_decl" ] ; then
-                kernel_decl="$TESTSLIB/assertions/pc-kernel-snap-decl-extras.json"
-            fi
-            if [ -n "$kernel_decl" ]; then
-                extra_decl_args="--extra-decl-json $kernel_decl"
-            fi
-            # shellcheck disable=SC2086
-            "$TESTSTOOLS"/store-state make-snap-installable --noack $extra_decl_args "$NESTED_FAKESTORE_BLOB_DIR" "$(nested_get_extra_snaps_path)/$output_name" "$snap_id"
+            local kernel_decl="${NESTED_FAKESTORE_SNAP_DECL_PC_KERNEL:-$TESTSLIB/assertions/pc-kernel-snap-decl-extras.json}"
+            nested_sign_snap pc-kernel "$(nested_get_extra_snaps_path)/$output_name" "$snap_id" "$kernel_decl"
         fi
     fi
 }
@@ -158,7 +162,7 @@ nested_sign_gadget_snap() {
     local snap_id="${2-UqFziVZDHLSyO3TqSWgNBoAdHbLI4dAH}"
 
     if [ "$NESTED_SIGN_SNAPS_FAKESTORE" = "true" ]; then
-        "$TESTSTOOLS"/store-state make-snap-installable --noack --extra-decl-json "$NESTED_FAKESTORE_SNAP_DECL_PC_GADGET" "$NESTED_FAKESTORE_BLOB_DIR" "$gadget_snap" "$snap_id"
+        nested_sign_snap pc "$gadget_snap" "$snap_id" "$NESTED_FAKESTORE_SNAP_DECL_PC_GADGET"
     fi
 }
 
@@ -277,7 +281,7 @@ nested_sign_base_snap() {
     local base_snap="$1"
     local snap_id="$2"
     if [ "$NESTED_SIGN_SNAPS_FAKESTORE" = "true" ]; then
-        "$TESTSTOOLS"/store-state make-snap-installable --noack "$NESTED_FAKESTORE_BLOB_DIR" "$base_snap" "$snap_id"
+        nested_sign_snap "core$(nested_get_version)" "$base_snap" "$snap_id"
     fi
 }
 
@@ -328,4 +332,3 @@ nested_get_core_revision_for_channel() {
 nested_get_core_revision_installed() {
     remote.exec "snap info core" | awk "/installed: / {print(\$3)}" | sed -e 's/(\(.*\))/\1/'
 }
-

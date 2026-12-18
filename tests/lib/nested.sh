@@ -15,6 +15,8 @@
 : "${NESTED_CUSTOM_AUTO_IMPORT_ASSERTION:=}"
 : "${NESTED_FAKESTORE_BLOB_DIR:=${NESTED_WORK_DIR}/fakestore/blobs}"
 : "${NESTED_SIGN_SNAPS_FAKESTORE:=false}"
+# Space-separated names of essential snaps to sign with dm-verity data.
+: "${NESTED_FAKESTORE_DM_VERITY_SNAPS:=}"
 : "${NESTED_REPACK_FOR_FAKESTORE:=false}"
 : "${NESTED_FAKESTORE_SNAP_DECL_PC_GADGET:=}"
 : "${NESTED_FAKESTORE_SNAP_DECL_PC_KERNEL:=}"

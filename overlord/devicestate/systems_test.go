@@ -293,6 +293,10 @@ func (s *createSystemSuite) TestCreateSystemFromAssertedSnaps(c *C) {
 	infos["other-required"] = s.makeSnap(c, "other-required", snap.R(6))
 	infos["other-core18"] = s.makeSnap(c, "other-core18", snap.R(7))
 	infos["core18"] = s.makeSnap(c, "core18", snap.R(8))
+	// A new recovery system needs the hash tree beside the asserted base.
+	baseTree := filepath.Join(filepath.Dir(infos["core20"].MountFile()), "core20_3_abcd.dmverity")
+	c.Assert(os.WriteFile(baseTree, []byte("hash tree"), 0644), IsNil)
+	c.Assert(os.WriteFile(baseTree+".partial", nil, 0644), IsNil)
 
 	model := s.makeModelAssertionInState(c, "my-brand", "pc", map[string]any{
 		"architecture": "amd64",
@@ -365,6 +369,7 @@ func (s *createSystemSuite) TestCreateSystemFromAssertedSnaps(c *C) {
 		filepath.Join(boot.InitramfsUbuntuSeedDir, "snaps/snapd_4.snap"),
 		filepath.Join(boot.InitramfsUbuntuSeedDir, "snaps/pc-kernel_1.snap"),
 		filepath.Join(boot.InitramfsUbuntuSeedDir, "snaps/core20_3.snap"),
+		filepath.Join(boot.InitramfsUbuntuSeedDir, "snaps/core20_3_abcd.dmverity"),
 		filepath.Join(boot.InitramfsUbuntuSeedDir, "snaps/pc_2.snap"),
 		filepath.Join(boot.InitramfsUbuntuSeedDir, "snaps/other-present_5.snap"),
 		filepath.Join(boot.InitramfsUbuntuSeedDir, "snaps/other-required_6.snap"),
@@ -372,6 +377,7 @@ func (s *createSystemSuite) TestCreateSystemFromAssertedSnaps(c *C) {
 		filepath.Join(boot.InitramfsUbuntuSeedDir, "snaps/core18_8.snap"),
 	})
 	c.Check(dir, Equals, expectedDir)
+	c.Check(filepath.Join(boot.InitramfsUbuntuSeedDir, "snaps/core20_3_abcd.dmverity"), testutil.FileEquals, "hash tree")
 	// naive check for files being present
 	for _, info := range infos {
 		c.Check(filepath.Join(boot.InitramfsUbuntuSeedDir, "snaps", filepath.Base(info.MountFile())),
