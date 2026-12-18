@@ -117,6 +117,21 @@ func (s *DesktopLegacyInterfaceSuite) TestChromiumStatusNotifierAppArmor(c *C) {
 	c.Check(snippet, testutil.Contains, `path=/{StatusNotifierItem{,/[0-9]*},StatusNotifierItem/menu,org/chromium/StatusNotifierItem/[0-9]*,org/chromium/DbusMenu{,/[0-9]*},org/ayatana/NotificationItem/**}`)
 }
 
+func (s *DesktopLegacyInterfaceSuite) TestAtspiEventObjectAppPaths(c *C) {
+	// GTK 4 registers its own accessible objects under the application's object
+	// path (<app path>/a11y/<uuid>) instead of the ATK bridge numbering, so the
+	// state change signals need a rule that covers those paths too.
+	appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
+	c.Assert(err, IsNil)
+	spec := apparmor.NewSpecification(appSet)
+	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.coreSlot), IsNil)
+	snippet := spec.SnippetForTag("snap.consumer.app")
+
+	// Tie each path line to its interface, ignoring indentation.
+	c.Check(snippet, Matches, `(?s).*path="/\*\*/a11y/\[0-9a-f\]\*"\s+interface="org\.a11y\.atspi\.Event\.Object"\s+member="\{Announcement,BoundsChanged,ChildrenChanged,PropertyChange,SelectionChanged,StateChanged,TextCaretMoved,TextChanged,TextSelectionChanged\}".*`)
+	c.Check(snippet, Matches, `(?s).*path="/\*\*/a11y/\[0-9a-f\]\*"\s+interface="org\.a11y\.atspi\.Event\.Window"\s+member="\{Activate,Deactivate\}".*`)
+}
+
 func (s *DesktopLegacyInterfaceSuite) TestStaticInfo(c *C) {
 	si := interfaces.StaticInfoOf(s.iface)
 	c.Assert(si.ImplicitOnCore, Equals, false)
