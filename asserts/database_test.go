@@ -226,7 +226,7 @@ func (chks *checkSuite) SetUpTest(c *C) {
 	var err error
 
 	topDir := filepath.Join(c.MkDir(), "asserts-db")
-	chks.bs, err = asserts.OpenFSBackstore(topDir)
+	chks.bs, err = asserts.OpenFSBackstore(topDir, nil)
 	c.Assert(err, IsNil)
 
 	headers := map[string]any{
@@ -464,7 +464,7 @@ func (safs *signAddFindSuite) SetUpTest(c *C) {
 	safs.signingKeyID = pk.PublicKey().ID()
 
 	topDir := filepath.Join(c.MkDir(), "asserts-db")
-	bs, err := asserts.OpenFSBackstore(topDir)
+	bs, err := asserts.OpenFSBackstore(topDir, nil)
 	c.Assert(err, IsNil)
 
 	headers := map[string]any{
