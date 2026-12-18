@@ -827,7 +827,12 @@ func addSecondaryArches(secFilter *seccomp.ScmpFilter) error {
 	return nil
 }
 
-func preprocess(content []byte) (unrestricted, complain bool) {
+// complainLoggingUnavailableMarker is written by snapd into a @complain
+// profile when the kernel the profile is generated for does not support the
+// seccomp log action.
+const complainLoggingUnavailableMarker = "# complain mode logging unavailable"
+
+func preprocess(content []byte) (unrestricted, complain, loggingUnavailable bool) {
 	scanner := bufio.NewScanner(bytes.NewBuffer(content))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -836,9 +841,11 @@ func preprocess(content []byte) (unrestricted, complain bool) {
 			unrestricted = true
 		case "@complain":
 			complain = true
+		case complainLoggingUnavailableMarker:
+			loggingUnavailable = true
 		}
 	}
-	return unrestricted, complain
+	return unrestricted, complain, loggingUnavailable
 }
 
 // With golang-seccomp <= 0.9.0, seccomp.ActLog is not available so guess
@@ -970,12 +977,18 @@ func compile(content []byte, out string) error {
 	var err error
 	var secFilterAllow, secFilterDeny *seccomp.ScmpFilter
 
-	unrestricted, complain := preprocess(content)
+	unrestricted, complain, loggingUnavailable := preprocess(content)
 	switch {
 	case unrestricted:
 		return writeUnrestrictedFilter(out)
 	case complain:
 		var complainAct seccomp.ScmpAction = complainAction()
+		if loggingUnavailable {
+			// the profile is generated for a kernel without the
+			// log action; such a kernel treats SECCOMP_RET_LOG as a
+			// kill action, so the filter must not use it
+			complainAct = seccomp.ActAllow
+		}
 
 		secFilterAllow, err = seccomp.NewFilter(complainAct)
 		if err != nil {

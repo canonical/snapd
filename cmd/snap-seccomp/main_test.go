@@ -586,6 +586,56 @@ func (s *snapSeccompSuite) TestCompile(c *C) {
 	}
 }
 
+// TestComplainLoggingUnavailable checks that a @complain profile marked as
+// generated for a kernel without the log action is compiled without
+// SECCOMP_RET_LOG. Such a kernel treats that action as a kill action.
+func (s *snapSeccompSuite) TestComplainLoggingUnavailable(c *C) {
+	const (
+		retLog   = 0x7ffc0000
+		retAllow = 0x7fff0000
+	)
+	// returnValues returns the return values of all RET instructions of the
+	// allow filter of the compiled profile
+	returnValues := func(content string) []uint32 {
+		bpfPath := filepath.Join(c.MkDir(), "bpf")
+		c.Assert(main.Compile([]byte(content), bpfPath), IsNil)
+		data, err := os.ReadFile(bpfPath)
+		c.Assert(err, IsNil)
+		// the header is 128 bytes; it holds the length of the allow filter
+		// at offset 8 and of the deny filter at offset 12
+		lenAllow := int(arch.Endian().Uint32(data[8:12]))
+		lenDeny := int(arch.Endian().Uint32(data[12:16]))
+		c.Assert(lenAllow >= 8 && lenAllow%8 == 0, Equals, true, Commentf("bad allow filter length %d", lenAllow))
+		c.Assert(len(data) == 128+lenAllow+lenDeny, Equals, true, Commentf("file size %d does not match the header", len(data)))
+		var rets []uint32
+		for i := 0; i < lenAllow; i += 8 {
+			code := arch.Endian().Uint16(data[128+i : 128+i+2])
+			if code&7 == 6 { // BPF_RET
+				rets = append(rets, arch.Endian().Uint32(data[128+i+4:128+i+8]))
+			}
+		}
+		return rets
+	}
+	has := func(vals []uint32, v uint32) bool {
+		for _, x := range vals {
+			if x == v {
+				return true
+			}
+		}
+		return false
+	}
+
+	// without the marker the log action is used, unless the bindings or
+	// libseccomp cannot produce it and compile falls back to allow
+	vals := returnValues("@complain\nwrite\n")
+	c.Assert(has(vals, retLog), Equals, main.ActLogUsable(), Commentf("vals=%#x", vals))
+
+	// with the marker the filter must not contain the log action
+	vals = returnValues("@complain\n# complain mode logging unavailable\nwrite\n")
+	c.Assert(has(vals, retLog), Equals, false, Commentf("allow filter contains SECCOMP_RET_LOG: %v", vals))
+	c.Assert(has(vals, retAllow), Equals, true, Commentf("allow filter has no SECCOMP_RET_ALLOW: %v", vals))
+}
+
 // TestCompileSocket runs in a separate tests so that only this part
 // can be skipped when "socketcall()" is used instead of "socket()".
 //
