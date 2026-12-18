@@ -43,6 +43,21 @@ type Finder interface {
 	FindMany(assertionType *asserts.AssertionType, headers map[string]string) ([]asserts.Assertion, error)
 }
 
+// FindSnapRevisionByID locates a candidate when only its snap ID and revision
+// number are known. These are not the assertion primary key (digest and provenance).
+func FindSnapRevisionByID(db Finder, snapID string, rev snap.Revision) (*asserts.SnapRevision, error) {
+	found, err := db.FindMany(asserts.SnapRevisionType, map[string]string{
+		"snap-id": snapID, "snap-revision": strconv.Itoa(rev.N),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(found) != 1 {
+		return nil, fmt.Errorf("internal error: multiple snap-revision assertions found that match (snap-id=%s, snap-revision=%s)", snapID, rev)
+	}
+	return found[0].(*asserts.SnapRevision), nil
+}
+
 func findSnapDeclaration(snapID, name string, db Finder) (*asserts.SnapDeclaration, error) {
 	a, err := db.Find(asserts.SnapDeclarationType, map[string]string{
 		"series":  release.Series,
