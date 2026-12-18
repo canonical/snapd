@@ -260,6 +260,24 @@ func (s *baseDeclSuite) TestAutoConnectPlugSlot(c *C) {
 	}
 }
 
+func (s *baseDeclSuite) TestEtherCATEtherlabPolicy(c *C) {
+	c.Assert(s.installPlugCand(c, "ethercat-etherlab", snap.TypeApp, "").Check(), IsNil)
+	c.Assert(s.installSlotCand(c, "ethercat-etherlab", snap.TypeOS, "").Check(), IsNil)
+	c.Assert(s.installSlotCand(c, "ethercat-etherlab", snap.TypeApp, "").Check(), NotNil)
+	c.Assert(s.installSlotCand(c, "ethercat-etherlab", snap.TypeGadget, "").Check(), NotNil)
+
+	const coreYaml = `name: core
+type: os
+version: 0
+slots:
+ ethercat-etherlab:
+`
+	cand := s.connectCand(c, "ethercat-etherlab", coreYaml, "")
+	c.Assert(cand.Check(), IsNil)
+	_, err := cand.CheckAutoConnect()
+	c.Assert(err, ErrorMatches, `auto-connection denied by slot rule of interface "ethercat-etherlab"`)
+}
+
 func (s *baseDeclSuite) TestInterimAutoConnectionHome(c *C) {
 	restore := release.MockOnClassic(true)
 	defer restore()

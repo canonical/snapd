@@ -1,0 +1,15 @@
+name: test-snapd-sh
+version: 1.0
+summary: Test EtherLab EtherCAT master device access
+confinement: strict
+
+plugs:
+    ethercat-master:
+        interface: ethercat-etherlab
+
+apps:
+    with-ethercat-plug:
+        command: bin/sh
+        plugs: [ethercat-master]
+    without-ethercat-plug:
+        command: bin/sh
