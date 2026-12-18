@@ -179,6 +179,11 @@ const fwupdPermanentSlotAppArmor = `
   # Required by plugin linux-fwattr
   /sys/devices/**/firmware-attributes/** rw,
 
+  # Required by plugin modem-manager
+  /sys/devices/**/mhi*/trigger_edl w,
+  /sys/devices/**/power/autosuspend_delay_ms w,
+  /sys/module/firmware_class/parameters/path rw,
+
   # Needed for reboot notification, both reboot-required and reboot-required.pkgs.
   # As well as temporary files for atomic write.
   /run/reboot-required* rw,
