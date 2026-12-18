@@ -197,6 +197,9 @@ const fwupdPermanentSlotAppArmor = `
   # Required by plugin thelio-io
   /sys/devices/**/bootloader w,
 
+  # Required by plugins elantp, ilitek-its, fastboot (driver rebind)
+  /sys/bus/{i2c,pci,usb}/drivers/*/{bind,unbind} w,
+
   # Needed for reboot notification, both reboot-required and reboot-required.pkgs.
   # As well as temporary files for atomic write.
   /run/reboot-required* rw,

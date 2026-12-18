@@ -173,6 +173,7 @@ func (s *FwupdInterfaceSuite) TestUsedSecuritySystems(c *C) {
 	c.Check(apparmorSpec.SnippetForTag("snap.uefi-fw-tools.app2"), testutil.Contains, `/dev/sg[0-9]* rw,`)
 	c.Check(apparmorSpec.SnippetForTag("snap.uefi-fw-tools.app2"), testutil.Contains, `/dev/video[0-9]* rw,`)
 	c.Check(apparmorSpec.SnippetForTag("snap.uefi-fw-tools.app2"), testutil.Contains, `/sys/devices/**/bootloader w,`)
+	c.Check(apparmorSpec.SnippetForTag("snap.uefi-fw-tools.app2"), testutil.Contains, `/sys/bus/{i2c,pci,usb}/drivers/*/{bind,unbind} w,`)
 
 	dbusSpec := dbus.NewSpecification(s.appSlot.AppSet())
 	err = dbusSpec.AddPermanentSlot(s.iface, s.appSlotInfo)
