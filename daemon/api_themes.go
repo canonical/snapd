@@ -127,7 +127,25 @@ func themePackageCandidates(prefix, themeName string) []naming.InstanceName {
 	return packages
 }
 
-func collectThemeStatusForPrefix(ctx context.Context, theStore snapstate.StoreService, user *auth.UserState, prefix string, themes, installed []string, status map[string]themeStatus, candidateSnaps map[naming.InstanceName]bool) error {
+// installedSnapNames returns the instance names of the snaps that are present
+// in the state, so that theme handling does not offer to install a snap that is
+// already installed.
+func installedSnapNames(st *state.State) (map[naming.InstanceName]bool, error) {
+	st.Lock()
+	defer st.Unlock()
+
+	all, err := snapstate.All(st)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[naming.InstanceName]bool, len(all))
+	for name := range all {
+		names[name] = true
+	}
+	return names, nil
+}
+
+func collectThemeStatusForPrefix(ctx context.Context, theStore snapstate.StoreService, user *auth.UserState, prefix string, themes, installed []string, installedSnaps map[naming.InstanceName]bool, status map[string]themeStatus, candidateSnaps map[naming.InstanceName]bool) error {
 	for _, theme := range themes {
 		// Skip duplicates
 		if _, ok := status[theme]; ok {
@@ -139,6 +157,14 @@ func collectThemeStatusForPrefix(ctx context.Context, theStore snapstate.StoreSe
 		}
 		status[theme] = themeUnavailable
 		for _, name := range themePackageCandidates(prefix, theme) {
+			// An already installed snap cannot provide this theme: there is
+			// nothing that could be installed to get it, and offering the
+			// install would only fail. This matters when the requested theme
+			// name is a longer variant of what the installed snap provides,
+			// for example "Orchis-2026" against the gtk-theme-orchis snap.
+			if installedSnaps[name] {
+				continue
+			}
 			var ch *channel.Channel
 			var err error
 			if _, ch, err = theStore.SnapExists(ctx, store.SnapSpec{Name: name.String()}, user); err == store.ErrSnapNotFound {
@@ -165,18 +191,23 @@ func themeStatusAndCandidateSnaps(ctx context.Context, d *Daemon, user *auth.Use
 		return themeStatusResponse{}, nil, err
 	}
 
+	installedSnaps, err := installedSnapNames(d.overlord.State())
+	if err != nil {
+		return themeStatusResponse{}, nil, err
+	}
+
 	theStore := storeFrom(d)
 	status.GtkThemes = make(map[string]themeStatus, len(gtkThemes))
 	status.IconThemes = make(map[string]themeStatus, len(iconThemes))
 	status.SoundThemes = make(map[string]themeStatus, len(soundThemes))
 	candidateSnaps = make(map[naming.InstanceName]bool)
-	if err = collectThemeStatusForPrefix(ctx, theStore, user, "gtk-theme-", gtkThemes, installedGtk, status.GtkThemes, candidateSnaps); err != nil {
+	if err = collectThemeStatusForPrefix(ctx, theStore, user, "gtk-theme-", gtkThemes, installedGtk, installedSnaps, status.GtkThemes, candidateSnaps); err != nil {
 		return themeStatusResponse{}, nil, err
 	}
-	if err = collectThemeStatusForPrefix(ctx, theStore, user, "icon-theme-", iconThemes, installedIcon, status.IconThemes, candidateSnaps); err != nil {
+	if err = collectThemeStatusForPrefix(ctx, theStore, user, "icon-theme-", iconThemes, installedIcon, installedSnaps, status.IconThemes, candidateSnaps); err != nil {
 		return themeStatusResponse{}, nil, err
 	}
-	if err = collectThemeStatusForPrefix(ctx, theStore, user, "sound-theme-", soundThemes, installedSound, status.SoundThemes, candidateSnaps); err != nil {
+	if err = collectThemeStatusForPrefix(ctx, theStore, user, "sound-theme-", soundThemes, installedSound, installedSnaps, status.SoundThemes, candidateSnaps); err != nil {
 		return themeStatusResponse{}, nil, err
 	}
 

@@ -182,7 +182,7 @@ func (s *themesSuite) TestThemeStatusForPrefix(c *C) {
 	status := make(map[string]daemon.ThemeStatus)
 	toInstall := make(map[naming.InstanceName]bool)
 
-	err := daemon.CollectThemeStatusForPrefix(ctx, s, nil, "gtk-theme-", []string{"Installed", "Installed", "Available", "Unavailable"}, []string{"Installed"}, status, toInstall)
+	err := daemon.CollectThemeStatusForPrefix(ctx, s, nil, "gtk-theme-", []string{"Installed", "Installed", "Available", "Unavailable"}, []string{"Installed"}, nil, status, toInstall)
 	c.Check(err, IsNil)
 	c.Check(status, DeepEquals, map[string]daemon.ThemeStatus{
 		"Installed":   daemon.ThemeInstalled,
@@ -209,7 +209,7 @@ func (s *themesSuite) TestThemeStatusForPrefixStripsSuffixes(c *C) {
 	status := make(map[string]daemon.ThemeStatus)
 	toInstall := make(map[naming.InstanceName]bool)
 
-	err := daemon.CollectThemeStatusForPrefix(ctx, s, nil, "gtk-theme-", []string{"Yaru-dark"}, nil, status, toInstall)
+	err := daemon.CollectThemeStatusForPrefix(ctx, s, nil, "gtk-theme-", []string{"Yaru-dark"}, nil, nil, status, toInstall)
 	c.Check(err, IsNil)
 	c.Check(status, DeepEquals, map[string]daemon.ThemeStatus{
 		"Yaru-dark": daemon.ThemeAvailable,
@@ -234,7 +234,7 @@ func (s *themesSuite) TestThemeStatusForPrefixIgnoresUnstable(c *C) {
 	status := make(map[string]daemon.ThemeStatus)
 	toInstall := make(map[naming.InstanceName]bool)
 
-	err := daemon.CollectThemeStatusForPrefix(ctx, s, nil, "gtk-theme-", []string{"Yaru"}, nil, status, toInstall)
+	err := daemon.CollectThemeStatusForPrefix(ctx, s, nil, "gtk-theme-", []string{"Yaru"}, nil, nil, status, toInstall)
 	c.Check(err, IsNil)
 	c.Check(status, DeepEquals, map[string]daemon.ThemeStatus{
 		"Yaru": daemon.ThemeUnavailable,
@@ -251,12 +251,82 @@ func (s *themesSuite) TestThemeStatusForPrefixReturnsErrors(c *C) {
 	status := make(map[string]daemon.ThemeStatus)
 	toInstall := make(map[naming.InstanceName]bool)
 
-	err := daemon.CollectThemeStatusForPrefix(ctx, s, nil, "gtk-theme-", []string{"Theme"}, nil, status, toInstall)
+	err := daemon.CollectThemeStatusForPrefix(ctx, s, nil, "gtk-theme-", []string{"Theme"}, nil, nil, status, toInstall)
 	c.Check(err, Equals, s.err)
 	c.Check(status, DeepEquals, map[string]daemon.ThemeStatus{
 		"Theme": daemon.ThemeUnavailable,
 	})
 	c.Check(toInstall, HasLen, 0)
+}
+
+func (s *themesSuite) TestThemeStatusForPrefixSkipsInstalledCandidateSnap(c *C) {
+	s.daemon(c)
+
+	// The gtk-theme-orchis snap is installed and provides the "Orchis" theme.
+	// A request for "Orchis-2026" must not fall back to offering that same
+	// snap as an install candidate: the desktop would offer an install that
+	// can only fail with "already installed" (LP: #2191009).
+	s.available = map[string]*snap.Info{
+		"gtk-theme-orchis": {
+			SuggestedName: "gtk-theme-orchis",
+			SideInfo: snap.SideInfo{
+				Channel: "stable",
+			},
+		},
+	}
+
+	ctx := context.Background()
+	status := make(map[string]daemon.ThemeStatus)
+	toInstall := make(map[naming.InstanceName]bool)
+	installedSnaps := map[naming.InstanceName]bool{"gtk-theme-orchis": true}
+
+	err := daemon.CollectThemeStatusForPrefix(ctx, s, nil, "gtk-theme-",
+		[]string{"Orchis", "Orchis-2026"}, []string{"Orchis"}, installedSnaps, status, toInstall)
+	c.Check(err, IsNil)
+	c.Check(status, DeepEquals, map[string]daemon.ThemeStatus{
+		"Orchis":      daemon.ThemeInstalled,
+		"Orchis-2026": daemon.ThemeUnavailable,
+	})
+	c.Check(toInstall, HasLen, 0)
+}
+
+func (s *themesSuite) TestThemeStatusForPrefixInstalledCandidateIsLongerName(c *C) {
+	s.daemon(c)
+
+	// The same situation the other way around: the installed snap is the one
+	// with the longer name and provides "Orchis-2026". A request for the
+	// shorter "Orchis" must still report available, because gtk-theme-orchis
+	// is in the store and is not installed, so the fix cannot simply refuse
+	// to match on suffixes.
+	s.available = map[string]*snap.Info{
+		"gtk-theme-orchis": {
+			SuggestedName: "gtk-theme-orchis",
+			SideInfo: snap.SideInfo{
+				Channel: "stable",
+			},
+		},
+		"gtk-theme-orchis-2026": {
+			SuggestedName: "gtk-theme-orchis-2026",
+			SideInfo: snap.SideInfo{
+				Channel: "stable",
+			},
+		},
+	}
+
+	ctx := context.Background()
+	status := make(map[string]daemon.ThemeStatus)
+	toInstall := make(map[naming.InstanceName]bool)
+	installedSnaps := map[naming.InstanceName]bool{"gtk-theme-orchis-2026": true}
+
+	err := daemon.CollectThemeStatusForPrefix(ctx, s, nil, "gtk-theme-",
+		[]string{"Orchis", "Orchis-2026"}, []string{"Orchis-2026"}, installedSnaps, status, toInstall)
+	c.Check(err, IsNil)
+	c.Check(status, DeepEquals, map[string]daemon.ThemeStatus{
+		"Orchis":      daemon.ThemeAvailable,
+		"Orchis-2026": daemon.ThemeInstalled,
+	})
+	c.Check(toInstall, HasLen, 1)
+	c.Check(toInstall["gtk-theme-orchis"], NotNil)
 }
 
 func (s *themesSuite) TestThemeStatusAndCandidateSnaps(c *C) {
