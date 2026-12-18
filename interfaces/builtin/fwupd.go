@@ -176,6 +176,9 @@ const fwupdPermanentSlotAppArmor = `
   /sys/devices/**/cvs_ctrl_data_fwupd r,
   /sys/devices/**/cvs_ctrl_data_pre rw,
 
+  # Required by plugin intel-gsc
+  /sys/devices/**/power/control w,
+
   # Required by plugin linux-fwattr
   /sys/devices/**/firmware-attributes/** rw,
 
