@@ -88,6 +88,8 @@ runs:
       with:
         name: ${{ steps.set_artifact_name.outputs.artifact_name }}
         path: "*.snap"
+        # A re-run uploads this name again. Downloaders use the same name.
+        overwrite: true
 
     - name: Check built artifact
       if: ${{ env.SKIP_SPREAD_LABEL != 'true' }}

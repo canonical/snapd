@@ -1,0 +1,347 @@
+name: Latest secboot CI
+# The prepare job's commit subject is one of these two strings. The streak
+# report requires the schedule title exactly, so do not pass the raw message
+# through: it carries a trailing newline.
+#
+# A streak is scheduled days with the same final result, not attempts.
+# One push is one day. Re-runs update that same run, and only its latest
+# conclusion counts. A success counts immediately. A failure counts when
+# it will not be re-run, or when the attempt limit is reached; a failure
+# that is still going to be re-run is not a result yet. Four days in a row,
+# all success or all failure, is the Mattermost post. Cancelled, a manual
+# run, or the other result resets the count. LATEST_SECBOOT_NOTIFY and the
+# other settings are described in latest-secboot.yaml. The rules are in
+# latest-secboot-report.py.
+run-name: ${{ startsWith(github.event.head_commit.message, 'Latest secboot CI (schedule)') && 'Latest secboot CI (schedule)' || 'Latest secboot CI (manual)' }}
+
+# Started by a push to ci/latest-secboot/current. That commit already contains
+# the go.mod for this secboot version, so the reusable workflows check out
+# github.sha with no ref input. The branch is not deleted: the next publish
+# replaces its tip, and a re-run checks out this run's recorded SHA.
+on:
+  push:
+    branches: [ci/latest-secboot/current]
+
+# actions stays read: listing runs and artifacts does not need write, and
+# spread cannot raise a workflow token. pull-requests: read is required so
+# spread-tests.yaml can read PR metadata; the spread job narrows its own
+# token back to read.
+permissions:
+  contents: read
+  packages: read
+  pull-requests: read
+  actions: read
+
+jobs:
+  go-channels:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      go-channels: ${{ steps.resolve-go-channels.outputs.go-channels }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          # Read-only. Do not leave the workflow token in git config.
+          persist-credentials: false
+
+      - name: Resolve Go snap channels
+        id: resolve-go-channels
+        uses: $/.github/actions/resolve-go-channels
+        with:
+          include-snapd-build-go-channel: true
+          include-snapd-build-fips-go-channel: true
+          include-latest-go-channel: false
+
+      - name: Check go channels
+        run: |
+          echo "Resolved Go channels: ${{ steps.resolve-go-channels.outputs.go-channels }}"
+          if [ $(jq 'length' <<<'${{ steps.resolve-go-channels.outputs.go-channels }}') -eq 0 ]; then
+            echo "::error::no Go channels resolved"
+            exit 1
+          fi
+
+  cache-build-deps:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v6
+      with:
+        # Read-only. Do not leave the workflow token in git config.
+        persist-credentials: false
+
+    - name: Download Debian dependencies
+      run: |
+          sudo apt clean
+          sudo apt update
+          ln -s packaging/ubuntu-16.04 debian
+          sudo apt build-dep -d -y ${{ github.workspace }}
+          sudo apt install -y texinfo autopoint
+
+    - name: Copy dependencies
+      run: |
+        sudo tar cvf cached-apt.tar /var/cache/apt
+
+    - name: upload Debian dependencies
+      uses: actions/upload-artifact@v7
+      with:
+        name: debian-dependencies
+        path: ./cached-apt.tar
+
+  package-builds:
+    uses: $/.github/workflows/package-builds.yaml
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+    with:
+      # Arch is package-arch below. A failed-job re-run of Arch must not
+      # repeat the nested tests, which do not install that package.
+      include-arch: false
+
+  package-arch:
+    name: Package arch-linux-64
+    needs: [package-builds]
+    # A failed Ubuntu deb must not skip Arch. Arch still does not gate the
+    # nested jobs, so re-running this job leaves those jobs alone.
+    if: always() && !cancelled() && needs.package-builds.result != 'cancelled'
+    uses: $/.github/workflows/arch-builds.yaml
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+    with:
+      runs-on: '["ubuntu-latest"]'
+
+  snap-builds:
+    uses: $/.github/workflows/snap-builds.yaml
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+    with:
+      runs-on: ${{ matrix.runs-on }}
+      toolchain: default
+      variant: ${{ matrix.variant }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runs-on:
+          - '["ubuntu-26.04"]'
+          - ${{ github.event.repository.private && '["self-hosted", "Linux", "resolute", "ARM64", "large"]' || '["ubuntu-26.04-arm"]' }}
+        variant:
+          - pristine
+          - test
+        exclude:
+          - runs-on: ${{ github.event.repository.private && '["self-hosted", "Linux", "resolute", "ARM64", "large"]' || '["ubuntu-26.04-arm"]' }}
+            variant: pristine
+
+  # FIPS snaps are not installed by the nested jobs. Keeping them out of
+  # snap-builds means a failed-job re-run does not repeat those jobs.
+  snap-builds-fips:
+    uses: $/.github/workflows/snap-builds.yaml
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+    with:
+      runs-on: '["ubuntu-26.04"]'
+      toolchain: FIPS
+      variant: ${{ matrix.variant }}
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - pristine
+          - test
+
+  unit-tests:
+    uses: $/.github/workflows/unit-tests.yaml
+    needs:
+      - go-channels
+      - cache-build-deps
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+    name: "unit-tests (Go ${{ matrix.gochannel }} ${{ matrix.variant.label }})"
+    with:
+      # On resolute, a kernel bug will periodically cause a lockup
+      # in systemd unit test package.
+      # Until a fix is released, use jammy runners
+      # https://bugs.launchpad.net/ubuntu/+source/linux/+bug/2170572
+      runs-on: ubuntu-22.04
+      gochannel: ${{ matrix.gochannel }}
+      skip-coverage: false
+      go-build-tags: ${{ matrix.variant.go-build-tags }}
+      code: 'go'
+    strategy:
+      fail-fast: false
+      matrix:
+        gochannel: ${{ fromJson(needs.go-channels.outputs.go-channels) }}
+        variant:
+          - { go-build-tags: "", label: secboot }
+          - { go-build-tags: nosecboot, label: nosecboot }
+
+  # Nested jobs install the Ubuntu debs and the default test snaps. Arch and
+  # FIPS builds are separate jobs, so a failure there does not skip or re-run
+  # these jobs.
+  required-build-artifacts:
+    needs: [package-builds, snap-builds]
+    if: always() && !cancelled() && needs.package-builds.result != 'cancelled' && needs.snap-builds.result != 'cancelled'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Require the Ubuntu debs and default test snaps
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGES: ${{ needs.package-builds.result }}
+          SNAPS: ${{ needs.snap-builds.result }}
+        run: |
+          set -euo pipefail
+          if [ "$PACKAGES" = "success" ] && [ "$SNAPS" = "success" ]; then
+            echo "package and snap builds succeeded"
+            exit 0
+          fi
+          names="$(gh api --paginate \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" \
+            --jq '.artifacts[].name')"
+          missing=0
+          for artifact in \
+            package-ubuntu-26.04-64 \
+            package-ubuntu-24.04-64 \
+            package-ubuntu-24.04-arm-64 \
+            snap-files-amd64-default-test \
+            snap-files-arm64-default-test
+          do
+            if ! printf '%s\n' "$names" | grep -Fxq "$artifact"; then
+              echo "::error::missing ${artifact}"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+  spread-nested-encryption:
+    uses: $/.github/workflows/spread-tests.yaml
+    needs: [required-build-artifacts, unit-tests]
+    permissions:
+      contents: read
+      packages: read
+      pull-requests: read
+      actions: read
+    name: "spread ${{ matrix.group }}"
+    secrets:
+      SPREAD_STORE_USER: ${{ secrets.SPREAD_STORE_USER }}
+      SPREAD_STORE_PASSWORD: ${{ secrets.SPREAD_STORE_PASSWORD }}
+    with:
+      runs-on: '${{ matrix.runs-on }}'
+      group: ${{ matrix.group }}
+      backend: ${{ matrix.backend }}
+      systems: ${{ matrix.systems }}
+      tasks: ${{ matrix.tasks }}
+      rules: ${{ matrix.rules }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runs-on: '["self-hosted", "spread-enabled"]'
+            group: nested-ubuntu-26.04
+            backend: openstack-ext
+            systems: ubuntu-26.04-64
+            rules: nested
+            tasks: >-
+              tests/nested/core/core-fde-state
+              tests/nested/core/core20-factory-reset
+              tests/nested/core/core20-kernel-reseal
+              tests/nested/core/core20-gadget-reseal
+              tests/nested/manual/hybrid-tpm-fde-preinstall-check
+              tests/nested/manual/hybrid-fde-recovery-keys
+              tests/nested/manual/hybrid-fde-reprovision-retry
+              tests/nested/manual/hybrid-fde-all-key-databases
+              tests/nested/manual/fde-auth-support-on-hybrid
+              tests/nested/manual/hybrid-remodel
+              tests/nested/manual/hybrid-xkb-kcmdline
+              tests/nested/manual/muinstaller-real
+              tests/nested/manual/core20-fde-dbx
+              tests/nested/manual/core-broken-fde-state
+          - runs-on: '["self-hosted", "spread-enabled"]'
+            group: nested-ubuntu-24.04
+            backend: openstack-ext
+            systems: ubuntu-24.04-64
+            rules: nested
+            tasks: tests/nested/manual/muinstaller-oldbasenewkernel
+          - runs-on: '["self-hosted", "spread-enabled"]'
+            group: nested-ubuntu-24.04-arm64
+            backend: openstack-arm-ext
+            systems: ubuntu-24.04-arm-64
+            rules: nested
+            tasks: tests/nested/manual/optee-fde
+
+  report:
+    needs: [package-builds, package-arch, snap-builds, snap-builds-fips, unit-tests, spread-nested-encryption]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          # Read-only. Do not leave the workflow token in git config.
+          persist-credentials: false
+
+      - name: Download spread results
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          # Every attempt. A later pass must replace an earlier failure.
+          pattern: spread-results-${{ github.run_id }}-*
+          path: spread-results
+
+      - name: Write the run report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Same subject rule as run-name. An empty LATEST_SECBOOT_ACTOR
+          # counts no run as scheduled, so Mattermost stays quiet until the
+          # GitHub App bot login is set.
+          LATEST_SECBOOT_TRIGGER: ${{ startsWith(github.event.head_commit.message, 'Latest secboot CI (schedule)') && 'schedule' || 'manual' }}
+          LATEST_SECBOOT_ACTOR: ${{ vars.LATEST_SECBOOT_ACTOR }}
+          LATEST_SECBOOT_NOTIFY: ${{ vars.LATEST_SECBOOT_NOTIFY }}
+          MATTERMOST_LATEST_SECBOOT_WEBHOOK_URL: ${{ secrets.MATTERMOST_LATEST_SECBOOT_WEBHOOK_URL }}
+        run: |
+          # The script understands the following ENV variables:
+          # GH_TOKEN
+          # LATEST_SECBOOT_TRIGGER
+          # LATEST_SECBOOT_ACTOR
+          # LATEST_SECBOOT_NOTIFY
+          # MATTERMOST_LATEST_SECBOOT_WEBHOOK_URL
+          # LATEST_SECBOOT_RERUN_CHECK
+          # LATEST_SECBOOT_RUN_ID
+          # LATEST_SECBOOT_RUN_ATTEMPT
+          # GITHUB_REPOSITORY
+          # GITHUB_RUN_ID
+          # GITHUB_RUN_ATTEMPT
+          # GITHUB_SHA
+          # GITHUB_REF_NAME
+          # GITHUB_STEP_SUMMARY
+          # GITHUB_SERVER_URL
+          python3 .github/scripts/latest-secboot-report.py
+
+      - name: Upload the run report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: snapd-latest-secboot-report
+          path: snapd-latest-secboot-report.md
+          retention-days: 30
+          if-no-files-found: warn
+          # A failed-job re-run uploads this name again in the same run.
+          overwrite: true

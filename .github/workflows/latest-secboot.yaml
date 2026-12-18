@@ -1,0 +1,174 @@
+name: Latest secboot
+
+# Resolves the latest secboot on the default branch with the snapd build Go
+# channel. When go.mod or go.sum changes, and Go 1.18 can still vendor the
+# result, commits them and pushes ci/latest-secboot/current. That push starts
+# latest-secboot-ci.yaml on the new commit. An unchanged resolution does not
+# push, so no tests run.
+#
+# The push uses a GitHub App token, or LATEST_SECBOOT_PAT until that app
+# exists (SNAPDENG-37633). GITHUB_TOKEN is not used: a push with it would not
+# start the test workflow. Runs daily at 04:00 UTC, and when started by hand.
+#
+# LATEST_SECBOOT_NOTIFY is the Mattermost switch. The string true posts to
+# MATTERMOST_LATEST_SECBOOT_WEBHOOK_URL. Unset leaves the Actions summary and
+# does not post. A missing webhook is recorded on the summary and does not
+# fail the run. LATEST_SECBOOT_ACTOR is the login of the account that pushes
+# ci/latest-secboot/current. Empty counts no run as scheduled.
+# LATEST_SECBOOT_APP_ID and LATEST_SECBOOT_APP_PRIVATE_KEY mint that push.
+# LATEST_SECBOOT_PAT is the temporary fallback described below.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 4 * * *"
+
+# GITHUB_TOKEN is unused. Checkout and the push use the App token or
+# LATEST_SECBOOT_PAT, as chosen in the job below.
+permissions: {}
+
+# One publish at a time. Do not cancel an in-progress push: the next run
+# waits, then takes a new lease on whatever tip the first run left.
+concurrency:
+  group: latest-secboot-publish
+  cancel-in-progress: false
+
+jobs:
+  publish-snapd-latest-secboot:
+    runs-on: ubuntu-latest
+    steps:
+      # Prefer the Canonical-approved GitHub App. LATEST_SECBOOT_PAT is a
+      # temporary personal fallback until that app exists.
+      #
+      # Required token:
+      # - Create a "New fine-grained personal access"
+      # - In the "Resource Owner" drop-down select "canonical"
+      # - Select "Only select repositories" and specify "canonical/snapd"
+      # - For "Expiration" choose "366 days" (or the maximum excluding never)
+      # - Add permission: "Contents", "Workflows" and set both "Read and write"
+      #
+      # TODO(SNAPDENG-37633): remove LATEST_SECBOOT_PAT once the App
+      # vars and secrets exist.
+      - name: Require App credentials or LATEST_SECBOOT_PAT
+        env:
+          HAS_APP: ${{ vars.LATEST_SECBOOT_APP_ID != '' }}
+          HAS_PAT: ${{ secrets.LATEST_SECBOOT_PAT != '' }}
+        run: |
+          set -euo pipefail
+          if [[ "${HAS_APP}" == "true" ]]; then
+              echo "using GitHub App token"
+          elif [[ "${HAS_PAT}" == "true" ]]; then
+              echo "using LATEST_SECBOOT_PAT (temporary personal fallback)"
+          else
+              echo "::error::set LATEST_SECBOOT_APP_ID/PRIVATE_KEY, or LATEST_SECBOOT_PAT"
+              exit 1
+          fi
+
+      - name: Mint GitHub App token
+        if: vars.LATEST_SECBOOT_APP_ID != ''
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.LATEST_SECBOOT_APP_ID }}
+          private-key: ${{ secrets.LATEST_SECBOOT_APP_PRIVATE_KEY }}
+          # The commit changes go.mod and go.sum only. Listing one
+          # permission stops the token inheriting the rest of the installation.
+          permission-contents: write
+
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          # Always today's default branch, including a hand start from
+          # another ref. The commit below is one commit on top of that.
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token || secrets.LATEST_SECBOOT_PAT }}
+
+      # The channel the snap build uses. FIPS and latest stay off: this job
+      # resolves secboot with that one toolchain.
+      - name: Resolve the snapd build Go channel
+        id: go-channel
+        uses: $/.github/actions/resolve-go-channels
+        with:
+          include-snapd-build-go-channel: true
+
+      - name: Commit snapd with latest secboot
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GO_CHANNELS: ${{ steps.go-channel.outputs.go-channels }}
+        run: |
+          set -euo pipefail
+          # Appends one section. Other steps keep their own summaries.
+          outcome() {
+            {
+              echo "## Snapd with latest secboot"
+              echo
+              echo "$1"
+              echo
+              echo "$2"
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          if ! channel=$(jq -r '.[0] // empty' <<<"$GO_CHANNELS") || [ -z "$channel" ]; then
+            echo "::error::cannot find snapd build Go channel"
+            exit 1
+          fi
+          sudo snap install --classic --channel "$channel" go
+          secboot_version="$(/snap/bin/go list -m -f '{{.Version}}' github.com/snapcore/secboot@latest)"
+          echo "latest secboot is ${secboot_version}"
+          /snap/bin/go get "github.com/snapcore/secboot@${secboot_version}"
+          /snap/bin/go mod tidy
+
+          # The package job vendors with Go 1.18. That rejects a toolchain
+          # line, and this job also requires the go line to be exactly 1.18.
+          # Refuse before the push.
+          if grep -q '^toolchain ' go.mod; then
+            reason="go.mod contains a toolchain line, which Go 1.18 cannot vendor."
+          elif ! grep -qx 'go 1.18' go.mod; then
+            go_line=$(awk '/^go / { print $2; exit }' go.mod)
+            reason="package builds require go 1.18 (go line: ${go_line:-missing})."
+          else
+            reason=""
+          fi
+          if [ -n "$reason" ]; then
+            echo "::error::${reason}"
+            outcome "$reason" "Package builds vendor with Go 1.18, so the test workflow was not started."
+            exit 1
+          fi
+
+          if git diff --quiet -- go.mod go.sum; then
+            echo "snapd already resolves secboot ${secboot_version}"
+            outcome "Resolved secboot \`${secboot_version}\`." \
+              "Snapd already resolves that version, so the test workflow was not started."
+            exit 0
+          fi
+
+          # The subject is the test run's title. latest-secboot-ci.yaml and the
+          # streak report match these two strings exactly. schedule counts;
+          # manual writes a report and does not move the streak.
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            subject="Latest secboot CI (schedule)"
+          else
+            subject="Latest secboot CI (manual)"
+          fi
+          # Detach so this commit does not move the local default branch.
+          # The author here is not the push actor. The test run's actor is
+          # the GitHub App, which LATEST_SECBOOT_ACTOR must name.
+          git checkout --detach
+          git add go.mod go.sum
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "$subject" -- go.mod go.sum
+
+          # Each push is parented on today's default branch, so it is not a
+          # fast-forward of yesterday's tip. Replace that tip only if it is
+          # still the commit just fetched. A missing ref fails the fetch;
+          # the creating push then fails too if the branch does exist.
+          branch="ci/latest-secboot/current"
+          if git fetch --quiet origin "refs/heads/${branch}" 2>/dev/null; then
+            old=$(git rev-parse FETCH_HEAD)
+            git push --force-with-lease="refs/heads/${branch}:${old}" \
+              origin "HEAD:refs/heads/${branch}"
+          else
+            git push origin "HEAD:refs/heads/${branch}"
+          fi
+          outcome "Resolved secboot \`${secboot_version}\`." \
+            "Pushed \`${branch}\`. The test workflow starts from that push."

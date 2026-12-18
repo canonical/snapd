@@ -64,6 +64,13 @@ on:
         type: string
         required: false
         default: 'generic'
+    secrets:
+      SPREAD_STORE_USER:
+        description: 'Snap store account used by spread'
+        required: false
+      SPREAD_STORE_PASSWORD:
+        description: 'Password for the spread store account'
+        required: false
 
 jobs:
   run-spread:
@@ -664,6 +671,8 @@ jobs:
         name: "spread-logs-${{ inputs.group }}-${{ inputs.systems }}"
         path: "spread-logs/*.log"
         if-no-files-found: ignore
+        # A re-run uploads this name again. The downloaders use the same name.
+        overwrite: true
   
     - name: Upload spread results file
       if: always()

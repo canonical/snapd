@@ -2,6 +2,12 @@ name: Build native packages
 
 on:
   workflow_call:
+    inputs:
+      include-arch:
+        description: Build the Arch package. Callers that must not re-run when only Arch fails set this false and call arch-builds separately.
+        required: false
+        type: boolean
+        default: true
 
 jobs:
   create-vendor-dir:
@@ -51,7 +57,6 @@ jobs:
   package-snapd-rpm-rpmbuild:
     needs: create-vendor-dir
     uses: ./.github/workflows/rpm-rpmbuild-builds.yaml
-    secrets: inherit
     name: Package ${{ matrix.build-config.system }}
     with:
       runs-on: '["ubuntu-latest"]'
@@ -69,6 +74,7 @@ jobs:
           - { system: "amazon-linux-2023-64",   dockerfile: "amazon.dockerfile",   image-name: "amazonlinux",         image-tag: "2023",   pkg-dir: "amzn-2023"           }
 
   package-snapd-arch:
+    if: inputs.include-arch
     needs: create-vendor-dir
     uses: ./.github/workflows/arch-builds.yaml
     name: Package arch-linux-64
