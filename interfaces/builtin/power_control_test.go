@@ -83,6 +83,47 @@ func (s *PowerControlInterfaceSuite) TestUsedSecuritySystems(c *C) {
 	c.Assert(spec.SnippetForTag("snap.consumer.app"), testutil.Contains, `/sys/devices/**/power/{,*} r,`)
 }
 
+func (s *PowerControlInterfaceSuite) TestPowerProfilesAppArmor(c *C) {
+	spec := apparmor.NewSpecification(s.plug.AppSet())
+	c.Assert(spec.AddConnectedPlug(s.iface, s.plug, s.slot), IsNil)
+	snippet := spec.SnippetForTag("snap.consumer.app")
+	c.Assert(snippet, testutil.Contains, "#include <abstractions/dbus-strict>")
+	for _, rule := range []string{
+		`dbus (send)
+    bus=system
+    path="/{net/hadess,org/freedesktop/UPower}/PowerProfiles"
+    interface="{net.hadess,org.freedesktop.UPower}.PowerProfiles"
+    member={HoldProfile,ReleaseProfile}
+    peer=(name="{net.hadess,org.freedesktop.UPower}.PowerProfiles"),`,
+		`dbus (send)
+    bus=system
+    path="/{net/hadess,org/freedesktop/UPower}/PowerProfiles"
+    interface=org.freedesktop.DBus.Properties
+    member={Get,GetAll,Set}
+    peer=(name="{net.hadess,org.freedesktop.UPower}.PowerProfiles"),`,
+		`dbus (send)
+    bus=system
+    path="/{net/hadess,org/freedesktop/UPower}/PowerProfiles"
+    interface=org.freedesktop.DBus.Introspectable
+    member=Introspect
+    peer=(name="{net.hadess,org.freedesktop.UPower}.PowerProfiles"),`,
+		`dbus (receive)
+    bus=system
+    path="/{net/hadess,org/freedesktop/UPower}/PowerProfiles"
+    interface=org.freedesktop.DBus.Properties
+    member=PropertiesChanged
+    peer=(label=unconfined),`,
+		`dbus (receive)
+    bus=system
+    path="/{net/hadess,org/freedesktop/UPower}/PowerProfiles"
+    interface="{net.hadess,org.freedesktop.UPower}.PowerProfiles"
+    member=ProfileReleased
+    peer=(label=unconfined),`,
+	} {
+		c.Check(snippet, testutil.Contains, rule)
+	}
+}
+
 func (s *PowerControlInterfaceSuite) TestInterfaces(c *C) {
 	c.Check(builtin.Interfaces(), testutil.DeepContains, s.iface)
 }
