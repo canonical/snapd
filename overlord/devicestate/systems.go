@@ -448,6 +448,8 @@ func createSystemForModelFromValidatedSnaps(
 		// have .snap or .comp extensions. this flag lets us ignore that
 		// requirement.
 		IgnoreOptionFileExtentions: true,
+		// only local snaps, nothing can be downloaded
+		NoFetchMissingPrereqs: true,
 	}
 	w, err := seedwriter.New(model, wOpts)
 	if err != nil {
