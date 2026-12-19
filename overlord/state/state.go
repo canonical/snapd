@@ -100,7 +100,13 @@ type State struct {
 	// some subsequent operation holds the state lock for writing. As such, the
 	// lastNoticeTimestamp on disk should not be relied upon to be correct for
 	// any notice which is not stored in state. Notice backends outside of
-	// state should adjust this value during startup.
+	// state should adjust this value during startup by calling
+	// s.HandleReportedLastNoticeTimestamp, or ReportLastNoticeTimestamp on
+	// the notice manager. Ideally, no notice backends (including state)
+	// should add any new notices until all notice backends have reported
+	// their last notice timestamps. It is always preferable to have updated
+	// lastNoticeTimestamp even if a notice doesn't end up being added, rather
+	// than add new notices before lastNoticeTimestamp has been updated.
 	lastNoticeTimestampMu sync.Mutex
 	lastNoticeTimestamp   time.Time
 
@@ -243,6 +249,7 @@ func (s *State) UnmarshalJSON(data []byte) error {
 	s.lastLaneId = unmarshalled.LastLaneId
 	s.lastNoticeId = unmarshalled.LastNoticeId
 	// Update the last notice timestamp if the one saved to disk is later.
+	// Usually, no timestamp has been set in memory yet so this is true.
 	// The timestamp on disk is only guaranteed to reflect the most recent
 	// timestamp of notices which are stored in state, since state lock was
 	// held for writing when adding those notices. Notices from backends

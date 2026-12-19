@@ -96,10 +96,10 @@ type InterfacesRequestsManager struct {
 }
 
 func New(noticeMgr *notices.NoticeManager) (m *InterfacesRequestsManager, retErr error) {
-	// First initialize notice backends to load notices from disk and allow
-	// prompting managers to record notices. Don't register the notice backends
-	// with the state until we're sure initialization was successful and
-	// prompting will be enabled.
+	// First initialize notice backends to load notices from disk and report
+	// their last notice timestamps before prompting managers can record new
+	// notices. Don't register the notice backends with the state until we're
+	// sure initialization was successful and prompting will be enabled.
 	noticeBackends, err := newNoticeBackends(noticeMgr)
 	if err != nil {
 		return nil, fmt.Errorf("cannot initialize prompting notice backend: %w", err)

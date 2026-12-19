@@ -53,6 +53,7 @@ type noticeBackends struct {
 
 func newNoticeBackends(noticeMgr *notices.NoticeManager) (*noticeBackends, error) {
 	nextNoticeTimestamp := noticeMgr.NextNoticeTimestamp
+	reportLastNoticeTimestamp := noticeMgr.ReportLastNoticeTimestamp
 
 	now := time.Now()
 
@@ -71,14 +72,14 @@ func newNoticeBackends(noticeMgr *notices.NoticeManager) (*noticeBackends, error
 
 	// Store prompt notices alongside the prompt ID mapping, in the run dir.
 	path := filepath.Join(dirs.SnapInterfacesRequestsRunDir, "prompt-notices.json")
-	promptNoticeBackend, err := newNoticeTypeBackend(now, nextNoticeTimestamp, path, state.InterfacesRequestsPromptNotice, promptNoticeNamespace)
+	promptNoticeBackend, err := newNoticeTypeBackend(now, nextNoticeTimestamp, reportLastNoticeTimestamp, path, state.InterfacesRequestsPromptNotice, promptNoticeNamespace)
 	if err != nil {
 		return nil, err
 	}
 
 	// Store rule notices alongside the rule state, in the state dir.
 	path = filepath.Join(dirs.SnapInterfacesRequestsStateDir, "rule-notices.json")
-	ruleNoticeBackend, err := newNoticeTypeBackend(now, nextNoticeTimestamp, path, state.InterfacesRequestsRuleUpdateNotice, ruleNoticeNamespace)
+	ruleNoticeBackend, err := newNoticeTypeBackend(now, nextNoticeTimestamp, reportLastNoticeTimestamp, path, state.InterfacesRequestsRuleUpdateNotice, ruleNoticeNamespace)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +176,7 @@ type noticeTypeBackend struct {
 	idToNotice map[string]*state.Notice
 }
 
-func newNoticeTypeBackend(now time.Time, nextNoticeTimestamp func() time.Time, path string, noticeType state.NoticeType, namespace string) (*noticeTypeBackend, error) {
+func newNoticeTypeBackend(now time.Time, nextNoticeTimestamp func() time.Time, reportLastNoticeTimestamp func(time.Time), path string, noticeType state.NoticeType, namespace string) (*noticeTypeBackend, error) {
 	ntb := &noticeTypeBackend{
 		nextNoticeTimestamp: nextNoticeTimestamp,
 		filepath:            path,
@@ -186,7 +187,7 @@ func newNoticeTypeBackend(now time.Time, nextNoticeTimestamp func() time.Time, p
 	// is held during BackendWaitNotices(), and thus calling ntb.cond.Wait()
 	// will be able to release the lock.
 	ntb.cond = sync.NewCond(ntb.rwmu.RLocker())
-	if err := ntb.load(now); err != nil {
+	if err := ntb.load(now, reportLastNoticeTimestamp); err != nil {
 		return nil, err
 	}
 	return ntb, nil
@@ -591,10 +592,11 @@ type savedNotices struct {
 	UserNotices map[uint32][]*state.Notice `json:"user-notices"`
 }
 
-// Loads existing notices for this backend from disk.
+// Loads existing notices for this backend from disk, and then calls
+// reportLastNoticeTimestamp with the latest existing notice timestamp.
 //
 // The caller must ensure that the lock is held for writing.
-func (ntb *noticeTypeBackend) load(now time.Time) error {
+func (ntb *noticeTypeBackend) load(now time.Time, reportLastNoticeTimestamp func(time.Time)) error {
 	f, err := os.Open(ntb.filepath)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -611,6 +613,7 @@ func (ntb *noticeTypeBackend) load(now time.Time) error {
 	}
 	ntb.userNotices = make(map[uint32][]*state.Notice)
 	ntb.idToNotice = make(map[string]*state.Notice)
+	var lastNoticeTimestamp time.Time
 	// Prune expired notices
 	for user, notices := range saved.UserNotices {
 		ntb.userNotices[user] = notices[:0]
@@ -623,8 +626,15 @@ func (ntb *noticeTypeBackend) load(now time.Time) error {
 		// Construct ID mappings for these notices
 		for _, n := range ntb.userNotices[user] {
 			ntb.idToNotice[n.ID()] = n
+			if timestamp := n.LastRepeated(); timestamp.After(lastNoticeTimestamp) {
+				lastNoticeTimestamp = timestamp
+			}
 		}
 	}
+	// PromptDB/RuleDB initialization can record notices before this backend
+	// is registered. Report the latest timestamp now so those new notices are
+	// ordered after existing notices, even if the clock has moved backwards.
+	reportLastNoticeTimestamp(lastNoticeTimestamp)
 	return nil
 }
 
