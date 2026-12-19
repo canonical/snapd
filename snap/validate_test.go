@@ -29,6 +29,7 @@ import (
 
 	. "gopkg.in/check.v1"
 
+	"github.com/snapcore/snapd/features"
 	"github.com/snapcore/snapd/interfaces"
 	"github.com/snapcore/snapd/interfaces/builtin"
 	"github.com/snapcore/snapd/overlord/snapstate"
@@ -2802,6 +2803,67 @@ slots:
 	c.Assert(warns, HasLen, 2)
 	c.Check(warns[0], ErrorMatches, `snap "need-df" requires a provider for content "gtk-3-themes", many candidate slots are available \(themes-provider2:gtk-3-themes, themes-provider:serve-gtk-3-themes\) but not the default-provider, ensure a single auto-connection \(or possibly a connection\) is in-place`)
 	c.Check(warns[1], ErrorMatches, `snap "need-df" requires a provider for content "icon-themes", a candidate slot is available \(icons-provider:serve-icon-themes\) but not the default-provider, ensure a single auto-connection \(or possibly a connection\) is in-place`)
+}
+
+func (s *ValidateSuite) TestValidateWorkloadNames(c *C) {
+	defer features.MockFeaturesWIPEnvironment(features.Workloads)()
+	for _, tc := range []struct {
+		name  string
+		valid bool
+	}{
+		{"worker-1", true},
+		{"a", false},
+		{"Worker", false},
+		{"123", false},
+		{"too--many", false},
+		{strings.Repeat("a", 40), true},
+		{strings.Repeat("a", 41), false},
+	} {
+		info, err := InfoFromSnapYaml([]byte(fmt.Sprintf("name: foo\nversion: 1.0\nworkloads:\n  %s:\n", tc.name)))
+		c.Assert(err, IsNil)
+		err = Validate(info)
+		if tc.valid {
+			c.Check(err, IsNil, Commentf("name %q", tc.name))
+		} else {
+			c.Assert(err, NotNil, Commentf("name %q", tc.name))
+			c.Check(err.Error(), Equals, fmt.Sprintf("invalid workload name: %q", tc.name))
+		}
+	}
+}
+
+func (s *ValidateSuite) TestValidateWorkloadComponentCollision(c *C) {
+	defer features.MockFeaturesWIPEnvironment(features.Workloads)()
+	info, err := InfoFromSnapYaml([]byte(`name: foo
+version: 1.0
+components:
+  worker:
+    type: standard
+workloads:
+  worker:
+apps:
+  worker:
+`))
+	c.Assert(err, IsNil)
+	c.Check(Validate(info), ErrorMatches, `workload and component cannot have the same name: "worker"`)
+	delete(info.Components, "worker")
+	c.Check(Validate(info), IsNil)
+}
+
+func (s *ValidateSuite) TestWorkloadSanitizesPlugsAndSlots(c *C) {
+	defer features.MockFeaturesWIPEnvironment(features.Workloads)()
+	defer MockSanitizePlugsSlots(builtin.SanitizePlugsSlots)()
+	info, err := InfoFromSnapYaml([]byte(`name: foo
+version: 1.0
+workloads:
+  worker:
+    plugs: [network, unknown-plug]
+    slots: [unknown-slot]
+`))
+	c.Assert(err, IsNil)
+	c.Check(info.Workloads["worker"].Plugs["network"], Equals, info.Plugs["network"])
+	c.Check(info.Workloads["worker"].Plugs["unknown-plug"], IsNil)
+	c.Check(info.Workloads["worker"].Slots["unknown-slot"], IsNil)
+	c.Check(info.BadInterfaces, HasLen, 2)
 }
 
 func (s *ValidateSuite) TestValidateComponentNames(c *C) {

@@ -98,6 +98,8 @@ func (info *Info) renameClashingCorePlugs() {
 }
 
 // forceRenamePlug renames the plug from oldName to newName, if present.
+// Workload references are intentionally not updated: this is only relevant for
+// older core snap revisions that had plugs and will not gain workload support.
 func (info *Info) forceRenamePlug(oldName, newName string) {
 	if plugInfo, ok := info.Plugs[oldName]; ok {
 		delete(info.Plugs, oldName)

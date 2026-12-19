@@ -85,6 +85,8 @@ const (
 	// SeedRefresh enables work-in-progress seed creation during model snap
 	// refresh.
 	SeedRefresh
+	// Workloads enables work-in-progress snap workload support.
+	Workloads
 )
 
 var knownFeaturesImpl = func() []SnapdFeature {
@@ -130,6 +132,7 @@ var featureNames = map[SnapdFeature]string{
 
 	// work-in-progress features
 	SeedRefresh: "seed-refresh",
+	Workloads:   "workloads",
 }
 
 // featuresEnabledWhenUnset contains a set of features that are enabled when not explicitly configured.
@@ -171,6 +174,7 @@ var featuresPermanentlyDisabled = map[SnapdFeature]bool{
 // comma-separated list of feature names.
 var featuresWIP = map[SnapdFeature]bool{
 	SeedRefresh: true,
+	Workloads:   true,
 }
 
 var (

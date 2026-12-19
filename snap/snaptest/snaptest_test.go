@@ -27,6 +27,7 @@ import (
 	. "gopkg.in/check.v1"
 
 	"github.com/snapcore/snapd/dirs"
+	"github.com/snapcore/snapd/features"
 	"github.com/snapcore/snapd/snap"
 	"github.com/snapcore/snapd/snap/snapfile"
 	"github.com/snapcore/snapd/snap/snaptest"
@@ -154,6 +155,7 @@ func (s *snapTestSuite) TestMockInvalidInfo(c *C) {
 }
 
 func (s *snapTestSuite) TestRenameSlot(c *C) {
+	defer features.MockFeaturesWIPEnvironment(features.Workloads)()
 	snapInfo := snaptest.MockInfo(c, `name: core
 type: os
 version: 0
@@ -167,8 +169,15 @@ plugs:
     interface: interface
 apps:
   app:
+    slots: [old]
 hooks:
   configure:
+    slots: [old]
+workloads:
+  worker:
+    slots: [old]
+  other:
+    slots: [slot]
 `, nil)
 
 	// Rename "old" to "plug"
@@ -195,6 +204,8 @@ hooks:
 	c.Assert(snapInfo.Apps["app"].Slots["new"], DeepEquals, snapInfo.Slots["new"])
 	c.Assert(snapInfo.Hooks["configure"].Slots["old"], IsNil)
 	c.Assert(snapInfo.Hooks["configure"].Slots["new"], DeepEquals, snapInfo.Slots["new"])
+	c.Check(snapInfo.Workloads["worker"].Slots, DeepEquals, map[string]*snap.SlotInfo{"new": snapInfo.Slots["new"]})
+	c.Check(snapInfo.Workloads["other"].Slots, DeepEquals, map[string]*snap.SlotInfo{"slot": snapInfo.Slots["slot"]})
 
 	// Rename "old" to "new" (again)
 	err = snaptest.RenameSlot(snapInfo, "old", "new")

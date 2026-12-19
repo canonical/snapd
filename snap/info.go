@@ -371,6 +371,8 @@ type Info struct {
 	Slots            map[string]*SlotInfo
 
 	Components map[string]*Component
+	// Workloads is populated only when the workloads feature is enabled.
+	Workloads map[string]*WorkloadInfo
 
 	// Plugs or slots with issues (they are not included in Plugs or Slots)
 	BadInterfaces map[string]string // slot or plug => message
@@ -1155,8 +1157,9 @@ type PlugInfo struct {
 	Apps      map[string]*AppInfo
 
 	// Unscoped is true if the plug is declared at the top-level of the
-	// snap.yaml file, and it is not specifically referenced by any apps or
-	// hooks. Unscoped plugs are attached to all apps and hooks in the snap.
+	// snap.yaml file, and it is not specifically referenced by any apps,
+	// hooks, or workloads. Unscoped plugs are attached to all apps and hooks
+	// in the snap.
 	Unscoped bool
 }
 
@@ -1263,8 +1266,9 @@ type SlotInfo struct {
 	Apps      map[string]*AppInfo
 
 	// Unscoped is true if the slot is declared at the top-level of the
-	// snap.yaml file, and it is not specifically referenced by any apps or
-	// hooks. Unscoped slots are attached to all apps and hooks in the snap.
+	// snap.yaml file, and it is not specifically referenced by any apps,
+	// hooks, or workloads. Unscoped slots are attached to all apps and hooks
+	// in the snap.
 	Unscoped bool
 
 	// HotplugKey is a unique key built by the slot's interface
@@ -1328,6 +1332,15 @@ type Runnable struct {
 	// tags are used by various security subsystems as "profile names" and
 	// sometimes also as a part of the file name.
 	SecurityTag string
+}
+
+// WorkloadInfo provides information about a workload.
+type WorkloadInfo struct {
+	Snap        *Info
+	Name        string
+	Plugs       map[string]*PlugInfo
+	Slots       map[string]*SlotInfo
+	Environment strutil.OrderedMap
 }
 
 // AppInfo provides information about an app.
@@ -1623,6 +1636,15 @@ func (app *AppInfo) EnvChain() []osutil.ExpandableEnv {
 	return []osutil.ExpandableEnv{
 		{OrderedMap: &app.Snap.Environment},
 		{OrderedMap: &app.Environment},
+	}
+}
+
+// EnvChain returns the chain of environment overrides, possibly with
+// expandable $ vars, specific for the workload.
+func (workload *WorkloadInfo) EnvChain() []osutil.ExpandableEnv {
+	return []osutil.ExpandableEnv{
+		{OrderedMap: &workload.Snap.Environment},
+		{OrderedMap: &workload.Environment},
 	}
 }
 

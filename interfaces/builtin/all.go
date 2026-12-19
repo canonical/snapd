@@ -123,6 +123,9 @@ func SanitizePlugsSlots(snapInfo *snap.Info) {
 				delete(hook.Plugs, plugName)
 			}
 		}
+		for _, workload := range snapInfo.Workloads {
+			delete(workload.Plugs, plugName)
+		}
 	}
 	for _, slotName := range badSlots {
 		delete(snapInfo.Slots, slotName)
@@ -139,6 +142,9 @@ func SanitizePlugsSlots(snapInfo *snap.Info) {
 		}
 		for _, hook := range snapInfo.Hooks {
 			delete(hook.Slots, slotName)
+		}
+		for _, workload := range snapInfo.Workloads {
+			delete(workload.Slots, slotName)
 		}
 		// TODO: if component ever get slots, then we'll need to sanitize them
 		// here
