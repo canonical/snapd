@@ -1,6 +1,6 @@
 // -*- Mode: Go; indent-tabs-mode: t -*-
 /*
- * Copyright (C) 2016-2020 Canonical Ltd
+ * Copyright (C) 2016-2026 Canonical Ltd
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -28,6 +28,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -1023,4 +1025,159 @@ func (m *DeviceManager) runPrepareSerialRequestHook(st *state.State, hooksup *ho
 	}
 
 	return nil
+}
+
+func (m *DeviceManager) doForgetSerialAndKey(t *state.Task, _ *tomb.Tomb) error {
+	st := t.State()
+	st.Lock()
+	defer st.Unlock()
+
+	var deleteKeyTaskID string
+	err := t.Get("delete-key-task", &deleteKeyTaskID)
+	if err != nil {
+		return fmt.Errorf("internal error: cannot find delete-device-key task id: %v", err)
+	}
+	deleteKeyTask := st.Task(deleteKeyTaskID)
+	if deleteKeyTask == nil {
+		return fmt.Errorf("internal error: cannot find delete-device-key task %q", deleteKeyTaskID)
+	}
+
+	var noRegistrationUntilReboot bool
+	err = t.Get("no-registration-until-reboot", &noRegistrationUntilReboot)
+	if err != nil && !errors.Is(err, state.ErrNoState) {
+		return err
+	}
+
+	device, err := m.device()
+	if err != nil {
+		return err
+	}
+
+	noregisterPath := filepath.Join(dirs.SnapRunDir, "noregister")
+	var createdNoRegister bool
+	if noRegistrationUntilReboot {
+		err := os.MkdirAll(dirs.SnapRunDir, 0755)
+		if err != nil {
+			return err
+		}
+
+		f, err := os.OpenFile(noregisterPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+		if err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		// on os.ErrExist this change does not own the file, so leave it as is
+		if err == nil {
+			createdNoRegister = true
+			err = f.Close()
+			if err != nil {
+				os.Remove(noregisterPath)
+				return err
+			}
+		}
+	}
+
+	prev := *device
+	prev.SessionMacaroon = ""
+
+	device.Serial = ""
+	device.KeyID = ""
+	device.SessionMacaroon = ""
+	err = m.setDevice(device)
+	if err != nil {
+		if createdNoRegister {
+			os.Remove(noregisterPath)
+		}
+		return err
+	}
+
+	t.Set("previous-device", prev)
+	deleteKeyTask.Set("old-key-id", prev.KeyID)
+	if createdNoRegister {
+		t.Set("created-noregister", true)
+	}
+	m.lastBecomeOperationalAttempt = time.Time{}
+	m.becomeOperationalBackoff = 0
+	t.SetStatus(state.DoneStatus)
+
+	return nil
+}
+
+func (m *DeviceManager) undoForgetSerialAndKey(t *state.Task, _ *tomb.Tomb) error {
+	st := t.State()
+	st.Lock()
+	defer st.Unlock()
+
+	var prev auth.DeviceState
+	err := t.Get("previous-device", &prev)
+	if errors.Is(err, state.ErrNoState) {
+		// aborted before the do handler ran, nothing to restore
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	if prev.KeyID != "" {
+		err := m.withKeypairMgr(func(keypairMgr asserts.KeypairManager) error {
+			_, err := keypairMgr.Get(prev.KeyID)
+			return err
+		})
+		if asserts.IsKeyNotFound(err) {
+			// an abort while delete-device-key was running may have deleted it
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+
+	var createdNoRegister bool
+	err = t.Get("created-noregister", &createdNoRegister)
+	if err != nil && !errors.Is(err, state.ErrNoState) {
+		return err
+	}
+
+	device, err := m.device()
+	if err != nil {
+		return err
+	}
+	device.Serial = prev.Serial
+	device.KeyID = prev.KeyID
+	err = m.setDevice(device)
+	if err != nil {
+		return err
+	}
+
+	if createdNoRegister {
+		err := os.Remove(filepath.Join(dirs.SnapRunDir, "noregister"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (m *DeviceManager) doDeleteDeviceKey(t *state.Task, _ *tomb.Tomb) error {
+	st := t.State()
+	st.Lock()
+	defer st.Unlock()
+
+	var oldKeyID string
+	err := t.Get("old-key-id", &oldKeyID)
+	if err != nil {
+		return fmt.Errorf("internal error: cannot find the device key to delete: %v", err)
+	}
+	if oldKeyID == "" {
+		return nil
+	}
+
+	return m.withKeypairMgr(func(keypairMgr asserts.KeypairManager) error {
+		err := keypairMgr.Delete(oldKeyID)
+		if err != nil && !asserts.IsKeyNotFound(err) {
+			return fmt.Errorf("cannot delete device key pair: %v", err)
+		}
+
+		return nil
+	})
 }
