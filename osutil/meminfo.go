@@ -39,42 +39,68 @@ var (
 // CMA memory is taken up by e.g. the framebuffer on the Raspberry Pi or
 // by DSPs on specific boards.
 func TotalUsableMemory() (totalMem uint64, err error) {
-	f, err := os.Open(procMeminfo)
+	values, err := readMeminfo([]string{"MemTotal", "CmaTotal"})
 	if err != nil {
 		return 0, err
+	}
+	if values[0] == nil || *values[0] == 0 {
+		return 0, fmt.Errorf("cannot determine the total amount of memory in the system from %s", procMeminfo)
+	}
+	totalMem = *values[0]
+	if values[1] != nil {
+		totalMem -= *values[1]
+	}
+	return totalMem, nil
+}
+
+// AvailableMemory returns the estimated amount of memory available for
+// starting new applications, without swapping, in bytes.
+//
+// It corresponds to the MemAvailable field of /proc/meminfo.
+func AvailableMemory() (uint64, error) {
+	values, err := readMeminfo([]string{"MemAvailable"})
+	if err != nil {
+		return 0, err
+	}
+	if values[0] == nil {
+		return 0, fmt.Errorf("cannot determine the amount of available memory in the system from %s", procMeminfo)
+	}
+	return *values[0], nil
+}
+
+// readMeminfo returns the requested memory fields in bytes, in request order.
+// Missing fields have nil entries, distinct from fields whose value is zero.
+func readMeminfo(names []string) ([]*uint64, error) {
+	f, err := os.Open(procMeminfo)
+	if err != nil {
+		return nil, err
 	}
 	defer f.Close()
 	s := bufio.NewScanner(f)
 
-	var memTotal, cmaTotal uint64
+	values := make([]*uint64, len(names))
 	for s.Scan() {
-		var p *uint64
 		l := strings.TrimSpace(s.Text())
-		switch {
-		case strings.HasPrefix(l, "MemTotal:"):
-			p = &memTotal
-		case strings.HasPrefix(l, "CmaTotal:"):
-			p = &cmaTotal
-		default:
-			continue
+		for i, name := range names {
+			if !strings.HasPrefix(l, name+":") {
+				continue
+			}
+			fields := strings.Fields(l)
+			if len(fields) != 3 || fields[2] != "kB" {
+				return nil, fmt.Errorf("cannot process unexpected meminfo entry %q", l)
+			}
+			v, err := strconv.ParseUint(fields[1], 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("cannot convert memory size value: %v", err)
+			}
+			value := v * 1024
+			values[i] = &value
 		}
-		fields := strings.Fields(l)
-		if len(fields) != 3 || fields[2] != "kB" {
-			return 0, fmt.Errorf("cannot process unexpected meminfo entry %q", l)
-		}
-		v, err := strconv.ParseUint(fields[1], 10, 64)
-		if err != nil {
-			return 0, fmt.Errorf("cannot convert memory size value: %v", err)
-		}
-		*p = v * 1024
 	}
 	if err := s.Err(); err != nil {
-		return 0, err
+		return nil, err
 	}
-	if memTotal == 0 {
-		return 0, fmt.Errorf("cannot determine the total amount of memory in the system from %s", procMeminfo)
-	}
-	return memTotal - cmaTotal, nil
+	return values, nil
 }
 
 func MockProcMeminfo(newPath string) (restore func()) {

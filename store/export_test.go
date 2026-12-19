@@ -34,7 +34,6 @@ import (
 	"github.com/snapcore/snapd/overlord/auth"
 	"github.com/snapcore/snapd/progress"
 	"github.com/snapcore/snapd/snap"
-	"github.com/snapcore/snapd/snap/squashfs"
 	"github.com/snapcore/snapd/testutil"
 )
 
@@ -171,6 +170,14 @@ func MockDoDownloadReq(f func(ctx context.Context, storeURL *url.URL, cdnHeader 
 	}
 }
 
+func MockAvailableMemory(f func() (uint64, error)) (restore func()) {
+	origAvailableMemory := osutilAvailableMemory
+	osutilAvailableMemory = f
+	return func() {
+		osutilAvailableMemory = origAvailableMemory
+	}
+}
+
 func MockApplyDelta(f func(ctx context.Context, s *Store, name string, deltaPath string, deltaInfo *snap.DeltaInfo, targetPath string, targetSha3_384 string) error) (restore func()) {
 	origApplyDelta := applyDelta
 	applyDelta = f
@@ -200,14 +207,6 @@ func MockHttputilNewHTTPClient(f func(opts *httputil.ClientOptions) *http.Client
 	httputilNewHTTPClient = f
 	return func() {
 		httputilNewHTTPClient = old
-	}
-}
-
-func MockSupportedDeltaFormats(f func(squashfs.DeltaFormatOpts) []string) (restore func()) {
-	old := squashfsSupportedDeltaFormats
-	squashfsSupportedDeltaFormats = f
-	return func() {
-		squashfsSupportedDeltaFormats = old
 	}
 }
 

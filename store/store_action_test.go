@@ -27,7 +27,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -1258,16 +1257,23 @@ func (s *storeActionSuite) TestSnapActionNonDefaultsHeaders(c *C) {
 }
 
 func (s *storeActionSuite) TestSnapActionWithDeltas(c *C) {
-	origUseDeltas := os.Getenv("SNAPD_USE_DELTAS_EXPERIMENTAL")
-	defer os.Setenv("SNAPD_USE_DELTAS_EXPERIMENTAL", origUseDeltas)
-	c.Assert(os.Setenv("SNAPD_USE_DELTAS_EXPERIMENTAL", "1"), IsNil)
+	for _, formats := range [][]string{
+		{"snap-1-1-xdelta3", "xdelta3"},
+		{"xdelta3"},
+		{"snap-1-1-xdelta3"},
+		{"xdelta3", "snap-1-1-xdelta3"},
+	} {
+		s.testSnapActionWithDeltas(c, formats)
+	}
+}
 
+func (s *storeActionSuite) testSnapActionWithDeltas(c *C, formats []string) {
 	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assertRequest(c, r, "POST", snapActionPath)
 		// check device authorization is set, implicitly checking doRequest was used
 		c.Check(r.Header.Get("Snap-Device-Authorization"), Equals, `Macaroon root="device-macaroon"`)
 
-		c.Check(r.Header.Get("Snap-Accept-Delta-Format"), Equals, "snap-1-1-xdelta3,xdelta3")
+		c.Check(r.Header.Get("Snap-Accept-Delta-Format"), Equals, strings.Join(formats, ","))
 		jsonReq, err := io.ReadAll(r.Body)
 		c.Assert(err, IsNil)
 		var req struct {
@@ -1322,7 +1328,7 @@ func (s *storeActionSuite) TestSnapActionWithDeltas(c *C) {
 	cfg := store.Config{
 		StoreBaseURL: mockServerURL,
 	}
-	dauthCtx := &testDauthContext{c: c, device: s.device}
+	dauthCtx := &testDauthContext{c: c, device: s.device, deltaFormats: formats}
 	sto := store.New(&cfg, dauthCtx)
 
 	results, _, err := sto.SnapAction(s.ctx, []*store.CurrentSnap{

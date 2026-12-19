@@ -1,6 +1,14 @@
 summary: Check that the refresh command uses deltas
 
-details: Check that the refresh command uses deltas when downloading a snap.
+details: |
+    Check real store refreshes using both delta formats, configured preference
+    order, platform defaults, and the available-memory threshold. Below 1.5 GiB,
+    use plain xdelta3 when offered, otherwise download the full snap.
+    On arm64, also check defaults for little-only and mixed big.LITTLE CPUs.
+
+    Bind-mounted proc fixtures affect only the isolated Spread worker and are
+    removed during restore. Each refresh removes the target revision and its
+    cache entry afterwards so subsequent cases must download it again.
 
 environment:
     SNAP_NAME_XDELTA3: test-snapd-delta-refresh
@@ -13,19 +21,126 @@ prepare: |
     snap install --edge "$SNAP_NAME_XDELTA3"
     snap install --edge "$SNAP_NAME_SNAP_DELTA"
 
+    cp /proc/meminfo meminfo.original
+    cp meminfo.original meminfo
+    mount --bind "$PWD/meminfo" /proc/meminfo
+    tests.cleanup defer umount /proc/meminfo
+
+    if [ "$(uname -m)" = aarch64 ]; then
+        cp /proc/cpuinfo cpuinfo
+        mount --bind "$PWD/cpuinfo" /proc/cpuinfo
+        tests.cleanup defer umount /proc/cpuinfo
+    fi
+
 restore: |
-     sudo snap unset system experimental.snap-delta-format
+    rm -f meminfo meminfo.original cpuinfo refresh.log
+    snap unset system refresh.delta-formats
 
 execute: |
+    set_available_memory() {
+        # Write in place: replacing the file would leave the bind mount on
+        # the old inode. Preserve other meminfo fields used by squashfs tools.
+        sed "s/^MemAvailable:.*/MemAvailable: $1 kB/" meminfo.original > meminfo
+        MATCH "^MemAvailable: $1 kB$" < /proc/meminfo
+    }
+
+    refresh_and_check() {
+        local expected="$1"
+        local source_revision target_revision target_blob
+        source_revision=$(snap list "$SNAP_NAME_SNAP_DELTA" | awk 'NR == 2 {print $3}')
+        "$TESTSTOOLS"/journal-state start-new-log
+        snap refresh --beta "$SNAP_NAME_SNAP_DELTA"
+        "$TESTSTOOLS"/journal-state get-log > refresh.log
+        not MATCH 'Cache hit for SHA3_384' < refresh.log
+        if [ "$expected" = full ]; then
+            MATCH "Starting download of .*${SNAP_NAME_SNAP_DELTA}_[0-9]+\.snap\.partial" < refresh.log
+            not MATCH 'Successfully (downloaded|applied) delta' < refresh.log
+        else
+            MATCH "Successfully applied delta .*\.snap\.$expected-" < refresh.log
+            not MATCH 'Cannot download or apply deltas' < refresh.log
+        fi
+
+        target_revision=$(snap list "$SNAP_NAME_SNAP_DELTA" | awk 'NR == 2 {print $3}')
+        test "$source_revision" != "$target_revision"
+        target_blob="/var/lib/snapd/snaps/${SNAP_NAME_SNAP_DELTA}_${target_revision}.snap"
+        snap revert "$SNAP_NAME_SNAP_DELTA" --revision="$source_revision"
+        # Cache entries are hardlinks to the snap blob. Remove only this
+        # revision's entry, before removing its installed blob.
+        if [ -d /var/lib/snapd/cache ]; then
+            find /var/lib/snapd/cache -maxdepth 1 -type f -samefile "$target_blob" -delete
+        fi
+        snap remove "$SNAP_NAME_SNAP_DELTA" --revision="$target_revision"
+        test ! -e "$target_blob"
+    }
+
+    set_available_memory 2097152
     echo "Refresh, xdelta3"
-    snap refresh --beta "$SNAP_NAME_XDELTA3"
-    "$TESTSTOOLS"/journal-state match-log "Successfully applied delta"
-
+    snap set system refresh.delta-formats=xdelta3
     "$TESTSTOOLS"/journal-state start-new-log
-    # snap xdelta3 is experimental at the moment
-     sudo snap set system experimental.snap-delta-format=true
+    snap refresh --beta "$SNAP_NAME_XDELTA3"
+    "$TESTSTOOLS"/journal-state match-log 'Successfully applied delta .*\.snap\.xdelta3-'
 
-    echo "Refresh, snap-delta"
-    snap refresh --beta "$SNAP_NAME_SNAP_DELTA"
-    "$TESTSTOOLS"/journal-state match-log "Available deltas returned by store: .*snap-1-1-xdelta3"
-    "$TESTSTOOLS"/journal-state match-log "Successfully applied delta .*snap.snap-1-1-xdelta3"
+    echo "Prefer snap deltas when both formats are offered"
+    snap set system refresh.delta-formats=snap-1-1-xdelta3,xdelta3
+    refresh_and_check snap-1-1-xdelta3
+    MATCH 'Available deltas returned by store: .* snap-1-1-xdelta3 ' < refresh.log
+    MATCH 'Available deltas returned by store: .* xdelta3 ' < refresh.log
+
+    echo "Respect an explicit preference for plain xdelta3"
+    snap set system refresh.delta-formats=xdelta3,snap-1-1-xdelta3
+    refresh_and_check xdelta3
+
+    echo "At exactly 1.5 GiB, snap deltas remain enabled"
+    snap set system refresh.delta-formats=snap-1-1-xdelta3,xdelta3
+    set_available_memory 1572864
+    refresh_and_check snap-1-1-xdelta3
+
+    echo "Below 1.5 GiB, fall back to xdelta3 even when snap deltas are offered"
+    set_available_memory 1572863
+    refresh_and_check xdelta3
+    MATCH 'Available deltas returned by store: .* snap-1-1-xdelta3 ' < refresh.log
+    MATCH 'Available deltas returned by store: .* xdelta3 ' < refresh.log
+    MATCH 'Less than 1.5GB of free RAM, restricting delta formats' < refresh.log
+
+    echo "Below 1.5 GiB, download the full snap when only snap deltas are offered"
+    snap set system refresh.delta-formats=snap-1-1-xdelta3
+    refresh_and_check full
+    MATCH 'Available deltas returned by store: .* snap-1-1-xdelta3 ' < refresh.log
+    not MATCH 'Available deltas returned by store: .* xdelta3 ' < refresh.log
+    MATCH 'not enough free memory to apply the delta formats' < refresh.log
+
+    echo "Check platform defaults with sufficient memory"
+    set_available_memory 2097152
+    snap unset system refresh.delta-formats
+    case "$(uname -m)" in
+        aarch64)
+            echo "Little-only ARM CPUs default to xdelta3"
+            cat > cpuinfo <<'EOF'
+    processor       : 0
+    CPU implementer : 0x41
+    CPU part        : 0xd03
+
+    processor       : 1
+    CPU implementer : 0x41
+    CPU part        : 0xd03
+    EOF
+            cmp cpuinfo /proc/cpuinfo
+            refresh_and_check xdelta3
+
+            echo "One big core enables snap deltas on a mixed ARM system"
+            cat >> cpuinfo <<'EOF'
+
+    processor       : 2
+    CPU implementer : 0x41
+    CPU part        : 0xd08
+    EOF
+            cmp cpuinfo /proc/cpuinfo
+            refresh_and_check snap-1-1-xdelta3
+            ;;
+        x86_64|ppc64le)
+            refresh_and_check snap-1-1-xdelta3
+            ;;
+        *)
+            refresh_and_check xdelta3
+            ;;
+    esac
