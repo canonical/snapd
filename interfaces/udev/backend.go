@@ -191,6 +191,8 @@ func (b *Backend) Setup(appSet *interfaces.SnapAppSet, opts interfaces.Confineme
 	}
 
 	var devCgroupOpts cgroup.SnapDeviceCgroupOptions
+	devCgroupOpts.AllowMknodChar = udevSpec.AllowMknodChar()
+	devCgroupOpts.AllowMknodBlock = udevSpec.AllowMknodBlock()
 	if udevSpec.ControlsDeviceCgroup() {
 		// The spec states that the snap can manage its own device
 		// cgroup (typically applies to container-like snaps), in which

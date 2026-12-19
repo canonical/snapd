@@ -19,6 +19,11 @@
 
 package builtin
 
+import (
+	"github.com/snapcore/snapd/interfaces"
+	"github.com/snapcore/snapd/interfaces/udev"
+)
+
 const nvidiaDriversSupportSummary = `NVIDIA drivers userspace system setup support`
 
 const nvidiaDriversSupportBaseDeclarationPlugs = `
@@ -71,6 +76,13 @@ mknodat - - |S_IFCHR -
 
 type nvidiaDriversSupportInterface struct {
 	commonInterface
+}
+
+func (iface *nvidiaDriversSupportInterface) UDevConnectedPlug(spec *udev.Specification, plug *interfaces.ConnectedPlug, slot *interfaces.ConnectedSlot) error {
+	// The UVM major is allocated dynamically and its device node may not exist
+	// yet. Allow creation without granting read/write access to arbitrary devices.
+	spec.SetAllowMknodChar()
+	return nil
 }
 
 func init() {

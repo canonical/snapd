@@ -28,6 +28,11 @@ enum {
     /* when creating a device cgroup wrapped, do not set up a new cgroup but
      * rather use an existing one */
     SC_DEVICE_CGROUP_FROM_EXISTING = 1,
+    /* On cgroup v2, allow character-device creation independently of the
+     * device allowlist. Read/write and cgroup v1 behavior are unchanged. */
+    SC_DEVICE_CGROUP_ALLOW_MKNOD_CHAR = 2,
+    /* The corresponding creation-only exception for block devices on v2. */
+    SC_DEVICE_CGROUP_ALLOW_MKNOD_BLOCK = 4,
 };
 
 /**

@@ -48,6 +48,8 @@ type Specification struct {
 	securityTags             []string
 	udevadmSubsystemTriggers []string
 	controlsDeviceCgroup     bool
+	allowMknodChar           map[string]bool
+	allowMknodBlock          map[string]bool
 }
 
 func NewSpecification(appSet *interfaces.SnapAppSet) *Specification {
@@ -74,6 +76,46 @@ func (spec *Specification) SetControlsDeviceCgroup() {
 // rules for this snap name.
 func (spec *Specification) ControlsDeviceCgroup() bool {
 	return spec.controlsDeviceCgroup
+}
+
+// SetAllowMknodChar permits character-device creation under cgroup v2 for the
+// apps and hooks in the current scope. Device read/write access is unchanged.
+func (spec *Specification) SetAllowMknodChar() {
+	if spec.allowMknodChar == nil {
+		spec.allowMknodChar = make(map[string]bool)
+	}
+	for _, tag := range spec.securityTags {
+		spec.allowMknodChar[tag] = true
+	}
+}
+
+// AllowMknodChar returns the security tags allowed to create character devices.
+func (spec *Specification) AllowMknodChar() map[string]bool {
+	result := make(map[string]bool, len(spec.allowMknodChar))
+	for tag, allowed := range spec.allowMknodChar {
+		result[tag] = allowed
+	}
+	return result
+}
+
+// SetAllowMknodBlock permits block-device creation under cgroup v2 for the apps
+// and hooks in the current scope. Device read/write access is unchanged.
+func (spec *Specification) SetAllowMknodBlock() {
+	if spec.allowMknodBlock == nil {
+		spec.allowMknodBlock = make(map[string]bool)
+	}
+	for _, tag := range spec.securityTags {
+		spec.allowMknodBlock[tag] = true
+	}
+}
+
+// AllowMknodBlock returns the security tags allowed to create block devices.
+func (spec *Specification) AllowMknodBlock() map[string]bool {
+	result := make(map[string]bool, len(spec.allowMknodBlock))
+	for tag, allowed := range spec.allowMknodBlock {
+		result[tag] = allowed
+	}
+	return result
 }
 
 func (spec *Specification) addEntry(snippet, tag string) {

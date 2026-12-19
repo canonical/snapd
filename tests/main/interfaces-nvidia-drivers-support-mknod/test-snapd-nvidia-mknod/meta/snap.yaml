@@ -1,0 +1,14 @@
+name: test-snapd-nvidia-mknod
+version: '1.0'
+base: core24
+summary: Exercise NVIDIA device-node creation with cgroup v2 filtering
+description: A snap with one authorized device-creation app and one unrelated app
+grade: stable
+confinement: strict
+
+apps:
+    check:
+        command: bin/check
+        plugs: [nvidia-drivers-support]
+    unrelated:
+        command: bin/check
