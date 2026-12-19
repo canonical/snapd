@@ -81,6 +81,12 @@ nested_setup_vm_snapd_dropins() {
     if [ "$use_pkgproxy" = 1 ]; then
         remote.exec "echo [Service] | sudo tee /etc/systemd/system/snapd.service.d/00-pkgproxy.conf"
         remote.exec "echo Environment=SNAPPY_FORCE_API_URL=$PKGPROXY_URL | sudo tee -a /etc/systemd/system/snapd.service.d/00-pkgproxy.conf"
+        # Commands that talk to the store themselves, such as "snap download"
+        # run with remote.exec, do not see the environment of snapd. Give them
+        # pkgproxy as well. A command that sets another URL has its way.
+        if ! remote.exec "grep -q ^SNAPPY_FORCE_API_URL= /etc/environment"; then
+            remote.exec "echo SNAPPY_FORCE_API_URL=$PKGPROXY_URL | sudo tee -a /etc/environment"
+        fi
     fi
     remote.exec "sudo systemctl daemon-reload"
     remote.exec "sudo systemctl start snapd.service snapd.socket"

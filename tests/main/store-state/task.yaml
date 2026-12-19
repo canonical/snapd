@@ -26,6 +26,14 @@ execute: |
     "$TESTSTOOLS"/store-state -h | MATCH "usage: store-state setup-fake-store <DIR>"
     "$TESTSTOOLS"/store-state --help | MATCH "usage: store-state setup-fake-store <DIR>"
 
+    # Check pkgproxy-url command: it is the pkgproxy URL when snapd is set up
+    # to use it, or else nothing.
+    expected_pkgproxy_url=""
+    if [ -f /etc/systemd/system/snapd.service.d/00-pkgproxy.conf ]; then
+        expected_pkgproxy_url="$PKGPROXY_URL"
+    fi
+    test "$("$TESTSTOOLS"/store-state pkgproxy-url)" = "$expected_pkgproxy_url"
+
     # install test snap dependency before switching to fake store
     base_dep="$(gojq -r --yaml-input '.base' < snap/meta/snap.yaml.in)"
     snap install "$base_dep"
@@ -37,6 +45,9 @@ execute: |
     systemctl is-active fakestore
     ss -ntlp | MATCH "127.0.0.1:11028"
     snap info core | NOMATCH "store-url:.*https://snapcraft.io"
+
+    # Check pkgproxy-url command with the fake store, which it does not report
+    test "$("$TESTSTOOLS"/store-state pkgproxy-url)" = "$expected_pkgproxy_url"
 
     # Check make-snap-installable command with snap-id
     create_snap() {

@@ -3,6 +3,7 @@
 set -e
 
 STORE_CONFIG=/etc/systemd/system/snapd.service.d/store.conf
+PKGPROXY_CONFIG=/etc/systemd/system/snapd.service.d/00-pkgproxy.conf
 
 show_help() {
     echo "usage: store-state setup-fake-store <DIR>"
@@ -13,6 +14,7 @@ show_help() {
     echo "       store-state make-component-installable --snap-id <ID> --component-revision <REV> --snap-revision <REV> [--noack ] <DIR> <SNAP_PATH>"
     echo "       store-state init-fake-refreshes <DIR>"
     echo "       store-state add-to-channel <DIR> <FILENAME> <CHANNEL>"
+    echo "       store-state pkgproxy-url"
 }
 
 _configure_store_backends(){
@@ -26,6 +28,18 @@ Environment=$*
 EOF
     systemctl daemon-reload
     systemctl start snapd.socket
+}
+
+# Print the URL of pkgproxy when snapd is set up to use it, or nothing
+# otherwise. Commands that download from the store without going through
+# snapd, such as "snap download" or "snap prepare-image", do not see the
+# environment of the snapd service and can be given this value as
+# SNAPPY_FORCE_API_URL. This is never the fake store: tests set that up for
+# snapd while they keep downloading from the real store.
+pkgproxy_url(){
+    if [ -f "$PKGPROXY_CONFIG" ]; then
+        sed -n -e 's/^Environment=SNAPPY_FORCE_API_URL=//p' "$PKGPROXY_CONFIG"
+    fi
 }
 
 # TODO: consider if we can fully drop staging store support. nothing ever seems
@@ -227,7 +241,10 @@ setup_fake_store(){
     local https_proxy=${https_proxy:-}
     local http_proxy=${http_proxy:-}
     local port="11028"
-    systemd-run --unit fakestore --setenv SNAPD_DEBUG=1 --setenv SNAPD_DEBUG_HTTP=7 --setenv SNAPPY_TESTING=1 --setenv SNAPPY_USE_STAGING_STORE="$SNAPPY_USE_STAGING_STORE" fakestore run --dir "$top_dir" --addr "localhost:$port" --https-proxy="${https_proxy}" --http-proxy="${http_proxy}" --assert-fallback
+    # The fake store looks up missing assertions in the online store, which it
+    # reaches through pkgproxy when it is given the URL. pkgproxy may be among
+    # the hosts that are not to be reached through the proxy.
+    systemd-run --unit fakestore --setenv SNAPD_DEBUG=1 --setenv SNAPD_DEBUG_HTTP=7 --setenv SNAPPY_TESTING=1 --setenv SNAPPY_USE_STAGING_STORE="$SNAPPY_USE_STAGING_STORE" --setenv PKGPROXY_URL="$(pkgproxy_url)" --setenv no_proxy="${no_proxy:-}" --setenv NO_PROXY="${NO_PROXY:-}" fakestore run --dir "$top_dir" --addr "localhost:$port" --https-proxy="${https_proxy}" --http-proxy="${http_proxy}" --assert-fallback
 
     # Configure snapd to use the controlled store
     _configure_store_backends "SNAPPY_FORCE_API_URL=http://localhost:$port" "SNAPPY_USE_STAGING_STORE=$SNAPPY_USE_STAGING_STORE"
