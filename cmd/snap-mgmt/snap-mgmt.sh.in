@@ -224,6 +224,9 @@ purge() {
     echo "Removing features exported from snapd to helper tools"
     rm -rf /var/lib/snapd/features
 
+    echo "Removing NVIDIA tool links exported by the cuda-driver-libs interface"
+    rm -rf /var/lib/snapd/export/cuda-bin
+
     echo "Final directory cleanup"
     for snap_mount_dir in /snap /var/lib/snapd/snap; do
         if [ -L "$snap_mount_dir" ]; then
