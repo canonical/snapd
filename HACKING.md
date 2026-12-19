@@ -97,17 +97,33 @@ sudo snap install lxd
 sudo lxd init --minimal
 ```
 
+If you have Docker running, make sure to [adjust iptables rules to allow LXD's network access to work correctly alongside Docker](https://canonical.com/lxd/docs/latest/howto/network_bridge_firewalld/#prevent-connectivity-issues-with-lxd-and-docker):
+```
+sudo iptables  -I DOCKER-USER -i lxdbr0 -j ACCEPT
+sudo ip6tables -I DOCKER-USER -i lxdbr0 -j ACCEPT
+sudo iptables  -I DOCKER-USER -o lxdbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+sudo ip6tables -I DOCKER-USER -o lxdbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+```
+
+You may also need to disable the UFW firewall, if you are using it, or [configure it to allow LXD traffic](https://oneuptime.com/blog/post/2026-03-02-how-to-configure-lxd-firewall-rules-on-ubuntu/view).
+
 Then run snapcraft:
 
 ```
-snapcraft
+snapcraft pack
 ```
+
+(If this doesn't work and says you need to `Clean incompatible instance and retry the requested operation.`, you can `lxc project delete -f snapcraft` and try again.)
 
 Now the snapd snap that was just built can be installed with:
 
 ```
 sudo snap install --dangerous snapd_*.snap
 ```
+
+Note that **this does not replace the system `snapd` on Ubuntu!** Ubuntu 26.04
+ships a `snapd.service` that loads `/usr/lib/snapd/snapd` from the `snapd` APT
+package.
 
 To go back to using snapd from the store instead of the custom version we 
 installed (since it will not get updates as it was installed dangerously), you
