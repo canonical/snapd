@@ -95,7 +95,14 @@ func (s *accelSuite) TestConnectedPlugSnippet(c *C) {
 	err = apparmorSpec.AddConnectedPlug(s.iface, s.plug, s.slot)
 	c.Assert(err, IsNil)
 	c.Assert(apparmorSpec.SecurityTags(), DeepEquals, []string{"snap.accel.app"})
-	c.Assert(apparmorSpec.SnippetForTag("snap.accel.app"), testutil.Contains, "/dev/accel/accel* rw,\n")
+	for _, rule := range []string{
+		"/dev/accel/accel* rw,",
+		"/sys/class/accel/ r,",
+		"/sys/class/accel/accel[0-9]*/ r,",
+		"/sys/devices/pci*/**/accel/{,accel[0-9]*/} r,",
+	} {
+		c.Check(apparmorSpec.SnippetForTag("snap.accel.app"), testutil.Contains, rule+"\n")
+	}
 
 	appSet, err = interfaces.NewSnapAppSet(s.plug.Snap(), nil)
 	c.Assert(err, IsNil)

@@ -36,6 +36,12 @@ const accelConnectedPlugAppArmor = `
 # https://docs.kernel.org/accel/introduction.html
 #
 /dev/accel/accel* rw,
+
+# Vendor-neutral discovery of accel devices through the accel class. The class
+# entries are symlinks into /sys/devices, and AppArmor checks the resolved path.
+/sys/class/accel/ r,
+/sys/class/accel/accel[0-9]*/ r,
+/sys/devices/pci*/**/accel/{,accel[0-9]*/} r,
 `
 
 var accelConnectedPlugUDev = []string{

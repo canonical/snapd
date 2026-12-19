@@ -90,6 +90,10 @@ network netlink raw,
 @{PROC}/scsi/{,**} r,
 @{PROC}/device-tree/{,**} r,
 /sys/kernel/debug/usb/devices r,
+
+# Intel NPU (intel_vpu) driver and firmware versions, e.g. for intel-npu-smi.
+/sys/module/intel_vpu/version r,
+/sys/kernel/debug/accel/*/fw_version r,
 @{PROC}/sys/abi/{,*} r,
 
 # hwinfo --short
