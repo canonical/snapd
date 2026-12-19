@@ -35,14 +35,24 @@ execute: |
     grep -v "x-snapd.origin=rootfs" /run/snapd/ns/snap.test-snapd-content-plug.fstab \
         | diff -u - /var/lib/snapd/mount/snap.test-snapd-content-plug.fstab
 
+    ns_file=/run/snapd/ns/test-snapd-content-plug.mnt
+    test -e "$ns_file"
+
     echo "When the plug is disconnected"
     snap disconnect test-snapd-content-plug:shared-content-plug test-snapd-content-slot:shared-content-slot
 
-    echo "Then the fstab files are removed"
+    echo "Then the idle consumer namespace is discarded and the fstab files are removed"
+    test ! -e "$ns_file"
     [ "$(find /var/lib/snapd/mount -type f -name "*.fstab" | wc -l)" -eq 0 ]
+
+    snap run --shell test-snapd-content-plug.content-plug -c true
+    test -e "$ns_file"
 
     echo "When the plug is reconnected"
     snap connect test-snapd-content-plug:shared-content-plug test-snapd-content-slot:shared-content-slot
 
-    echo "Then the fstab files are recreated"
+    echo "Then the idle consumer namespace is discarded and the fstab files are recreated"
+    test ! -e "$ns_file"
     [ "$(find /var/lib/snapd/mount -type f -name "*.fstab" | wc -l)" -gt 0 ]
+    test-snapd-content-plug.content-plug | MATCH "Some shared content"
+    test -e "$ns_file"

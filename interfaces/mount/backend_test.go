@@ -427,11 +427,18 @@ func (s *backendSuite) TestSetupUpdateChangedRemoved(c *C) {
 	doSetup()
 	c.Check(cmd.Calls(), HasLen, 0)
 
-	// a running app prevents discard, so update instead
+	// a running app during undo prevents discard, so update instead
 	s.mockCgroup(c, "a/b/c/snap.snap-name.foo.123123123123.scope")
 	mode = modeUpdate
 	doSetup()
 	c.Check(cmd.Calls(), DeepEquals, [][]string{{"snap-update-ns", "snap-name"}})
+	cmd.ForgetCalls()
+
+	// when the app exits before the next undo, discard the namespace
+	c.Assert(os.RemoveAll(s.cgroupRoot()), IsNil)
+	mode = modeStart
+	doSetup()
+	c.Check(cmd.Calls(), DeepEquals, [][]string{{"snap-discard-ns", "--snap-already-locked", "snap-name"}})
 }
 
 func (s *backendSuite) TestSetupEndureUpdatesError(c *C) {

@@ -1014,11 +1014,11 @@ func (m *InterfaceManager) doConnect(task *state.Task, _ *tomb.Tomb) (err error)
 		if err != nil {
 			return err
 		}
-		side := forSlotSnap
+		reason := interfaces.SnapSetupReasonSlotConnectionChange
 		if plugRef.Snap == slotRef.Snap {
-			side = forPlugSnap
+			reason = interfaces.SnapSetupReasonPlugConnectionChange
 		}
-		if err := m.setupSnapSecurityFor(task, slotAppSet, slotOpts, side, perfTimings); err != nil {
+		if err := m.setupSnapSecurityFor(task, slotAppSet, slotOpts, reason, perfTimings); err != nil {
 			return err
 		}
 
@@ -1030,7 +1030,7 @@ func (m *InterfaceManager) doConnect(task *state.Task, _ *tomb.Tomb) (err error)
 		if err != nil {
 			return err
 		}
-		if err := m.setupSnapSecurityFor(task, plugAppSet, plugOpts, forPlugSnap, perfTimings); err != nil {
+		if err := m.setupSnapSecurityFor(task, plugAppSet, plugOpts, interfaces.SnapSetupReasonPlugConnectionChange, perfTimings); err != nil {
 			return err
 		}
 	} else {
@@ -1141,12 +1141,12 @@ func (m *InterfaceManager) doDisconnect(task *state.Task, _ *tomb.Tomb) error {
 			return err
 		}
 
-		side := forPlugSnap
+		reason := interfaces.SnapSetupReasonPlugConnectionChange
 		if snapInfo.InstanceName() == slotRef.Snap && plugRef.Snap != slotRef.Snap {
-			side = forSlotSnap
+			reason = interfaces.SnapSetupReasonSlotConnectionChange
 		}
 
-		if err := m.setupSnapSecurityFor(task, appSet, opts, side, perfTimings); err != nil {
+		if err := m.setupSnapSecurityFor(task, appSet, opts, reason, perfTimings); err != nil {
 			return err
 		}
 	}
@@ -1270,7 +1270,11 @@ func (m *InterfaceManager) undoDisconnect(task *state.Task, _ *tomb.Tomb) error 
 	if err != nil {
 		return err
 	}
-	if err := m.setupSnapSecurity(task, slotAppSet, slotOpts, perfTimings); err != nil {
+	reason := interfaces.SnapSetupReasonSlotConnectionChange
+	if plugRef.Snap == slotRef.Snap {
+		reason = interfaces.SnapSetupReasonPlugConnectionChange
+	}
+	if err := m.setupSnapSecurityFor(task, slotAppSet, slotOpts, reason, perfTimings); err != nil {
 		return err
 	}
 
@@ -1282,7 +1286,7 @@ func (m *InterfaceManager) undoDisconnect(task *state.Task, _ *tomb.Tomb) error 
 	if err != nil {
 		return err
 	}
-	if err := m.setupSnapSecurity(task, plugAppSet, plugOpts, perfTimings); err != nil {
+	if err := m.setupSnapSecurityFor(task, plugAppSet, plugOpts, interfaces.SnapSetupReasonPlugConnectionChange, perfTimings); err != nil {
 		return err
 	}
 
@@ -1380,7 +1384,11 @@ func (m *InterfaceManager) undoConnect(task *state.Task, _ *tomb.Tomb) error {
 	if err != nil {
 		return err
 	}
-	if err := m.setupSnapSecurity(task, slotAppSet, slotOpts, perfTimings); err != nil {
+	reason := interfaces.SnapSetupReasonSlotConnectionChange
+	if plugRef.Snap == slotRef.Snap {
+		reason = interfaces.SnapSetupReasonPlugConnectionChange
+	}
+	if err := m.setupSnapSecurityFor(task, slotAppSet, slotOpts, reason, perfTimings); err != nil {
 		return err
 	}
 
@@ -1392,7 +1400,7 @@ func (m *InterfaceManager) undoConnect(task *state.Task, _ *tomb.Tomb) error {
 	if err != nil {
 		return err
 	}
-	if err := m.setupSnapSecurity(task, plugAppSet, plugOpts, perfTimings); err != nil {
+	if err := m.setupSnapSecurityFor(task, plugAppSet, plugOpts, interfaces.SnapSetupReasonPlugConnectionChange, perfTimings); err != nil {
 		return err
 	}
 
