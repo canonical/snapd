@@ -576,6 +576,10 @@ jobs:
           fi
         done
         echo "SPREAD_USE_PREBUILT_PACKAGES=$SPREAD_USE_PREBUILT_PACKAGES" >> $GITHUB_ENV
+        # Packages will be built on the test systems, where .git is not available.
+        if [ "$SPREAD_USE_PREBUILT_PACKAGES" = false ]; then
+          ./packaging/export-source
+        fi
 
     - name: Download snapd snap
       if: ${{ env.SKIP_SPREAD_LABEL != 'true' && env.RUN_TESTS == 'true' }}

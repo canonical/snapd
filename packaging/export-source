@@ -1,0 +1,46 @@
+#!/bin/bash
+
+# export-source - Export the source code for use outside of a git checkout
+#
+# Spread does not copy the .git directory to the test systems, so pack-source
+# cannot use git archive there. This script runs on the host, where the git
+# repository is available, and writes a source archive that gets copied along
+# with the rest of the tree. It is used by pack-source as a replacement for git
+# archive whenever there is no .git directory.
+#
+# Uncommitted changes to tracked files are included. Untracked files are not,
+# use "git add" to include them.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+if [ ! -e .git ]; then
+	echo "error: cannot export source: not a git checkout" >&2
+	exit 1
+fi
+
+if git diff --quiet HEAD; then
+	echo "exporting source from HEAD"
+	ref=HEAD
+else
+	echo "exporting source from HEAD with uncommitted changes"
+	# Create a commit with changes to tracked files, without touching the
+	# branch, the index, the working tree or the list of stashes. The identity
+	# is only required by git and is not used.
+	ref=$(
+		GIT_AUTHOR_NAME=snapd GIT_AUTHOR_EMAIL=snapd@localhost \
+			GIT_COMMITTER_NAME=snapd GIT_COMMITTER_EMAIL=snapd@localhost \
+			git stash create
+	)
+fi
+
+if [ -n "$(git ls-files --others --exclude-standard)" ]; then
+	echo "note: untracked files are not exported, use \"git add\" to include them"
+fi
+
+# Remove the old archive first, so that it is never used if we fail below.
+rm -rf built-src
+mkdir built-src
+git archive --format=tar --output=built-src/snapd.tar.tmp "$ref"
+mv built-src/snapd.tar.tmp built-src/snapd.tar
