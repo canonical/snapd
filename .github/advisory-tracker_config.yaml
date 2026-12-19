@@ -29,6 +29,51 @@ priority_map:
 readiness:
   min_description_chars: 80
 
+# Advisory states are the master list, low to high: triage, draft, published,
+# closed.
+#
+# Policy describes the move when it is allowed. It does not turn a row on.
+# - to-advisory moves the advisory only upward, to the lowest mapped child,
+#   and only when that child is ahead of the advisory, and comments on those
+#   Jira tickets. A lower child does not pull the advisory back. Every child must
+#   be at least that high. Jira cannot publish or close an advisory, because
+#   the people who can transition a child ticket are a wider set than the
+#   GitHub advisory admins. Publishing and closing stay on GitHub.
+# - to-jira moves a ticket only upward, and only when the advisory is ahead
+#   of that ticket, and comments on that ticket. The destination is the
+#   first status listed for the advisory's state. For draft that is In
+#   Progress, not BLOCKED.
+# - both applies both of those policies.
+#
+# A row is allowed to write only when its direction says so, and
+# ADVISORY_TRACKER_CREATE is true. none is not allowed to write.
+# to-advisory allows the to-advisory policy. to-jira allows the to-jira
+# policy. both allows both. In Progress, BLOCKED, In Review, and To Be
+# Deployed are to-advisory. Untriaged, Done, and Rejected are none.
+# GitHub cannot be set to triage.
+state_map:
+  - advisory: triage
+    jira: Untriaged
+    direction: none
+  - advisory: draft
+    jira: "In Progress"
+    direction: to-advisory
+  - advisory: draft
+    jira: BLOCKED
+    direction: to-advisory
+  - advisory: draft
+    jira: "In Review"
+    direction: to-advisory
+  - advisory: draft
+    jira: "To Be Deployed"
+    direction: to-advisory
+  - advisory: published
+    jira: Done
+    direction: none
+  - advisory: closed
+    jira: Rejected
+    direction: none
+
 # Both events use MATTERMOST_NEW_ADVISORY_WEBHOOK_URL.
 # created is one message per new ticket.
 # not_created is one message for the run when a triage or draft advisory

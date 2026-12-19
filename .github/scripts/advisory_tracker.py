@@ -14,7 +14,12 @@ Commands:
                 ADVISORY_TRACKER_CREATE is true.
 
 A follow-up can continue after the petname is published on the advisory.
-This command stops once the ticket exists and that announcement is done.
+State sync then runs. The policy is how a move behaves when it is allowed:
+to-advisory moves the advisory only upward, to the lowest child that is
+ahead of it. to-jira moves a ticket only upward, when the advisory is ahead
+of that ticket. both applies both policies. A row is allowed only when its
+direction is to-advisory, to-jira, or both, and ADVISORY_TRACKER_CREATE is
+true. none is not allowed to write.
 
 Environment, all read from the process environment:
   SNAPD_ADVISORY_GITHUB_TOKEN  read advisories and update a summary
@@ -30,8 +35,9 @@ Environment, all read from the process environment:
   MATTERMOST_NEW_ADVISORY_WEBHOOK_URL
                                full incoming webhook; POST {"text": ...}
   ADVISORY_TRACKER_CREATE      the string true allows Jira ticket creation,
-                               the parent tracking table, and the advisory
-                               petname and Snapd PSIRT collaborator access
+                               the parent tracking table, advisory state sync,
+                               and the advisory petname and Snapd PSIRT
+                               collaborator access
   ADVISORY_TRACKER_NOTIFY      the string true allows Mattermost posts.
                                A not-created notice is still posted when CREATE
                                is off
@@ -110,6 +116,9 @@ SUMMARY_SHAPE_RE = re.compile(r"^[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)+(?:\s+\d+)?
 GENERATED_NAME_RE = re.compile(r"^[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)+$")
 NAME_DRAW_LIMIT = 20
 ADVISORY_TEAM_SLUG = "snapd-psirt"
+ADVISORY_STATES = ("triage", "draft", "published", "closed")
+ADVISORY_STATE_RANK = {name: rank for rank, name in enumerate(ADVISORY_STATES)}
+SYNC_DIRECTIONS = ("none", "to-advisory", "to-jira", "both")
 KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 MAP_KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_']*(?: [A-Za-z_][A-Za-z0-9_']*)*")
 
@@ -164,6 +173,19 @@ class UrllibClient(HttpClient):
 
 
 @dataclass(frozen=True)
+class StateRelation:
+    jira: str
+    advisory: str
+    direction: str
+
+    def drives_advisory(self) -> bool:
+        return self.direction in {"to-advisory", "both"}
+
+    def drives_jira(self) -> bool:
+        return self.direction in {"to-jira", "both"}
+
+
+@dataclass(frozen=True)
 class Config:
     parent_key: str
     project_key: str
@@ -172,6 +194,7 @@ class Config:
     priority_map: dict[str, str]
     min_description_chars: int
     notify: dict[str, tuple[str, ...]]
+    state_map: tuple[StateRelation, ...]
 
 
 @dataclass(frozen=True)
@@ -490,6 +513,7 @@ def config_from_mapping(raw: Mapping[str, Any]) -> Config:
             if channel not in CHANNELS:
                 raise TrackerError(f"cannot load config: unknown channel {channel}")
         notify[event] = tuple(channels)
+    state_map = _state_map(raw.get("state_map"))
     return Config(
         parent_key=parent_key,
         project_key=project_key,
@@ -498,7 +522,38 @@ def config_from_mapping(raw: Mapping[str, Any]) -> Config:
         priority_map=priority_map,
         min_description_chars=minimum,
         notify=notify,
+        state_map=state_map,
     )
+
+
+def _state_map(value: Any) -> tuple[StateRelation, ...]:
+    if not isinstance(value, list) or not value:
+        raise TrackerError("cannot load config: state_map must be a list")
+    relations: list[StateRelation] = []
+    seen_jira: set[str] = set()
+    for item in value:
+        if not isinstance(item, dict):
+            raise TrackerError("cannot load config: state_map entries must be mappings")
+        jira = _require_string(item.get("jira"), "state_map.jira")
+        advisory = _require_string(item.get("advisory"), "state_map.advisory")
+        direction = _require_string(item.get("direction"), "state_map.direction")
+        if advisory not in ADVISORY_STATE_RANK:
+            raise TrackerError(
+                f"cannot load config: state_map advisory {advisory} is unknown"
+            )
+        if direction not in SYNC_DIRECTIONS:
+            raise TrackerError(
+                f"cannot load config: state_map direction {direction} is unknown"
+            )
+        if advisory in {"published", "closed"} and direction in {"to-advisory", "both"}:
+            raise TrackerError(
+                f"cannot load config: state_map cannot drive advisory {advisory} from Jira"
+            )
+        if jira in seen_jira:
+            raise TrackerError(f"cannot load config: duplicate Jira status {jira}")
+        seen_jira.add(jira)
+        relations.append(StateRelation(jira=jira, advisory=advisory, direction=direction))
+    return tuple(relations)
 
 
 def extract_codename(summary: str) -> str | None:
@@ -1624,6 +1679,67 @@ class Tracker:
             data={"fields": {"priority": {"name": name}}},
         )
 
+    def set_advisory_state(self, ghsa_id: str, state: str) -> None:
+        result = self._advisory_request(
+            "PATCH",
+            f"https://api.github.com/repos/{self.repo}/security-advisories/{ghsa_id}",
+            {"state": state},
+        )
+        if result.status != 200:
+            raise TrackerError(
+                f"cannot set advisory state {state}: HTTP {result.status}",
+                result.status,
+            )
+
+    def comment_on_issue(self, key: str, text: str) -> None:
+        _call_jira(
+            self.jira.add_comment,
+            key,
+            data={"body": adf_doc([text])},
+        )
+
+    def set_status(self, key: str, status_name: str) -> None:
+        payload = _call_jira(self.jira.get_transitions, key) or {}
+        if not isinstance(payload, dict):
+            raise TrackerError(f"cannot move {key} to {status_name}")
+        transitions = payload.get("transitions") or []
+        if not isinstance(transitions, list):
+            raise TrackerError(f"cannot move {key} to {status_name}")
+        for trans in transitions:
+            if not isinstance(trans, dict):
+                continue
+            dest = ((trans.get("to") or {}).get("name")) or ""
+            if dest.lower() != status_name.lower():
+                continue
+            transition_id = trans.get("id")
+            if isinstance(transition_id, int):
+                transition_id = str(transition_id)
+            if not isinstance(transition_id, str) or transition_id == "":
+                continue
+            _call_jira(
+                self.jira.do_transition,
+                key,
+                data={"transition": {"id": transition_id}},
+            )
+            return
+        raise TrackerError(f"cannot move {key} to {status_name}")
+
+    def _advisory_request(
+        self, method: str, url: str, payload: Mapping[str, Any]
+    ) -> HttpResult:
+        return self.client.request(
+            method,
+            url,
+            {
+                "Authorization": f"Bearer {github_token(self.env)}",
+                "Accept": "application/vnd.github+json",
+                "Content-Type": "application/json",
+                "User-Agent": "snapd-advisory-tracker",
+                "X-GitHub-Api-Version": "2026-03-10",
+            },
+            _json_bytes(payload),
+        )
+
     def description_of(self, key: str) -> Any:
         payload = _call_jira(self.jira.get_issue, key, fields="description")
         if not isinstance(payload, dict):
@@ -2006,6 +2122,170 @@ def _ensure_priority(
         _remember_error(report, row, f"{row.ghsa_id}: {exc}")
 
 
+def _relation_for_jira(config: Config, status: str) -> StateRelation | None:
+    for relation in config.state_map:
+        if relation.jira == status:
+            return relation
+    return None
+
+
+def _jira_target(config: Config, advisory_state: str) -> StateRelation | None:
+    """Return the status a to-jira sync moves a lower ticket to.
+
+    Several Jira statuses can share an advisory state. The first of those
+    that drives Jira is the transition target, so file order chooses it.
+    """
+    for relation in config.state_map:
+        if relation.advisory == advisory_state and relation.drives_jira():
+            return relation
+    return None
+
+
+def _sync_note(
+    tracker: Tracker, report: Report, row: AdvisoryRow, mode: str, text: str
+) -> None:
+    # A summary outside a workflow run only reports. It does not say the
+    # move was refused. That matches the advisory rename path.
+    if mode == "summary" and not summary_writes_allowed(tracker):
+        return
+    if preview_writes_allowed(tracker, report, mode):
+        row.notifications.append(f"would {text}")
+        return
+    if (
+        not tracker.permissions.advisory_tracker_create
+        and "not synced" not in row.notifications
+    ):
+        row.notifications.append("not synced")
+
+
+def _status_of(latest: dict[str, str], issue: Issue) -> str:
+    return latest.get(issue.key, issue.status)
+
+
+def _jira_is_behind(
+    config: Config, status: str, advisory_state: str, target: str
+) -> bool:
+    """A to-jira move is allowed only while the ticket is strictly lower."""
+    relation = _relation_for_jira(config, status)
+    rank = ADVISORY_STATE_RANK.get(advisory_state)
+    if relation is None or rank is None:
+        return False
+    return ADVISORY_STATE_RANK[relation.advisory] < rank and status != target
+
+
+def _sync_states(
+    tracker: Tracker,
+    report: Report,
+    row: AdvisoryRow,
+    children: Sequence[Issue],
+    writes: Permissions,
+    mode: str,
+    latest: dict[str, str],
+) -> None:
+    if not children:
+        return
+    paired: list[tuple[Issue, StateRelation]] = []
+    for issue in children:
+        relation = _relation_for_jira(
+            tracker.config, _status_of(latest, issue)
+        )
+        if relation is None:
+            continue
+        paired.append((issue, relation))
+    if not paired:
+        return
+    lowest_rank = min(ADVISORY_STATE_RANK[relation.advisory] for _, relation in paired)
+    lowest = [
+        (issue, relation)
+        for issue, relation in paired
+        if ADVISORY_STATE_RANK[relation.advisory] == lowest_rank
+    ]
+    target = lowest[0][1].advisory
+    forwarded = False
+    current_rank = ADVISORY_STATE_RANK.get(row.state)
+    jira_ahead = (
+        current_rank is not None and ADVISORY_STATE_RANK[target] > current_rank
+    )
+    if any(relation.drives_advisory() for _, relation in lowest) and jira_ahead:
+        if target == "triage":
+            _remember_error(report, row, f"{row.ghsa_id}: cannot set advisory state triage")
+        elif not writes.advisory_tracker_create:
+            _sync_note(tracker, report, row, mode, f"set state {target}")
+        else:
+            try:
+                tracker.set_advisory_state(row.ghsa_id, target)
+            except TrackerError as exc:
+                if exc.status in {401, 403}:
+                    raise
+                _remember_error(report, row, f"{row.ghsa_id}: {exc}")
+            else:
+                previous = row.state
+                row.state = target
+                forwarded = True
+                row.notifications.append(f"set state {target}")
+                for issue, _relation in lowest:
+                    status = _status_of(latest, issue)
+                    try:
+                        tracker.comment_on_issue(
+                            issue.key,
+                            f"{AUTOMATION_MARK} set advisory state from {previous} "
+                            f"to {target} because this ticket is {status}.",
+                        )
+                    except TrackerError as exc:
+                        if exc.status in {401, 403}:
+                            raise
+                        _remember_error(report, row, f"{row.ghsa_id}: {exc}")
+    if forwarded:
+        return
+    backward = _jira_target(tracker.config, row.state)
+    if backward is None:
+        return
+    lagging = [
+        issue
+        for issue, _relation in paired
+        if _jira_is_behind(
+            tracker.config, _status_of(latest, issue), row.state, backward.jira
+        )
+    ]
+    if not lagging:
+        return
+    keys = ", ".join(issue.key for issue in lagging)
+    if not writes.advisory_tracker_create:
+        _sync_note(tracker, report, row, mode, f"set {keys} to {backward.jira}")
+        for issue in lagging:
+            latest[issue.key] = backward.jira
+        return
+    changed: list[str] = []
+    for issue in lagging:
+        status = _status_of(latest, issue)
+        if not _jira_is_behind(tracker.config, status, row.state, backward.jira):
+            continue
+        try:
+            tracker.set_status(issue.key, backward.jira)
+        except TrackerError as exc:
+            if exc.status in {401, 403}:
+                raise
+            _remember_error(report, row, f"{row.ghsa_id}: {exc}")
+            continue
+        latest[issue.key] = backward.jira
+        changed.append(issue.key)
+        if issue.key == row.issue_key:
+            row.issue_status = backward.jira
+        try:
+            tracker.comment_on_issue(
+                issue.key,
+                f"{AUTOMATION_MARK} set status from {status} to {backward.jira} "
+                f"because the advisory state is {row.state}.",
+            )
+        except TrackerError as exc:
+            if exc.status in {401, 403}:
+                raise
+            _remember_error(report, row, f"{row.ghsa_id}: {exc}")
+    if not changed:
+        return
+    row.notifications.append(f"set {', '.join(changed)} to {backward.jira}")
+
+
 def _process(
     tracker: Tracker,
     report: Report,
@@ -2014,6 +2294,7 @@ def _process(
     writes: Permissions,
     used: set[str],
     mode: str,
+    latest: dict[str, str],
 ) -> None:
     row = _row_from_advisory(advisory, tracker.config, tracker.repo)
     report.advisories.append(row)
@@ -2069,7 +2350,9 @@ def _process(
     if not created_now:
         _ensure_bug_link(tracker, report, row, issue, writes, mode)
         _ensure_priority(tracker, report, row, issue, writes, mode)
+    sync_children = epic if epic else [issue]
     if named_on_advisory:
+        _sync_states(tracker, report, row, sync_children, writes, mode, latest)
         return
     try:
         _publish_codename(tracker, report, row, related, writes, mode, used)
@@ -2077,6 +2360,7 @@ def _process(
         if exc.status in {401, 403}:
             raise
         _remember_error(report, row, str(exc))
+    _sync_states(tracker, report, row, sync_children, writes, mode, latest)
 
 
 def execute(
@@ -2123,9 +2407,13 @@ def execute(
         advisory_tracker_notify=active and tracker.permissions.advisory_tracker_notify,
     )
     used = collect_used_codenames(advisories, children)
+    # Issue is frozen and the child list is loaded once. A status written
+    # for one advisory has to be visible to the next, or a shared ticket
+    # can be moved back down.
+    latest: dict[str, str] = {}
     for advisory in advisories:
         try:
-            _process(tracker, report, advisory, children, writes, used, mode)
+            _process(tracker, report, advisory, children, writes, used, mode, latest)
         except TrackerError as exc:
             if exc.status in {401, 403}:
                 raise
