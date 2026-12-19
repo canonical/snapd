@@ -164,6 +164,7 @@ func (s *DockerSupportInterfaceSuite) TestSanitizePlugWithPrivilegedTrue(c *C) {
 	c.Assert(apparmorSpec.AddConnectedPlug(s.iface, s.privContainersPlug, s.slot), IsNil)
 	c.Assert(apparmorSpec.SecurityTags(), DeepEquals, []string{"snap.docker.app"})
 	c.Assert(apparmorSpec.SnippetForTag("snap.docker.app"), testutil.Contains, `change_profile unsafe /**,`)
+	c.Check(apparmorSpec.SnippetForTag("snap.docker.app"), testutil.Contains, "/[^s]** rwklix,\n")
 
 	appSet, err = interfaces.NewSnapAppSet(s.privContainersPlug.Snap(), nil)
 	c.Assert(err, IsNil)
@@ -257,6 +258,9 @@ func (s *DockerSupportInterfaceSuite) TestAppArmorSpec(c *C) {
 	c.Check(spec.SnippetForTag("snap.docker.app"), testutil.Contains, `signal (send, receive) peer="@{profile_name}//&cri-containerd.apparmor.d",`)
 	c.Check(spec.SnippetForTag("snap.docker.app"), testutil.Contains, `ptrace (read, readby, trace, tracedby) peer="cri-containerd.apparmor.d//&@{profile_name}",`)
 	c.Check(spec.SnippetForTag("snap.docker.app"), testutil.Contains, `ptrace (read, readby, trace, tracedby) peer="@{profile_name}//&cri-containerd.apparmor.d",`)
+	c.Check(spec.SnippetForTag("snap.docker.app"), testutil.Contains, `unix (send, receive, connect, accept) peer=(label=docker-default),`)
+	c.Check(spec.SnippetForTag("snap.docker.app"), testutil.Contains, `unix (send, receive, connect, accept) peer=(label=cri-containerd.apparmor.d),`)
+	c.Check(spec.SnippetForTag("snap.docker.app"), testutil.Contains, `unix (bind, listen) addr="@**",`)
 
 	// test with apparmor userns support too
 	restore = apparmor_sandbox.MockFeatures(nil, nil, []string{"userns"}, nil)
@@ -655,6 +659,15 @@ ptrace (read, trace) peer=cri-containerd.apparmor.d,
 ptrace (read, readby, trace, tracedby) peer="cri-containerd.apparmor.d//&@{profile_name}",
 ptrace (read, readby, trace, tracedby) peer="@{profile_name}//&cri-containerd.apparmor.d",
 
+# AppArmor matches unix peers per profile, not by the stacked label, so allow the
+# container part here (the base template already allows @{profile_name}).
+unix (send, receive, connect, accept) peer=(label=docker-default),
+unix (send, receive, connect, accept) peer=(label=cri-containerd.apparmor.d),
+
+# Stacked containers bind abstract sockets, which live in the container's
+# network namespace.
+unix (bind, listen) addr="@**",
+
 # Graph (storage) driver bits
 /{dev,run}/shm/aufs.xino mrw,
 /proc/fs/aufs/plink_maint w,
@@ -823,78 +836,78 @@ ptrace (read, trace) peer=unconfined,
 # TODO: When we drop support for executing other snaps from devmode snaps (or 
 # when the AppArmor parser bugs are fixed) this can go back to the much simpler
 # rule:
-# /** rwlix,
+# /** rwklix,
 # but until then we need this set of rules to avoid exec transition conflicts.
 # See also the comment above the "change_profile unsafe /** -> docker-default," 
 # rule for more context.
-/[^s]** rwlix,
-/s[^n]** rwlix,
-/sn[^a]** rwlix,
-/sna[^p]** rwlix,
-/snap[^/]** rwlix,
-/snap/[^sc]** rwlix,
-/snap/{s[^n],c[^o]}** rwlix,
-/snap/{sn[^a],co[^r]}** rwlix,
-/snap/{sna[^p],cor[^e]}** rwlix,
+/[^s]** rwklix,
+/s[^n]** rwklix,
+/sn[^a]** rwklix,
+/sna[^p]** rwklix,
+/snap[^/]** rwklix,
+/snap/[^sc]** rwklix,
+/snap/{s[^n],c[^o]}** rwklix,
+/snap/{sn[^a],co[^r]}** rwklix,
+/snap/{sna[^p],cor[^e]}** rwklix,
 
 # branch for the /snap/core/... paths
-/snap/core[^/]** rwlix,
-/snap/core/*/[^u]** rwlix,
-/snap/core/*/u[^s]** rwlix,
-/snap/core/*/us[^r]** rwlix,
-/snap/core/*/usr[^/]** rwlix,
-/snap/core/*/usr/[^l]** rwlix,
-/snap/core/*/usr/l[^i]** rwlix,
-/snap/core/*/usr/li[^b]** rwlix,
-/snap/core/*/usr/lib[^/]** rwlix,
-/snap/core/*/usr/lib/[^s]** rwlix,
-/snap/core/*/usr/lib/s[^n]** rwlix,
-/snap/core/*/usr/lib/sn[^a]** rwlix,
-/snap/core/*/usr/lib/sna[^p]** rwlix,
-/snap/core/*/usr/lib/snap[^d]** rwlix,
-/snap/core/*/usr/lib/snapd[^/]** rwlix,
-/snap/core/*/usr/lib/snapd/[^s]** rwlix,
-/snap/core/*/usr/lib/snapd/s[^n]** rwlix,
-/snap/core/*/usr/lib/snapd/sn[^a]** rwlix,
-/snap/core/*/usr/lib/snapd/sna[^p]** rwlix,
-/snap/core/*/usr/lib/snapd/snap[^-]** rwlix,
-/snap/core/*/usr/lib/snapd/snap-[^c]** rwlix,
-/snap/core/*/usr/lib/snapd/snap-c[^o]** rwlix,
-/snap/core/*/usr/lib/snapd/snap-co[^n]** rwlix,
-/snap/core/*/usr/lib/snapd/snap-con[^f]** rwlix,
-/snap/core/*/usr/lib/snapd/snap-conf[^i]** rwlix,
-/snap/core/*/usr/lib/snapd/snap-confi[^n]** rwlix,
-/snap/core/*/usr/lib/snapd/snap-confin[^e]** rwlix,
+/snap/core[^/]** rwklix,
+/snap/core/*/[^u]** rwklix,
+/snap/core/*/u[^s]** rwklix,
+/snap/core/*/us[^r]** rwklix,
+/snap/core/*/usr[^/]** rwklix,
+/snap/core/*/usr/[^l]** rwklix,
+/snap/core/*/usr/l[^i]** rwklix,
+/snap/core/*/usr/li[^b]** rwklix,
+/snap/core/*/usr/lib[^/]** rwklix,
+/snap/core/*/usr/lib/[^s]** rwklix,
+/snap/core/*/usr/lib/s[^n]** rwklix,
+/snap/core/*/usr/lib/sn[^a]** rwklix,
+/snap/core/*/usr/lib/sna[^p]** rwklix,
+/snap/core/*/usr/lib/snap[^d]** rwklix,
+/snap/core/*/usr/lib/snapd[^/]** rwklix,
+/snap/core/*/usr/lib/snapd/[^s]** rwklix,
+/snap/core/*/usr/lib/snapd/s[^n]** rwklix,
+/snap/core/*/usr/lib/snapd/sn[^a]** rwklix,
+/snap/core/*/usr/lib/snapd/sna[^p]** rwklix,
+/snap/core/*/usr/lib/snapd/snap[^-]** rwklix,
+/snap/core/*/usr/lib/snapd/snap-[^c]** rwklix,
+/snap/core/*/usr/lib/snapd/snap-c[^o]** rwklix,
+/snap/core/*/usr/lib/snapd/snap-co[^n]** rwklix,
+/snap/core/*/usr/lib/snapd/snap-con[^f]** rwklix,
+/snap/core/*/usr/lib/snapd/snap-conf[^i]** rwklix,
+/snap/core/*/usr/lib/snapd/snap-confi[^n]** rwklix,
+/snap/core/*/usr/lib/snapd/snap-confin[^e]** rwklix,
 
 # branch for the /snap/snapd/... paths
-/snap/snap[^d]** rwlix,
-/snap/snapd[^/]** rwlix,
-/snap/snapd/*/[^u]** rwlix,
-/snap/snapd/*/u[^s]** rwlix,
-/snap/snapd/*/us[^r]** rwlix,
-/snap/snapd/*/usr[^/]** rwlix,
-/snap/snapd/*/usr/[^l]** rwlix,
-/snap/snapd/*/usr/l[^i]** rwlix,
-/snap/snapd/*/usr/li[^b]** rwlix,
-/snap/snapd/*/usr/lib[^/]** rwlix,
-/snap/snapd/*/usr/lib/[^s]** rwlix,
-/snap/snapd/*/usr/lib/s[^n]** rwlix,
-/snap/snapd/*/usr/lib/sn[^a]** rwlix,
-/snap/snapd/*/usr/lib/sna[^p]** rwlix,
-/snap/snapd/*/usr/lib/snap[^d]** rwlix,
-/snap/snapd/*/usr/lib/snapd[^/]** rwlix,
-/snap/snapd/*/usr/lib/snapd/[^s]** rwlix,
-/snap/snapd/*/usr/lib/snapd/s[^n]** rwlix,
-/snap/snapd/*/usr/lib/snapd/sn[^a]** rwlix,
-/snap/snapd/*/usr/lib/snapd/sna[^p]** rwlix,
-/snap/snapd/*/usr/lib/snapd/snap[^-]** rwlix,
-/snap/snapd/*/usr/lib/snapd/snap-[^c]** rwlix,
-/snap/snapd/*/usr/lib/snapd/snap-c[^o]** rwlix,
-/snap/snapd/*/usr/lib/snapd/snap-co[^n]** rwlix,
-/snap/snapd/*/usr/lib/snapd/snap-con[^f]** rwlix,
-/snap/snapd/*/usr/lib/snapd/snap-conf[^i]** rwlix,
-/snap/snapd/*/usr/lib/snapd/snap-confi[^n]** rwlix,
-/snap/snapd/*/usr/lib/snapd/snap-confin[^e]** rwlix,
+/snap/snap[^d]** rwklix,
+/snap/snapd[^/]** rwklix,
+/snap/snapd/*/[^u]** rwklix,
+/snap/snapd/*/u[^s]** rwklix,
+/snap/snapd/*/us[^r]** rwklix,
+/snap/snapd/*/usr[^/]** rwklix,
+/snap/snapd/*/usr/[^l]** rwklix,
+/snap/snapd/*/usr/l[^i]** rwklix,
+/snap/snapd/*/usr/li[^b]** rwklix,
+/snap/snapd/*/usr/lib[^/]** rwklix,
+/snap/snapd/*/usr/lib/[^s]** rwklix,
+/snap/snapd/*/usr/lib/s[^n]** rwklix,
+/snap/snapd/*/usr/lib/sn[^a]** rwklix,
+/snap/snapd/*/usr/lib/sna[^p]** rwklix,
+/snap/snapd/*/usr/lib/snap[^d]** rwklix,
+/snap/snapd/*/usr/lib/snapd[^/]** rwklix,
+/snap/snapd/*/usr/lib/snapd/[^s]** rwklix,
+/snap/snapd/*/usr/lib/snapd/s[^n]** rwklix,
+/snap/snapd/*/usr/lib/snapd/sn[^a]** rwklix,
+/snap/snapd/*/usr/lib/snapd/sna[^p]** rwklix,
+/snap/snapd/*/usr/lib/snapd/snap[^-]** rwklix,
+/snap/snapd/*/usr/lib/snapd/snap-[^c]** rwklix,
+/snap/snapd/*/usr/lib/snapd/snap-c[^o]** rwklix,
+/snap/snapd/*/usr/lib/snapd/snap-co[^n]** rwklix,
+/snap/snapd/*/usr/lib/snapd/snap-con[^f]** rwklix,
+/snap/snapd/*/usr/lib/snapd/snap-conf[^i]** rwklix,
+/snap/snapd/*/usr/lib/snapd/snap-confi[^n]** rwklix,
+/snap/snapd/*/usr/lib/snapd/snap-confin[^e]** rwklix,
 `
 
 	// Generate profile to compare with

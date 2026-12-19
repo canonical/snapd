@@ -226,6 +226,15 @@ ptrace (read, trace) peer=cri-containerd.apparmor.d,
 ptrace (read, readby, trace, tracedby) peer="cri-containerd.apparmor.d//&@{profile_name}",
 ptrace (read, readby, trace, tracedby) peer="@{profile_name}//&cri-containerd.apparmor.d",
 
+# AppArmor matches unix peers per profile, not by the stacked label, so allow the
+# container part here (the base template already allows @{profile_name}).
+unix (send, receive, connect, accept) peer=(label=docker-default),
+unix (send, receive, connect, accept) peer=(label=cri-containerd.apparmor.d),
+
+# Stacked containers bind abstract sockets, which live in the container's
+# network namespace.
+unix (bind, listen) addr="@**",
+
 # Graph (storage) driver bits
 /{dev,run}/shm/aufs.xino mrw,
 /proc/fs/aufs/plink_maint w,
@@ -732,12 +741,12 @@ ptrace (read, trace) peer=unconfined,
 # TODO: When we drop support for executing other snaps from devmode snaps (or 
 # when the AppArmor parser bugs are fixed) this can go back to the much simpler
 # rule:
-# /** rwlix,
+# /** rwklix,
 # but until then we need this set of rules to avoid exec transition conflicts.
 # See also the comment above the "change_profile unsafe /** -> docker-default," 
 # rule for more context.
 # below are auto-generated rules using GenerateAAREExclusionPatterns
-###EXCL{<> rwlix,:/snap/snapd/*/usr/lib/snapd/snap-confine,/snap/core/*/usr/lib/snapd/snap-confine}###
+###EXCL{<> rwklix,:/snap/snapd/*/usr/lib/snapd/snap-confine,/snap/core/*/usr/lib/snapd/snap-confine}###
 `
 
 const dockerSupportPrivilegedSecComp = `
@@ -834,7 +843,7 @@ func (iface *dockerSupportInterface) AppArmorConnectedPlug(spec *apparmor.Specif
 			},
 			&apparmor_sandbox.AAREExclusionPatternsOptions{
 				Prefix: "",
-				Suffix: " rwlix,",
+				Suffix: " rwklix,",
 			},
 		)
 		if err != nil {
