@@ -4377,6 +4377,27 @@ func (s *snapmgrTestSuite) TestInstallUserDaemonsPromptingClient(c *C) {
 	c.Check(err, ErrorMatches, `feature flag validation failed for snap "prompting-client": user session daemons are not supported on this release`)
 }
 
+func (s *snapmgrTestSuite) TestInstallUserDaemonsUbuntuDesktopBootstrap(c *C) {
+	restore := release.MockReleaseInfo(&release.OS{ID: "ubuntu", VersionID: "22.04"})
+	defer restore()
+
+	s.state.Lock()
+	defer s.state.Unlock()
+
+	// ubuntu-desktop-bootstrap is in the user-daemons overrides, so it
+	// can be installed even with the experimental.user-daemons flag
+	// unset.
+	s.fakeStore.registerID("ubuntu-desktop-bootstrap", "dLfoSWlQziHta7kJaco3IhnPwGVJ3bIt")
+	opts := &snapstate.RevisionOptions{Channel: "channel-for-user-daemon"}
+	_, err := snapstate.Install(context.Background(), s.state, "ubuntu-desktop-bootstrap", opts, s.user.ID, snapstate.Flags{})
+	c.Check(err, IsNil)
+
+	// A snap that is not in the overrides still fails with the flag
+	// unset.
+	_, err = snapstate.Install(context.Background(), s.state, "some-snap", opts, s.user.ID, snapstate.Flags{})
+	c.Check(err, ErrorMatches, `feature flag validation failed for snap "some-snap": experimental feature disabled - test it by setting 'experimental.user-daemons' to true`)
+}
+
 func (s *snapmgrTestSuite) TestInstallValidatesInstanceNames(c *C) {
 	s.state.Lock()
 	defer s.state.Unlock()
