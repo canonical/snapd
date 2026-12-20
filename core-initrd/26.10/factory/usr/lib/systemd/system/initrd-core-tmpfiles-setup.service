@@ -1,5 +1,7 @@
 [Unit]
 Description=Create initial writable directories
+ConditionPathIsMountPoint=/sysroot
+ConditionPathIsMountPoint=/sysroot/writable
 ConditionPathExists=!/sysroot/etc/system-image/writable-paths
 DefaultDependencies=no
 Conflicts=shutdown.target

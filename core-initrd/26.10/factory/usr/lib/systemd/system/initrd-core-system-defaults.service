@@ -1,5 +1,7 @@
 [Unit]
 Description=Set base defaults
+ConditionPathIsMountPoint=/sysroot
+ConditionPathIsMountPoint=/sysroot/writable
 ConditionPathExists=!/sysroot/etc/system-image/writable-paths
 ConditionPathExists=!/sysroot/writable/system-data/_writable_defaults/.done
 ConditionPathExists=/sysroot/writable/system-data/_writable_defaults
