@@ -61,6 +61,7 @@ func init() {
 	addWithStateHandler(validateRefreshRateLimit, nil, validateOnly)
 	addWithStateHandler(validateRefreshDeltaFormats, nil, validateOnly)
 	addWithStateHandler(validateAutomaticSnapshotsExpiration, nil, validateOnly)
+	addWithStateHandler(validateSecuritySettings, nil, validateOnly)
 
 	// disk-reservation.size
 	addWithStateHandler(validateDiskSpaceReservation, nil, validateOnly)
