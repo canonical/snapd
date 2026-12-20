@@ -30,8 +30,9 @@ import (
 )
 
 var (
-	DeviceMgmtStateKey = deviceMgmtStateKey
-	TaskMessageKey     = taskMessageKey
+	DeviceMgmtStateKey  = deviceMgmtStateKey
+	TaskMessageKey      = taskMessageKey
+	TaskSendOnlyModeKey = taskSendOnlyModeKey
 
 	DefaultExchangeLimit    = defaultExchangeLimit
 	DefaultExchangeInterval = defaultExchangeInterval

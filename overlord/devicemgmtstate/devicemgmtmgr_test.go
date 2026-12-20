@@ -66,6 +66,9 @@ type mockStore struct {
 	assertion   func(assertType *asserts.AssertionType, key []string) (asserts.Assertion, error)
 
 	exchangeMessages func(ctx context.Context, req *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error)
+
+	// requests are the exchange requests received by the store.
+	requests []*store.MessageExchangeRequest
 }
 
 func (s *mockStore) Assertion(assertType *asserts.AssertionType, key []string, _ *auth.UserState) (asserts.Assertion, error) {
@@ -78,7 +81,15 @@ func (s *mockStore) Assertion(assertType *asserts.AssertionType, key []string, _
 }
 
 func (s *mockStore) ExchangeMessages(ctx context.Context, req *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
-	return s.exchangeMessages(ctx, req)
+	s.requests = append(s.requests, req)
+
+	resp, err := s.exchangeMessages(ctx, req)
+	if resp != nil && req.Limit == 0 {
+		// Like the store, return no request messages when the limit is 0.
+		resp.Messages = nil
+	}
+
+	return resp, err
 }
 
 type mockDeviceBackend struct {
@@ -183,7 +194,10 @@ func (s *deviceMgmtMgrSuite) SetUpTest(c *C) {
 	s.mgr = devicemgmtstate.Manager(s.st, s.runner, nil)
 	s.o.AddManager(s.mgr)
 
+	// StartUp takes the state lock, as it does when called by the overlord.
+	s.st.Unlock()
 	err = s.o.StartUp()
+	s.st.Lock()
 	c.Assert(err, IsNil)
 
 	var restoreLogger func()
@@ -582,11 +596,7 @@ func (s *deviceMgmtMgrSuite) TestDoExchangeMessagesFetchOK(c *C) {
 	s.st.Lock()
 	defer s.st.Unlock()
 
-	s.mockStore(func(ctx context.Context, req *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
-		c.Check(req.After, Equals, "")
-		c.Check(req.Limit, Equals, devicemgmtstate.DefaultExchangeLimit)
-		c.Check(req.Messages, HasLen, 0)
-
+	sto := s.mockStore(func(ctx context.Context, req *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
 		return &store.MessageExchangeResponse{
 			Messages: []store.MessageWithToken{
 				s.makeStoreRequestMessage(c, "operator", "someId", "test-kind", "token-123"),
@@ -599,9 +609,17 @@ func (s *deviceMgmtMgrSuite) TestDoExchangeMessagesFetchOK(c *C) {
 
 	s.settle(c)
 
+	c.Assert(sto.requests, HasLen, 2)
+	c.Check(sto.requests[0].After, Equals, "")
+	c.Check(sto.requests[0].Limit, Equals, devicemgmtstate.DefaultExchangeLimit)
+	c.Check(sto.requests[0].Messages, HasLen, 0)
+	// The send-only exchange that follows processing acks receipt of the message.
+	c.Check(sto.requests[1].After, Equals, "token-123")
+	c.Check(sto.requests[1].Limit, Equals, 0)
+
 	ms, err := s.mgr.GetState()
 	c.Assert(err, IsNil)
-	c.Check(ms.LastReceivedToken, Equals, "token-123")
+	c.Check(ms.LastReceivedToken, Equals, "")
 	c.Check(ms.LastExchangeTime.IsZero(), Equals, false)
 	c.Assert(ms.Sequences, HasLen, 1)
 	c.Assert(ms.Sequences["operator/someId"].Messages, HasLen, 1)
@@ -690,7 +708,7 @@ func (s *deviceMgmtMgrSuite) TestDoExchangeMessagesInvalidMessage(c *C) {
 	s.st.Lock()
 	defer s.st.Unlock()
 
-	s.mockStore(func(ctx context.Context, req *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+	sto := s.mockStore(func(ctx context.Context, req *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
 		return &store.MessageExchangeResponse{
 			Messages: []store.MessageWithToken{
 				{
@@ -711,9 +729,12 @@ func (s *deviceMgmtMgrSuite) TestDoExchangeMessagesInvalidMessage(c *C) {
 
 	c.Check(s.logbuf.String(), testutil.Contains, "cannot parse request-message with token token-123")
 
+	// The malformed message is acked, but not processed.
+	c.Assert(sto.requests, HasLen, 2)
+	c.Check(sto.requests[1].After, Equals, "token-123")
+
 	ms, err := s.mgr.GetState()
 	c.Assert(err, IsNil)
-	c.Check(ms.LastReceivedToken, Equals, "token-123")
 	c.Check(ms.Sequences, HasLen, 0)
 }
 
@@ -877,7 +898,7 @@ func (s *deviceMgmtMgrSuite) TestDoDispatchMessagesUnsequenced(c *C) {
 
 	s.settle(c)
 
-	changes := changesOfKind(s.st.Changes(), "device-management-exchange")
+	changes := processingChanges(s.st.Changes())
 	c.Assert(changes, HasLen, 2)
 
 	ti := buildTaskIndex(c, changes[1])
@@ -1160,7 +1181,7 @@ func (s *deviceMgmtMgrSuite) TestDoDispatchMessagesEvictedSequenceRejected(c *C)
 
 	s.settle(c)
 
-	changes := changesOfKind(s.st.Changes(), "device-management-exchange")
+	changes := processingChanges(s.st.Changes())
 	c.Assert(changes, HasLen, 1)
 	ti := buildTaskIndex(c, changes[0])
 
@@ -1257,7 +1278,7 @@ func (s *deviceMgmtMgrSuite) TestDoDispatchMessagesBlockedSequenceRejected(c *C)
 	c.Check(seqA.Messages[0].ResponseBody["message"], Equals, "cannot process message: too many messages waiting on missing predecessors in sequence")
 	c.Check(msAfterDispatch.SequenceLRU, DeepEquals, []string{"operator/seqA"})
 
-	changes := changesOfKind(s.st.Changes(), "device-management-exchange")
+	changes := processingChanges(s.st.Changes())
 	c.Assert(changes, HasLen, 1)
 	ti := buildTaskIndex(c, changes[0])
 	c.Check(ti.queue["operator/seqA-2"], NotNil)
@@ -1338,7 +1359,7 @@ func (s *deviceMgmtMgrSuite) TestDoDispatchMessagesLaneIsolation(c *C) {
 	s.st.Lock()
 	defer s.st.Unlock()
 
-	s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+	sto := s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
 		return &store.MessageExchangeResponse{
 			Messages: []store.MessageWithToken{
 				s.makeStoreRequestMessage(c, "operator", "msg1", "test-kind", "token-1"),
@@ -1366,7 +1387,7 @@ func (s *deviceMgmtMgrSuite) TestDoDispatchMessagesLaneIsolation(c *C) {
 
 	s.settle(c)
 
-	changes := changesOfKind(s.st.Changes(), "device-management-exchange")
+	changes := processingChanges(s.st.Changes())
 	c.Assert(changes, HasLen, 1)
 	ti := buildTaskIndex(c, changes[0])
 
@@ -1382,8 +1403,7 @@ func (s *deviceMgmtMgrSuite) TestDoDispatchMessagesLaneIsolation(c *C) {
 
 	ms, err := s.mgr.GetState()
 	c.Assert(err, IsNil)
-	c.Assert(ms.ReadyResponses, HasLen, 1)
-	c.Check(ms.ReadyResponses["operator/msg2"].Format, Equals, "assertion")
+	checkResponsesSent(c, sto, ms, 1)
 }
 
 func (s *deviceMgmtMgrSuite) TestDoValidateMessageOK(c *C) {
@@ -2300,7 +2320,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseSequencedOK(c *C) {
 	s.st.Lock()
 	defer s.st.Unlock()
 
-	s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+	sto := s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
 		return &store.MessageExchangeResponse{
 			Messages: []store.MessageWithToken{
 				s.makeStoreRequestMessage(c, "operator", "mesg-1", "test-kind", "token-1"),
@@ -2329,15 +2349,14 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseSequencedOK(c *C) {
 	c.Check(ms.Sequences["operator/mesg"].Messages, HasLen, 0)
 	c.Check(ms.Sequences["operator/mesg"].Applied, Equals, 1)
 
-	c.Assert(ms.ReadyResponses, HasLen, 1)
-	c.Check(ms.ReadyResponses["operator/mesg-1"].Format, Equals, "assertion")
+	checkResponsesSent(c, sto, ms, 1)
 }
 
 func (s *deviceMgmtMgrSuite) TestDoQueueResponseUnsequencedOK(c *C) {
 	s.st.Lock()
 	defer s.st.Unlock()
 
-	s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+	sto := s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
 		return &store.MessageExchangeResponse{
 			Messages: []store.MessageWithToken{
 				s.makeStoreRequestMessage(c, "operator", "mesg", "test-kind", "token-1"),
@@ -2353,15 +2372,14 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseUnsequencedOK(c *C) {
 	// Unsequenced messages have no Applied progress to carry forward.
 	c.Check(ms.Sequences, HasLen, 0)
 
-	c.Assert(ms.ReadyResponses, HasLen, 1)
-	c.Check(ms.ReadyResponses["operator/mesg"].Format, Equals, "assertion")
+	checkResponsesSent(c, sto, ms, 1)
 }
 
 func (s *deviceMgmtMgrSuite) TestDoQueueResponseStatusAlreadyKnown(c *C) {
 	s.st.Lock()
 	defer s.st.Unlock()
 
-	s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+	sto := s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
 		return &store.MessageExchangeResponse{
 			Messages: []store.MessageWithToken{
 				s.makeStoreRequestMessage(c, "operator", "mesg-1", "test-kind", "token-1"),
@@ -2417,7 +2435,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseStatusAlreadyKnown(c *C) {
 	c.Check(ms.Sequences["operator/mesg"], IsNil)
 	c.Check(ms.SequenceLRU, HasLen, 0)
 
-	c.Assert(ms.ReadyResponses, HasLen, 1)
+	checkResponsesSent(c, sto, ms, 1)
 }
 
 func (s *deviceMgmtMgrSuite) TestDoQueueResponseIdempotent(c *C) {
@@ -2471,7 +2489,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseResultFromChangeError(c *C) {
 	s.st.Lock()
 	defer s.st.Unlock()
 
-	s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+	sto := s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
 		return &store.MessageExchangeResponse{
 			Messages: []store.MessageWithToken{
 				s.makeStoreRequestMessage(c, "operator", "mesg-1", "test-kind", "token-1"),
@@ -2513,8 +2531,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseResultFromChangeError(c *C) {
 	c.Check(ms.Sequences["operator/mesg"], IsNil)
 	c.Check(ms.SequenceLRU, HasLen, 0)
 
-	c.Assert(ms.ReadyResponses, HasLen, 1)
-	c.Check(ms.ReadyResponses["operator/mesg-1"].Format, Equals, "assertion")
+	checkResponsesSent(c, sto, ms, 1)
 }
 
 func (s *deviceMgmtMgrSuite) TestDoQueueResponseSubsystemChangeNotFound(c *C) {
@@ -2584,7 +2601,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseSubsystemChangeError(c *C) {
 		cmt := Commentf("%s test", tt.name)
 		msgID := fmt.Sprintf("msg%d", i+1)
 
-		s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+		sto := s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
 			return &store.MessageExchangeResponse{
 				Messages: []store.MessageWithToken{
 					s.makeStoreRequestMessage(c, "operator", msgID, "test-kind", fmt.Sprintf("token-%d", i+1)),
@@ -2619,8 +2636,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseSubsystemChangeError(c *C) {
 		ms, err := s.mgr.GetState()
 		c.Assert(err, IsNil, cmt)
 
-		c.Assert(ms.ReadyResponses, HasLen, 1, cmt)
-		c.Check(ms.ReadyResponses["operator/"+msgID].Format, Equals, "assertion", cmt)
+		checkResponsesSent(c, sto, ms, 1, cmt)
 
 		devicemgmtstate.MockTimeNow(fixedTestTime.Add(time.Duration(i+1) * 2 * devicemgmtstate.DefaultExchangeInterval))
 	}
@@ -2824,7 +2840,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseSigningError(c *C) {
 
 	s.settle(c)
 
-	changes := changesOfKind(s.st.Changes(), "device-management-exchange")
+	changes := processingChanges(s.st.Changes())
 	c.Assert(changes, HasLen, 1)
 	ti := buildTaskIndex(c, changes[0])
 
@@ -2843,7 +2859,7 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseConcurrentWriteAfterResultFromCh
 	s.st.Lock()
 	defer s.st.Unlock()
 
-	s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+	sto := s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
 		return &store.MessageExchangeResponse{
 			Messages: []store.MessageWithToken{
 				s.makeStoreRequestMessage(c, "operator", "msg1", "test-kind", "token-1"),
@@ -2887,16 +2903,14 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseConcurrentWriteAfterResultFromCh
 	ms, err := s.mgr.GetState()
 	c.Assert(err, IsNil)
 
-	c.Assert(ms.ReadyResponses, HasLen, 2)
-	c.Check(ms.ReadyResponses["operator/msg1"].Format, Equals, "assertion")
-	c.Check(ms.ReadyResponses["operator/msg2"].Format, Equals, "assertion")
+	checkResponsesSent(c, sto, ms, 2)
 }
 
 func (s *deviceMgmtMgrSuite) TestDoQueueResponseRejectedSequenceEvicted(c *C) {
 	s.st.Lock()
 	defer s.st.Unlock()
 
-	s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+	sto := s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
 		return &store.MessageExchangeResponse{
 			Messages: []store.MessageWithToken{
 				s.makeStoreRequestMessage(c, "operator", "seqA-1", "test-kind", "token-1"),
@@ -2946,15 +2960,13 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseRejectedSequenceEvicted(c *C) {
 		"seqA-1": asserts.MessageStatusSuccess,
 		"seqA-2": asserts.MessageStatusRejected,
 	})
-	c.Assert(ms.ReadyResponses, HasLen, 2)
-	c.Check(ms.ReadyResponses["operator/seqA-1"].Format, Equals, "assertion")
-	c.Check(ms.ReadyResponses["operator/seqA-2"].Format, Equals, "assertion")
+	checkResponsesSent(c, sto, ms, 2)
 
 	// The rejection evicts the sequence.
 	c.Check(ms.Sequences["operator/seqA"], IsNil)
 	c.Check(ms.SequenceLRU, HasLen, 0)
 
-	changes := changesOfKind(s.st.Changes(), "device-management-exchange")
+	changes := processingChanges(s.st.Changes())
 	c.Assert(changes, HasLen, 1)
 	c.Check(changes[0].Status(), Equals, state.DoneStatus)
 
@@ -3009,12 +3021,263 @@ func (s *deviceMgmtMgrSuite) TestDoQueueResponseRetriesOnContextCancellation(c *
 	c.Assert(err, FitsTypeOf, &state.Retry{})
 }
 
+// recordSignedResponses makes the device backend record the status of each
+// response it signs, keyed by message ID.
+func (s *deviceMgmtMgrSuite) recordSignedResponses(c *C) map[string]asserts.MessageStatus {
+	signed := make(map[string]asserts.MessageStatus)
+	s.mgr.MockBackend(&mockDeviceBackend{
+		serial: s.makeSerial(c, "serial-1"),
+		sign: func(accountID, messageID string, status asserts.MessageStatus, body []byte) (*asserts.ResponseMessage, error) {
+			signed[messageID] = status
+			return s.makeResponseMessage(accountID, messageID, status, body)
+		},
+	})
+
+	return signed
+}
+
+func (s *deviceMgmtMgrSuite) TestSendResponsesAfterProcessing(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	signed := s.recordSignedResponses(c)
+
+	sto := s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+		return &store.MessageExchangeResponse{
+			Messages: []store.MessageWithToken{
+				s.makeStoreRequestMessage(c, "operator", "msg1", "test-kind", "token-1"),
+			},
+		}, nil
+	})
+
+	s.settle(c)
+
+	c.Assert(sto.requests, HasLen, 2)
+	c.Check(sto.requests[0].Limit, Equals, devicemgmtstate.DefaultExchangeLimit)
+	// The response is sent and the request acked right away, without fetching more.
+	c.Check(sto.requests[1].Limit, Equals, 0)
+	c.Check(sto.requests[1].After, Equals, "token-1")
+	c.Check(signed, DeepEquals, map[string]asserts.MessageStatus{"msg1": asserts.MessageStatusSuccess})
+	c.Check(sto.requests[1].Messages, HasLen, 1)
+
+	c.Assert(processingChanges(s.st.Changes()), HasLen, 1)
+	sendChgs := sendChanges(s.st.Changes())
+	c.Assert(sendChgs, HasLen, 1)
+	c.Check(sendChgs[0].Status(), Equals, state.DoneStatus)
+	c.Assert(sendChgs[0].Tasks(), HasLen, 1)
+	c.Check(sendChgs[0].Tasks()[0].Kind(), Equals, "exchange-mgmt-messages")
+	var sendOnlyMode bool
+	c.Check(sendChgs[0].Tasks()[0].Get(devicemgmtstate.TaskSendOnlyModeKey, &sendOnlyMode), IsNil)
+	c.Check(sendOnlyMode, Equals, true)
+	c.Check(sendChgs[0].Tasks()[0].Summary(), Equals, "Send responses to the Store")
+
+	ms, err := s.mgr.GetState()
+	c.Assert(err, IsNil)
+	c.Check(ms.ReadyResponses, HasLen, 0)
+	c.Check(ms.LastReceivedToken, Equals, "")
+	c.Check(ms.PendingSend, Equals, false)
+	c.Check(ms.Sequences, HasLen, 0)
+}
+
+func (s *deviceMgmtMgrSuite) TestSendResponsesAfterSequenceEvicted(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	signed := s.recordSignedResponses(c)
+
+	sto := s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+		return &store.MessageExchangeResponse{
+			Messages: []store.MessageWithToken{
+				s.makeStoreRequestMessage(c, "operator", "seqA-1", "test-kind", "token-1"),
+				s.makeStoreRequestMessage(c, "operator", "seqA-2", "test-kind", "token-2"),
+				s.makeStoreRequestMessage(c, "operator", "uns1", "test-kind", "token-3"),
+			},
+		}, nil
+	})
+
+	handlers.Register("test-kind", &mockMessageHandler{
+		validate: func(_ context.Context, _ *state.State, msg handlers.RequestMessage) error {
+			if msg.SeqNum == 1 {
+				return fmt.Errorf("cannot validate message")
+			}
+
+			return nil
+		},
+		apply: func(_ context.Context, st *state.State, msg handlers.RequestMessage) (string, error) {
+			chg := s.newSubsystemChange(st, msg, func(t *state.Task) {
+				t.SetStatus(state.DoneStatus)
+			})
+			return chg.ID(), nil
+		},
+		resultFromChange: func(context.Context, *state.Change) (map[string]any, error) {
+			return map[string]any{"values": "ok"}, nil
+		},
+	})
+
+	s.settle(c)
+
+	// The rejection of seqA-1 aborts the tasks of seqA-2, which must not
+	// prevent the responses that are ready from being sent.
+	changes := processingChanges(s.st.Changes())
+	c.Assert(changes, HasLen, 1)
+	ti := buildTaskIndex(c, changes[0])
+	c.Check(ti.queue["operator/seqA-2"].Status(), Equals, state.HoldStatus)
+
+	c.Assert(sto.requests, HasLen, 2)
+	c.Check(sto.requests[1].Limit, Equals, 0)
+	c.Check(sto.requests[1].After, Equals, "token-3")
+	c.Check(signed, DeepEquals, map[string]asserts.MessageStatus{
+		"seqA-1": asserts.MessageStatusRejected,
+		"uns1":   asserts.MessageStatusSuccess,
+	})
+	c.Check(sto.requests[1].Messages, HasLen, 2)
+
+	ms, err := s.mgr.GetState()
+	c.Assert(err, IsNil)
+	c.Check(ms.ReadyResponses, HasLen, 0)
+	c.Check(ms.LastReceivedToken, Equals, "")
+}
+
+func (s *deviceMgmtMgrSuite) TestSendResponsesAckOnly(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	sto := s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+		return &store.MessageExchangeResponse{
+			Messages: []store.MessageWithToken{
+				{Token: "token-1", Message: store.Message{Format: "assertion", Data: "not-an-assertion"}},
+			},
+		}, nil
+	})
+
+	s.settle(c)
+
+	// A malformed message produces no response, but its receipt is still acked.
+	c.Assert(sto.requests, HasLen, 2)
+	c.Check(sto.requests[1].Limit, Equals, 0)
+	c.Check(sto.requests[1].After, Equals, "token-1")
+	c.Check(sto.requests[1].Messages, HasLen, 0)
+
+	ms, err := s.mgr.GetState()
+	c.Assert(err, IsNil)
+	c.Check(ms.LastReceivedToken, Equals, "")
+}
+
+func (s *deviceMgmtMgrSuite) setPendingSendState(lastExchange time.Time) {
+	s.mgr.SetState(&devicemgmtstate.DeviceMgmtState{
+		Sequences:         make(map[string]*devicemgmtstate.SequenceState),
+		LastReceivedToken: "token-1",
+		ReadyResponses: map[string]store.Message{
+			"operator/msg1": {Format: "assertion", Data: "response-data"},
+		},
+		LastExchangeTime: lastExchange,
+		PendingSend:      true,
+	})
+}
+
+func (s *deviceMgmtMgrSuite) TestEnsureSendOnlyModeKeepsSchedule(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	lastExchange := fixedTestTime.Add(-time.Hour)
+	s.setPendingSendState(lastExchange)
+
+	sto := s.mockStore(func(_ context.Context, req *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+		c.Check(req.Limit, Equals, 0)
+		c.Check(req.After, Equals, "token-1")
+		c.Check(req.Messages, DeepEquals, []store.Message{{Format: "assertion", Data: "response-data"}})
+
+		return &store.MessageExchangeResponse{}, nil
+	})
+
+	s.settle(c)
+
+	c.Check(sto.requests, HasLen, 1)
+	c.Check(processingChanges(s.st.Changes()), HasLen, 0)
+	c.Check(sendChanges(s.st.Changes()), HasLen, 1)
+
+	ms, err := s.mgr.GetState()
+	c.Assert(err, IsNil)
+	c.Check(ms.LastExchangeTime.Equal(lastExchange), Equals, true)
+	c.Check(ms.ReadyResponses, HasLen, 0)
+	c.Check(ms.LastReceivedToken, Equals, "")
+	c.Check(ms.PendingSend, Equals, false)
+}
+
+func (s *deviceMgmtMgrSuite) TestEnsureScheduledExchangeTakesPrecedenceOverSend(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	s.setPendingSendState(time.Time{})
+
+	sto := s.mockStore(func(_ context.Context, req *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+		c.Check(req.Limit, Equals, devicemgmtstate.DefaultExchangeLimit)
+		c.Check(req.After, Equals, "token-1")
+		c.Check(req.Messages, HasLen, 1)
+
+		return &store.MessageExchangeResponse{}, nil
+	})
+
+	s.settle(c)
+
+	c.Check(sto.requests, HasLen, 1)
+	c.Check(processingChanges(s.st.Changes()), HasLen, 1)
+	c.Check(sendChanges(s.st.Changes()), HasLen, 0)
+
+	ms, err := s.mgr.GetState()
+	c.Assert(err, IsNil)
+	c.Check(ms.ReadyResponses, HasLen, 0)
+	c.Check(ms.PendingSend, Equals, false)
+}
+
+func (s *deviceMgmtMgrSuite) TestSendResponsesStoreErrorFallsBackToScheduledExchange(c *C) {
+	s.st.Lock()
+	defer s.st.Unlock()
+
+	s.setPendingSendState(fixedTestTime.Add(-time.Hour))
+
+	s.mockStore(func(_ context.Context, req *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+		return nil, fmt.Errorf("network timeout")
+	})
+
+	s.settle(c)
+
+	// A failed send is attempted once.
+	sendChgs := sendChanges(s.st.Changes())
+	c.Assert(sendChgs, HasLen, 1)
+	c.Check(sendChgs[0].Err(), ErrorMatches, "(?s).*network timeout.*")
+
+	ms, err := s.mgr.GetState()
+	c.Assert(err, IsNil)
+	c.Check(ms.ReadyResponses, HasLen, 1)
+	c.Check(ms.LastReceivedToken, Equals, "token-1")
+	c.Check(ms.PendingSend, Equals, false)
+
+	// The next scheduled exchange delivers the responses instead.
+	s.AddCleanup(devicemgmtstate.MockTimeNow(fixedTestTime.Add(devicemgmtstate.DefaultExchangeInterval)))
+	sto := s.mockStore(func(_ context.Context, req *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+		c.Check(req.Limit, Equals, devicemgmtstate.DefaultExchangeLimit)
+		c.Check(req.After, Equals, "token-1")
+		c.Check(req.Messages, HasLen, 1)
+
+		return &store.MessageExchangeResponse{}, nil
+	})
+
+	s.settle(c)
+
+	c.Check(sto.requests, HasLen, 1)
+	ms, err = s.mgr.GetState()
+	c.Assert(err, IsNil)
+	c.Check(ms.ReadyResponses, HasLen, 0)
+	c.Check(ms.LastReceivedToken, Equals, "")
+}
+
 func (s *deviceMgmtMgrSuite) TestMessagesWithSameIDFromDifferentAccounts(c *C) {
 	s.st.Lock()
 	defer s.st.Unlock()
 
 	// Two different accounts independently pick the same sequenced message ID.
-	s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
+	sto := s.mockStore(func(_ context.Context, _ *store.MessageExchangeRequest) (*store.MessageExchangeResponse, error) {
 		return &store.MessageExchangeResponse{
 			Messages: []store.MessageWithToken{
 				s.makeStoreRequestMessage(c, "operator", "seqA-1", "test-kind", "token-1"),
@@ -3039,7 +3302,7 @@ func (s *deviceMgmtMgrSuite) TestMessagesWithSameIDFromDifferentAccounts(c *C) {
 
 	s.settle(c)
 
-	changes := changesOfKind(s.st.Changes(), "device-management-exchange")
+	changes := processingChanges(s.st.Changes())
 	c.Assert(changes, HasLen, 1)
 	c.Check(changes[0].Status(), Equals, state.DoneStatus)
 
@@ -3060,10 +3323,8 @@ func (s *deviceMgmtMgrSuite) TestMessagesWithSameIDFromDifferentAccounts(c *C) {
 	ti := buildTaskIndex(c, changes[0])
 	assertMessagesDispatched(c, ti, []string{"operator/seqA-1", "other-operator/seqA-1"}, "cross-account")
 
-	// Both accounts' responses are queued for the next exchange under their own key.
-	c.Assert(ms.ReadyResponses, HasLen, 2)
-	c.Check(ms.ReadyResponses["operator/seqA-1"].Format, Equals, "assertion")
-	c.Check(ms.ReadyResponses["other-operator/seqA-1"].Format, Equals, "assertion")
+	// Both accounts' responses are sent, neither overwriting the other under a shared key.
+	checkResponsesSent(c, sto, ms, 2)
 }
 
 func (s *deviceMgmtMgrSuite) TestParseRequestMessageInvalid(c *C) {
@@ -3139,6 +3400,46 @@ func changesOfKind(changes []*state.Change, kind string) []*state.Change {
 		idJ, _ := strconv.Atoi(result[j].ID())
 		return idI < idJ
 	})
+
+	return result
+}
+
+// checkResponsesSent checks that n response messages were sent to the store,
+// leaving none queued. An optional comment can be given.
+func checkResponsesSent(c *C, sto *mockStore, ms *devicemgmtstate.DeviceMgmtState, n int, comment ...any) {
+	var sent []store.Message
+	for _, req := range sto.requests {
+		sent = append(sent, req.Messages...)
+	}
+
+	c.Check(ms.ReadyResponses, HasLen, append([]any{0}, comment...)...)
+	c.Assert(sent, HasLen, append([]any{n}, comment...)...)
+	for _, msg := range sent {
+		c.Check(msg.Format, Equals, append([]any{"assertion"}, comment...)...)
+	}
+}
+
+// processingChanges returns the device management changes that exchange and
+// process messages, excluding the send-only changes that follow them.
+func processingChanges(changes []*state.Change) []*state.Change {
+	var result []*state.Change
+	for _, chg := range changesOfKind(changes, "device-management-exchange") {
+		if chg.Summary() == "Process device management messages" {
+			result = append(result, chg)
+		}
+	}
+
+	return result
+}
+
+// sendChanges returns the send-only device management changes.
+func sendChanges(changes []*state.Change) []*state.Change {
+	var result []*state.Change
+	for _, chg := range changesOfKind(changes, "device-management-exchange") {
+		if chg.Summary() == "Send device management responses" {
+			result = append(result, chg)
+		}
+	}
 
 	return result
 }
