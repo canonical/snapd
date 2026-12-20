@@ -31,8 +31,11 @@ import (
 // the snap system, to load and save the mount profiles and to provide the file
 // system assumptions with which the mount namespace will be modified.
 type MountProfileUpdateContext interface {
-	// Lock obtains locks appropriate for the update.
+	// Lock obtains locks appropriate for the update without freezing processes.
 	Lock() (unlock func(), err error)
+	// Freeze suspends processes as needed before changing the mount namespace.
+	// The returned thaw function must be called before unlocking.
+	Freeze() (thaw func(), err error)
 	// Assumptions computes filesystem assumptions under which the update shall operate.
 	Assumptions() *Assumptions
 	// LoadDesiredProfile loads the mount profile that should be constructed.
@@ -60,22 +63,42 @@ func executeMountProfileUpdate(upCtx MountProfileUpdateContext) error {
 		return err
 	}
 
+	// Compare the profiles while holding the namespace lock, without inspecting
+	// the filesystem or freezing snap processes. Keep/Unmount changes are already
+	// in reverse application order; Mount changes are only candidates and still
+	// need filesystem-dependent ordering and deduplication before application.
+	plannedChanges := mountProfileChanges(currentBefore, desired)
+	if !changesRequireFreeze(plannedChanges) {
+		// Keep changes only record existing entries, so an update containing
+		// only Keep changes needs no freezing.
+		currentAfter := CurrentProfileFromChangesMade(plannedChanges)
+		return upCtx.SaveCurrentProfile(&currentAfter)
+	}
+
+	// We have actual changes that require us to freeze the processes.
+	thaw, err := upCtx.Freeze()
+	if err != nil {
+		return err
+	}
+	defer thaw()
+
+	// With the context's freezing protection in place, finalize the plan:
+	// inspect mount targets to order candidates by potential writable mimics
+	// and deduplicate them.
+	plannedChanges = orderMountChanges(plannedChanges)
+
+	// TODO: Mount profile planning could return changes grouped by origin (overname,
+	// non-layout, layout) instead of a flat list, removing the need to
+	// filter by origin in each pass.
+
 	// Synthesize mount changes that were applied before for the purpose of the tmpfs detector.
 	as := upCtx.Assumptions()
 	for _, entry := range currentBefore.Entries {
 		as.AddChange(&Change{Action: Mount, Entry: entry})
 	}
 
-	// Compute the needed changes and perform each change if
-	// needed, collecting those that we managed to perform or that
-	// were performed already.
-	changesNeeded := NeededChanges(currentBefore, desired)
-	// TODO: NeededChanges could return changes grouped by origin (overname,
-	// non-layout, layout) instead of a flat list, removing the need to
-	// filter by origin in each pass.
-
 	var changesMade []*Change
-	changeErr := make([]error, len(changesNeeded))
+	changeErr := make([]error, len(plannedChanges))
 
 	var errContinue = errors.New("continue")
 
@@ -83,7 +106,7 @@ func executeMountProfileUpdate(upCtx MountProfileUpdateContext) error {
 		pred func(c *Change) bool,
 		f func(idx int, c *Change) (changesMade []*Change, err error),
 	) error {
-		for i, change := range changesNeeded {
+		for i, change := range plannedChanges {
 			if !pred(change) {
 				continue
 			}
@@ -243,13 +266,24 @@ func executeMountProfileUpdate(upCtx MountProfileUpdateContext) error {
 	return upCtx.SaveCurrentProfile(&currentAfter)
 }
 
+// changesRequireFreeze reports whether any change may modify the namespace or
+// filesystem. Empty plans and Keep changes only require bookkeeping.
+func changesRequireFreeze(changes []*Change) bool {
+	for _, change := range changes {
+		if change.Action != Keep {
+			return true
+		}
+	}
+	return false
+}
+
 // CurrentProfileFromChangesMade computes a new mount profile a slice of changes.
 //
 // The return value collects mount profile entries from changes of type "mount"
 // and "keep" while discarding the changes of type "unmount". The order in
 // which entries are collected depends on their type.
 //
-// The sequence of changes, as produced by NeededChanges, is computed by
+// The sequence of changes, as produced by mountProfileChanges, is computed by
 // looking at two mount profiles, examining the most recent change and working
 // backwards. Since the most recent change is the last entry in the mount
 // profile, the first change describes the last mount entry of the old mount

@@ -53,9 +53,14 @@ func (s *commonSuite) TestInstanceName(c *C) {
 }
 
 func (s *commonSuite) TestLock(c *C) {
-	// Mock away real freezer code, allowing test code to return an error when freezing.
-	var freezingError error
-	restore := cgroup.MockFreezing(func(context.Context, string) error { return freezingError }, func(string) error { return nil })
+	// Locking alone must neither freeze nor thaw snap processes.
+	restore := cgroup.MockFreezing(func(context.Context, string) error {
+		c.Fatal("unexpected freeze")
+		return nil
+	}, func(string) error {
+		c.Fatal("unexpected thaw")
+		return nil
+	})
 	defer restore()
 	// Mock system directories, we use the lock directory.
 	dirs.SetRootDir(s.dir)
@@ -93,16 +98,20 @@ func (s *commonSuite) TestLock(c *C) {
 	c.Check(err, ErrorMatches, `mount namespace of snap "foo" is not locked but --from-snap-confine was used`)
 	c.Check(unlock, IsNil)
 	c.Assert(testLock.TryLock(), IsNil)
+}
 
-	// When freezing fails the lock acquired internally is not leaked.
-	freezingError = errTesting
-	s.upCtx.SetFromSnapConfine(false)
-	c.Check(s.upCtx.FromSnapConfine(), Equals, false)
-	testLock.Unlock()
-	unlock, err = s.upCtx.Lock()
+func (s *commonSuite) TestFreezeError(c *C) {
+	restore := cgroup.MockFreezing(func(context.Context, string) error {
+		return errTesting
+	}, func(string) error {
+		c.Fatal("unexpected thaw")
+		return nil
+	})
+	defer restore()
+
+	thaw, err := s.upCtx.Freeze()
 	c.Check(err, Equals, errTesting)
-	c.Check(unlock, IsNil)
-	c.Check(testLock.TryLock(), IsNil)
+	c.Check(thaw, IsNil)
 }
 
 func (s *commonSuite) TestLoadDesiredProfile(c *C) {

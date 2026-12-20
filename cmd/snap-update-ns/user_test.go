@@ -21,6 +21,7 @@ package main_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,6 +31,7 @@ import (
 	update "github.com/snapcore/snapd/cmd/snap-update-ns"
 	"github.com/snapcore/snapd/dirs"
 	"github.com/snapcore/snapd/osutil"
+	"github.com/snapcore/snapd/sandbox/cgroup"
 	"github.com/snapcore/snapd/testutil"
 )
 
@@ -75,10 +77,22 @@ func (s *userSuite) TestLock(c *C) {
 	c.Assert(err, IsNil)
 
 	// Locking is a no-op.
+	restore = cgroup.MockFreezing(func(context.Context, string) error {
+		c.Fatal("unexpected freeze for per-user namespace")
+		return nil
+	}, func(string) error {
+		c.Fatal("unexpected thaw for per-user namespace")
+		return nil
+	})
+	defer restore()
 	unlock, err := upCtx.Lock()
 	c.Assert(err, IsNil)
 	c.Check(unlock, NotNil)
 	unlock()
+	thaw, err := upCtx.Freeze()
+	c.Assert(err, IsNil)
+	c.Assert(thaw, NotNil)
+	thaw()
 }
 
 func (s *userSuite) TestAssumptionsHomeValid(c *C) {
