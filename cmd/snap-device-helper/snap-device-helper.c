@@ -220,6 +220,63 @@ static char *udev_to_security_tag(const char *udev_tag) {
     return tag;
 }
 
+// Synchronize updates with snap-confine. The caller holds the returned lock
+// until after the cgroup wrapper has been closed.
+static sc_device_cgroup *open_existing_cgroup(const char *security_tag, int *lock_fd) {
+    *lock_fd = sc_lock_devcgroup(security_tag);
+    sc_device_cgroup *cgroup = sc_device_cgroup_new(security_tag, SC_DEVICE_CGROUP_FROM_EXISTING);
+    if (!cgroup && errno != ENOENT) {
+        die("cannot create device cgroup wrapper");
+    }
+    return cgroup;
+}
+
+static bool allow_nvidia_setup_devices(sc_device_cgroup *cgroup, FILE *devices) {
+    char line[256];
+    bool character_devices = false;
+    while (fgets(line, sizeof line, devices) != NULL) {
+        if (sc_streq(line, "Block devices:\n")) {
+            break;
+        }
+        if (sc_streq(line, "Character devices:\n")) {
+            character_devices = true;
+            continue;
+        }
+        unsigned major;
+        char name[64], extra;
+        if (character_devices && sscanf(line, "%u %63s %c", &major, name, &extra) == 2 && major > 0 && major < 4096 &&
+            sc_streq(name, "nvidia-uvm")) {
+            // 195 is reserved for the NVIDIA frontend. GPU minors need not be
+            // consecutive, and the wildcard also covers control and modeset.
+            // UVM uses another major for its two character devices.
+            sc_device_cgroup_allow(cgroup, S_IFCHR, 195, SC_DEVICE_MINOR_ANY);
+            sc_device_cgroup_allow(cgroup, S_IFCHR, major, 0);
+            sc_device_cgroup_allow(cgroup, S_IFCHR, major, 1);
+            return true;
+        }
+    }
+    return false;
+}
+
+int snap_device_helper_allow_nvidia_devices(const char *security_tag, const char *snap_instance) {
+    if (!sc_security_tag_validate(security_tag, snap_instance, NULL)) {
+        die("security tag \"%s\" for snap \"%s\" is not valid", security_tag, snap_instance);
+    }
+
+    int lock_fd SC_CLEANUP(sc_cleanup_close) = -1;
+    sc_device_cgroup *cgroup SC_CLEANUP(sc_device_cgroup_cleanup) = open_existing_cgroup(security_tag, &lock_fd);
+    if (cgroup) {
+        FILE *devices SC_CLEANUP(sc_cleanup_file) = fopen("/proc/devices", "re");
+        if (!devices) {
+            die("cannot read /proc/devices");
+        }
+        if (!allow_nvidia_setup_devices(cgroup, devices)) {
+            die("nvidia-uvm character major not registered in /proc/devices");
+        }
+    }
+    return 0;
+}
+
 int snap_device_helper_run(const struct sdh_invocation *inv) {
     const char *action = inv->action;
     const char *udev_tagname = inv->tagname;
@@ -271,20 +328,12 @@ int snap_device_helper_run(const struct sdh_invocation *inv) {
 
     int devtype = ((subsystem != NULL) && (strcmp(subsystem, "block") == 0)) ? S_IFBLK : S_IFCHR;
 
-    /* Acquire the per-security-tag device cgroup lock to synchronize
-     * map mutations between snap-device-helper and snap-confine. The
-     * lock is released when this function returns (via SC_CLEANUP on
-     * devcgroup_lock_fd). */
-    int devcgroup_lock_fd SC_CLEANUP(sc_cleanup_close) __attribute__((unused)) = sc_lock_devcgroup(security_tag);
-
+    int devcgroup_lock_fd SC_CLEANUP(sc_cleanup_close) = -1;
     sc_device_cgroup *cgroup SC_CLEANUP(sc_device_cgroup_cleanup) =
-        sc_device_cgroup_new(security_tag, SC_DEVICE_CGROUP_FROM_EXISTING);
+        open_existing_cgroup(security_tag, &devcgroup_lock_fd);
     if (!cgroup) {
-        if (errno == ENOENT) {
-            debug("device cgroup does not exist");
-            return 0;
-        }
-        die("cannot create device cgroup wrapper");
+        debug("device cgroup does not exist");
+        return 0;
     }
 
     int devmajor = must_strtoul(major);

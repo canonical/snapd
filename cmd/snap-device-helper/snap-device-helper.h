@@ -27,5 +27,6 @@ struct sdh_invocation {
 };
 
 int snap_device_helper_run(const struct sdh_invocation *inv);
+int snap_device_helper_allow_nvidia_devices(const char *security_tag, const char *snap_instance);
 
 #endif /* SNAP_DEVICE_HELPER_H */

@@ -21,9 +21,10 @@ package daemon
 
 import (
 	"github.com/snapcore/snapd/overlord/hookstate"
+	"github.com/snapcore/snapd/snap/naming"
 )
 
-func MockCtlcmdRun(mock func(*hookstate.Context, []string, uint32, []string) ([]byte, []byte, string, error)) (restore func()) {
+func MockCtlcmdRun(mock func(*hookstate.Context, []string, uint32, []string, naming.SecurityTag) ([]byte, []byte, string, error)) (restore func()) {
 	oldCtlcmdRun := ctlcmdRun
 	ctlcmdRun = mock
 	return func() {
