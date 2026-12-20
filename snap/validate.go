@@ -249,6 +249,40 @@ func validateSocketAddr(socket *SocketInfo, fieldName string, address string) er
 	}
 }
 
+// validPkcs11SlotSocketName matches the file name of a pkcs11 slot socket a
+// server may be socket activated on. The name has to be literal: the socket
+// unit expands the snap variables ($SNAP_DATA, ...) in a socket path, and
+// systemd its specifiers (%h, ...), which would move the socket out of
+// /run/p11-kit.
+var validPkcs11SlotSocketName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
+
+// isPkcs11SlotSocket returns true when path is the socket of one of the app's
+// slots of the pkcs11 interface. The pkcs11 interface keeps that socket in
+// /run/p11-kit, where its consumers look for it, so the p11-kit server behind
+// the slot may be socket activated there. path is clean, see
+// validateSocketAddrPath.
+func isPkcs11SlotSocket(app *AppInfo, path string) bool {
+	if filepath.Dir(path) != "/run/p11-kit" || !validPkcs11SlotSocketName.MatchString(filepath.Base(path)) {
+		return false
+	}
+	for _, slot := range app.Slots {
+		if slot == nil || slot.Interface != "pkcs11" {
+			continue
+		}
+		slotSocketPath, ok := slot.Attrs["pkcs11-socket"].(string)
+		if !ok {
+			continue
+		}
+		// the pkcs11 interface refuses a slot socket that is not clean, but
+		// only when it checks the slot: compare the canonical paths, so that
+		// the socket validates the same either way
+		if filepath.Clean(slotSocketPath) == path {
+			return true
+		}
+	}
+	return false
+}
+
 func validateSocketAddrPath(socket *SocketInfo, fieldName string, path string) error {
 	if clean := filepath.Clean(path); clean != path {
 		return fmt.Errorf("invalid %q: %q should be written as %q", fieldName, path, clean)
@@ -256,6 +290,9 @@ func validateSocketAddrPath(socket *SocketInfo, fieldName string, path string) e
 
 	switch socket.App.DaemonScope {
 	case SystemDaemon:
+		if isPkcs11SlotSocket(socket.App, path) {
+			return nil
+		}
 		if !(strings.HasPrefix(path, "$SNAP_DATA/") || strings.HasPrefix(path, "$SNAP_COMMON/") || strings.HasPrefix(path, "$XDG_RUNTIME_DIR/")) {
 			return fmt.Errorf(
 				"invalid %q: system daemon sockets must have a prefix of $SNAP_DATA, $SNAP_COMMON or $XDG_RUNTIME_DIR", fieldName)
