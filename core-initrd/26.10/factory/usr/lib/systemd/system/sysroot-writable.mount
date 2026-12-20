@@ -7,6 +7,7 @@ After=run-mnt-data.mount
 After=run-mnt-base.mount
 After=snap-initramfs-mounts.service
 
+ConditionPathIsMountPoint=/sysroot
 ConditionPathIsDirectory=/run/mnt/data/system-data
 
 [Mount]
