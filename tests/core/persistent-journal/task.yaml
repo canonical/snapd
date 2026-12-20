@@ -28,6 +28,9 @@ execute: |
     echo "Wait for first boot to be done"
     snap wait system seed.loaded
 
+    # the suite enables a persistent journal by default, opt out first
+    snap set core journal.persistent=false
+
     echo "Precondition check, persistent journal is not available by default"
     not test -e /var/log/journal
 
