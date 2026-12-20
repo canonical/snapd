@@ -56,20 +56,10 @@ const iscsiInitiatorConnectedPlugAppArmor = `
 # iSCSI initiator configuration files
 /etc/iscsi/initiatorname.iscsi r,
 /etc/iscsi/iscsid.conf r,
-# Additional Open-iSCSI persistent state
-/etc/iscsi/ifaces/ rwk,
-/etc/iscsi/ifaces/** rw,
-/etc/iscsi/send_targets/ rwk,
-/etc/iscsi/send_targets/** rw,
-/etc/iscsi/fw/ rwk,
-/etc/iscsi/fw/** rw,
-/etc/iscsi/static/ rwk,
-/etc/iscsi/static/** rw,
-/etc/iscsi/isns/ rwk,
-/etc/iscsi/isns/** rw,
-# iSCSI target node information for persistent connections
-/{etc,var/lib}/iscsi/nodes/ rwk,
-/{etc,var/lib}/iscsi/nodes/** rw,
+# Open-iSCSI stores persistent state under /etc/iscsi on older builds
+# and under /var/lib/iscsi on newer Ubuntu and Debian builds.
+/{etc,var/lib}/iscsi/{ifaces,send_targets,fw,static,isns,nodes}/ rwk,
+/{etc,var/lib}/iscsi/{ifaces,send_targets,fw,static,isns,nodes}/** rw,
 
 # Runtime files and locks for iSCSI daemon operation
 /run/lock/iscsi/ rw,
@@ -112,29 +102,31 @@ func init() {
 		baseDeclarationSlots:     iscsiInitiatorBaseDeclarationSlots,
 		baseDeclarationPlugs:     iscsiInitiatorBaseDeclarationPlugs,
 		connectedPlugKModModules: iscsiInitiatorConnectedPlugKmod,
-		// expose the host's iSCSI persistent node database at /var/lib/iscsi/nodes,
-		// if one exists
+		// Mount the database root so Open-iSCSI can create missing subdirectories
+		// and keep discovery records and the node records they link to together.
 		connectedPlugMount: []osutil.MountEntry{{
-			Name:    filepath.Join("/var/lib/snapd/hostfs", nodesDBDebianPath),
-			Dir:     nodesDBDebianPath,
+			Name:    filepath.Join("/var/lib/snapd/hostfs", iscsiDatabasePath),
+			Dir:     iscsiDatabasePath,
 			Options: []string{"bind", "rw"},
 		}},
 	}})
 }
 
-const nodesDBDebianPath = "/var/lib/iscsi/nodes"
+const iscsiDatabasePath = "/var/lib/iscsi"
 
 // AppArmorConnectedPlug updates the snap-update-ns rules to allow the bind
-// mount of the iscsi node DB to the correct location.
+// mount of the iSCSI database.
 func (iface *iscsiInitiatorInterface) AppArmorConnectedPlug(spec *apparmor.Specification, plug *interfaces.ConnectedPlug, slot *interfaces.ConnectedSlot) error {
 	spec.AddSnippet(iscsiInitiatorConnectedPlugAppArmor)
 
 	emit := spec.AddUpdateNSf
-	emit("  # Bind-mount host's iSCSI persistent node database\n")
-	emit("  mount options=(bind, rw) /var/lib/snapd/hostfs%[1]s/ -> %[1]s/,\n", nodesDBDebianPath)
-	emit("  umount %s/,\n", nodesDBDebianPath)
-	// /var/lib/iscsi/nodes/ does not exist in the snap's base, so we need to
-	// add writable-mimic rules for snap-update-ns to create it.
-	apparmor.GenWritableProfile(emit, nodesDBDebianPath, 1)
+	emit("  # Bind-mount the host iSCSI database\n")
+	emit("  mount options=(bind, rw) /var/lib/snapd/hostfs%[1]s/ -> %[1]s/,\n", iscsiDatabasePath)
+	emit("  umount %s/,\n", iscsiDatabasePath)
+	// A namespace with the previous nodes-only bind mount can also have a
+	// writable mimic at the database root with mounts for existing children.
+	emit("  mount options=(rprivate) -> %s/*{,/},\n", iscsiDatabasePath)
+	emit("  umount %s/*{,/},\n", iscsiDatabasePath)
+	apparmor.GenWritableProfile(emit, iscsiDatabasePath, 1)
 	return nil
 }
