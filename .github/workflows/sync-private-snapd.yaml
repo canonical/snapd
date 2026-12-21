@@ -82,7 +82,7 @@ jobs:
           private-key: ${{ secrets.SNAPD_SECURITY_SYNC_APP_KEY }}
 
       - name: Checkout security repo
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           # Need full objects to push public commits/tags onto the private repo.
           fetch-depth: 0
