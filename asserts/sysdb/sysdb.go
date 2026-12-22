@@ -27,7 +27,7 @@ import (
 )
 
 func openDatabaseAt(path string, cfg *asserts.DatabaseConfig) (*asserts.Database, error) {
-	bs, err := asserts.OpenFSBackstore(path)
+	bs, err := asserts.OpenFSBackstore(path, nil)
 	if err != nil {
 		return nil, err
 	}

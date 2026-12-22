@@ -53,8 +53,11 @@ prepare: |
   echo "Enable and start the podman system socket"
   systemctl enable --now podman.socket
 
+  # Podman retries a failed pull only a few times, one second apart, which is
+  # not enough to ride out transient registry or network errors. Retry the
+  # whole pull a few more times, with a longer pause between attempts.
   echo "Pull the test image (system)"
-  podman pull "$IMAGE"
+  retry -n 3 --wait 30 podman pull "$IMAGE"
 
   echo "Set up user session for rootless testing"
   snap set system experimental.user-daemons=true
@@ -65,7 +68,7 @@ prepare: |
   tests.session -u test exec systemctl --user enable --now podman.socket
 
   echo "Pull the test image (rootless)"
-  tests.session -u test exec env \
+  retry -n 3 --wait 30 tests.session -u test exec env \
     HTTPS_PROXY="${HTTPS_PROXY:-}" \
     HTTP_PROXY="${HTTP_PROXY:-}" \
     https_proxy="${HTTPS_PROXY:-}" \

@@ -34,9 +34,16 @@ func ensureTop(path string) error {
 	if err != nil {
 		return fmt.Errorf("cannot create assert storage root: %v", err)
 	}
+	return checkTop(path)
+}
+
+func checkTop(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
-		return fmt.Errorf("cannot create assert storage root: %v", err)
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("not an assertion store directory: %s", path)
 	}
 	if info.Mode().Perm()&0002 != 0 {
 		return fmt.Errorf("assert storage root unexpectedly world-writable: %v", path)

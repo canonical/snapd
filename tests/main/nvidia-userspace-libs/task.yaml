@@ -10,7 +10,8 @@ environment:
 
 prepare: |
   # TODO: install snap from the store once it is uploaded
-  wget -q "$NVIDIA_SNAP_URL"
+  # Retry a few times, as transient network errors are not uncommon.
+  retry -n 5 --wait 10 wget --no-verbose -O test-nvidia-interfaces_1.1_amd64.snap "$NVIDIA_SNAP_URL"
   snap install --dangerous test-nvidia-interfaces_1.1_amd64.snap
   snap pack test-nvidia-libs
 

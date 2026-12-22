@@ -584,8 +584,8 @@ func (h *changeViewHandler) Done() error {
 	h.ctx.Lock()
 	defer h.ctx.Unlock()
 
-	t, _ := h.ctx.Task()
-	tx, _, _, err := GetStoredTransaction(t)
+	// this runs before the context's Done() so the transaction is still cached
+	tx, err := contextTransaction(h.ctx)
 	if err != nil {
 		return fmt.Errorf("cannot get transaction in change-confdb handler: %v", err)
 	}

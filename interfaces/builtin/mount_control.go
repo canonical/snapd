@@ -23,7 +23,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/snapcore/snapd/interfaces"
@@ -257,8 +256,8 @@ type mountControlInterface struct {
 // - "tmpfs" - "what" must be set to "none"
 // - "nfs" - "what" must be unset
 var (
-	whatRegexp  = regexp.MustCompile(`^(none|/[^"@]*)$`)
-	whereRegexp = regexp.MustCompile(`^(\$SNAP_COMMON|\$SNAP_DATA)?/[^\$"@]+$`)
+	whatRegexp  = strutil.LazyRegexp(`^(none|/[^"@]*)$`)
+	whereRegexp = strutil.LazyRegexp(`^(\$SNAP_COMMON|\$SNAP_DATA)?/[^\$"@]+$`)
 )
 
 // Excluding spaces and other characters which might allow constructing a
@@ -269,7 +268,7 @@ var (
 // The "type" attribute is an optional list of expected filesystem types. It is
 // most useful in situations when it is known upfront that only a handful of
 // types are accepted for a given mount.
-var typeRegexp = regexp.MustCompile(`^[a-z0-9]+$`)
+var typeRegexp = strutil.LazyRegexp(`^[a-z0-9]+$`)
 
 // Because of additional rules imposed on mount attributes, some filesystems can
 // only be specified as a single "type" entry.
@@ -400,7 +399,7 @@ func validateWhatAttr(mountInfo *MountInfo) error {
 		return nil
 	}
 
-	if !whatRegexp.MatchString(what) {
+	if !whatRegexp().MatchString(what) {
 		return fmt.Errorf(`mount-control "what" attribute is invalid: must start with / and not contain special characters`)
 	}
 
@@ -427,7 +426,7 @@ func validateWhatAttr(mountInfo *MountInfo) error {
 }
 
 func validateWhereAttr(where string) error {
-	if !whereRegexp.MatchString(where) {
+	if !whereRegexp().MatchString(where) {
 		return fmt.Errorf(`mount-control "where" attribute must start with $SNAP_COMMON, $SNAP_DATA or / and not contain special characters`)
 	}
 
@@ -450,7 +449,7 @@ func validateMountTypes(types []string) error {
 	// filesystem type is known upfront or the mount uses one of the special
 	// types, such as "nfs" or "tmpfs"
 	for _, t := range types {
-		if !typeRegexp.MatchString(t) {
+		if !typeRegexp().MatchString(t) {
 			return fmt.Errorf(`mount-control filesystem type invalid: %q`, t)
 		}
 
@@ -604,7 +603,7 @@ func expandMountWhereVariable(where string, si *snap.Info) (string, error) {
 		return where, nil
 	}
 
-	matches := whereRegexp.FindStringSubmatchIndex(where)
+	matches := whereRegexp().FindStringSubmatchIndex(where)
 	if len(matches) < 4 {
 		// This cannot really happen, as the string wouldn't pass the validation
 		return "", fmt.Errorf(`internal error: "where" fails to match regexp: %q`, where)

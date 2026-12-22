@@ -90,6 +90,61 @@ func (s *SnapSuite) TestChangeSimpleRebooting(c *check.C) {
 	c.Check(s.Stderr(), check.Equals, "WARNING: snapd is about to reboot the system\n")
 }
 
+// withMaintenance returns the given sync response fixture with the
+// "maintenance" field set to an error of the given kind and message.
+func withMaintenance(c *check.C, rspJSON string, kind client.ErrorKind, msg string) string {
+	var rsp map[string]any
+	c.Assert(json.Unmarshal([]byte(rspJSON), &rsp), check.IsNil)
+	c.Assert(rsp["type"], check.Equals, "sync")
+	rsp["maintenance"] = map[string]any{"kind": kind, "message": msg}
+	b, err := json.Marshal(rsp)
+	c.Assert(err, check.IsNil)
+	return string(b)
+}
+
+func (s *SnapSuite) TestTasksDaemonStandby(c *check.C) {
+	// snapd answers requests that race with it going into socket-activated
+	// standby, or restarting, with the result and a daemon-restart
+	// maintenance; this is not an error
+	for _, msg := range []string{
+		"daemon is stopping to wait for socket activation",
+		"daemon is restarting",
+	} {
+		s.ResetStdStreams()
+		rsp := withMaintenance(c, mockChangeJSON, client.ErrorKindDaemonRestart, msg)
+		n := 0
+		s.RedirectClientToTestServer(func(w http.ResponseWriter, r *http.Request) {
+			c.Check(r.Method, check.Equals, "GET")
+			c.Check(r.URL.Path, check.Equals, "/v2/changes/42")
+			fmt.Fprintln(w, rsp)
+			n++
+		})
+
+		_, err := snap.Parser(snap.Client()).ParseArgs([]string{"tasks", "42"})
+		c.Assert(err, check.IsNil)
+		c.Check(n, check.Equals, 1)
+		c.Check(s.Stdout(), check.Matches, `(?ms)^Status +Spawn +Ready +Summary$.*`)
+		c.Check(s.Stderr(), check.Equals, "WARNING: "+msg+"\n")
+	}
+}
+
+func (s *SnapSuite) TestChangesDaemonStandby(c *check.C) {
+	rsp := withMaintenance(c, mockChangesJSON, client.ErrorKindDaemonRestart, "daemon is stopping to wait for socket activation")
+	n := 0
+	s.RedirectClientToTestServer(func(w http.ResponseWriter, r *http.Request) {
+		c.Check(r.Method, check.Equals, "GET")
+		c.Check(r.URL.Path, check.Equals, "/v2/changes")
+		fmt.Fprintln(w, rsp)
+		n++
+	})
+
+	_, err := snap.Parser(snap.Client()).ParseArgs([]string{"changes"})
+	c.Assert(err, check.IsNil)
+	c.Check(n, check.Equals, 1)
+	c.Check(s.Stdout(), check.Matches, `(?ms)^ID +Status +Spawn +Ready +Summary$.*`)
+	c.Check(s.Stderr(), check.Equals, "WARNING: daemon is stopping to wait for socket activation\n")
+}
+
 var mockChangesJSON = `{"type": "sync", "result": [
   {
     "id":   "four",
