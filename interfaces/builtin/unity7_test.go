@@ -117,6 +117,19 @@ func (s *Unity7InterfaceSuite) TestUsedSecuritySystems(c *C) {
 	c.Check(seccompSpec.SnippetForTag("snap.other-snap.app2"), testutil.Contains, "bind\n")
 }
 
+func (s *Unity7InterfaceSuite) TestAtspiEventObjectAppPaths(c *C) {
+	// GTK 4 registers its own accessible objects under the application's object
+	// path (<app path>/a11y/<uuid>) instead of the ATK bridge numbering, so the
+	// state change signals need a rule that covers those paths too.
+	apparmorSpec := apparmor.NewSpecification(s.plug.AppSet())
+	c.Assert(apparmorSpec.AddConnectedPlug(s.iface, s.plug, s.slot), IsNil)
+	snippet := apparmorSpec.SnippetForTag("snap.other-snap.app2")
+
+	// Tie each path line to its interface, ignoring indentation.
+	c.Check(snippet, Matches, `(?s).*path="/\*\*/a11y/\[0-9a-f\]\*"\s+interface="org\.a11y\.atspi\.Event\.Object"\s+member="\{Announcement,BoundsChanged,ChildrenChanged,PropertyChange,SelectionChanged,StateChanged,TextCaretMoved,TextChanged,TextSelectionChanged\}".*`)
+	c.Check(snippet, Matches, `(?s).*path="/\*\*/a11y/\[0-9a-f\]\*"\s+interface="org\.a11y\.atspi\.Event\.Window"\s+member="\{Activate,Deactivate\}".*`)
+}
+
 func (s *Unity7InterfaceSuite) TestAppIndicatorAppArmor(c *C) {
 	apparmorSpec := apparmor.NewSpecification(s.plug.AppSet())
 	err := apparmorSpec.AddConnectedPlug(s.iface, s.plug, s.slot)
