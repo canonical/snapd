@@ -34,109 +34,18 @@ import (
 	snapchannel "github.com/snapcore/snapd/snap/channel"
 )
 
-// Errors from track resolution. Exported errors are reported by [Resolve]
-// and are wrapped, so callers must test them with [errors.Is] rather than
-// by comparison.
-var (
-	// ErrNotApplicable indicates that track policy does not apply to the
-	// model. [Resolve] returns it for classic and hybrid classic models, for
-	// a boot base snap that is not coreXX, and for Ubuntu Core 16.
-	ErrNotApplicable = errors.New("cannot use Ubuntu Core tracks")
-	// ErrBootBaseVersionNotCovered indicates that the model's boot base
-	// version has no entry in the map yet. Callers pass the channel through
-	// unchanged: no restriction applies until the boot base version is onboarded.
-	ErrBootBaseVersionNotCovered = errors.New("cannot find Ubuntu Core track map for boot base version")
-	// ErrNoTrack indicates that the boot base version is covered but the input
-	// track is neither a key nor a target of its map. Callers pass the
-	// channel through unchanged.
-	ErrNoTrack = errors.New("cannot find Ubuntu Core track")
-	// errEmptyMap means the map has no pairs. [Resolve] returns the original
-	// channel instead of this error.
-	errEmptyMap = errors.New("cannot resolve an empty Ubuntu Core track map")
-)
+// ErrNotApplicable indicates that track policy does not apply.
+// [BootBaseVersion] and [Resolve] report it wrapped, so callers must
+// test it with [errors.Is] rather than by comparison.
+var ErrNotApplicable = errors.New("cannot use Ubuntu Core tracks")
 
-// Resolve remaps the planned store channel for model, keeping its risk and
-// dropping any branch. A classic model returns [ErrNotApplicable]. A channel
-// without a track means latest, as in the store. tracks is normally
-// [snap.Info.UbuntuCoreTracks] of the snapd snap being planned. An empty or
-// nil map is valid and does not transition: the channel is returned unchanged.
-//
-// It fails with [ErrNotApplicable], [ErrBootBaseVersionNotCovered] or [ErrNoTrack]
-// when policy cannot be applied. [ErrBootBaseVersionNotCovered] is only for a
-// non-empty map that has no entry for the model's boot base version.
-func Resolve(model *asserts.Model, channel string, tracks snap.UbuntuCoreTracks) (string, error) {
+// BootBaseVersion returns the boot base version used for track policy.
+// It returns [ErrNotApplicable] for classic, hybrid classic, a non-core
+// boot base, and Ubuntu Core 16.
+func BootBaseVersion(model *asserts.Model) (int, error) {
 	if model == nil {
-		return "", errors.New("internal error: cannot use nil model")
+		return 0, errors.New("internal error: cannot use nil model")
 	}
-
-	parsed, err := snapchannel.ParseVerbatim(channel, "-")
-	if err != nil {
-		return "", fmt.Errorf("cannot parse input channel: %v", err)
-	}
-	inputTrack := parsed.Track
-	if inputTrack == "" {
-		inputTrack = "latest"
-	}
-
-	bootBaseVersion, err := systemBootBaseVersion(model)
-	if err != nil {
-		return "", err
-	}
-
-	ucTrack, err := resolveUCTrack(tracks, bootBaseVersion, inputTrack)
-	// An empty or omitted map has no pairs, so the channel does not transition.
-	if errors.Is(err, errEmptyMap) {
-		return channel, nil
-	}
-	if err != nil {
-		return "", err
-	}
-
-	parsed.Track = ucTrack
-	parsed.Branch = ""
-	return parsed.Clean().String(), nil
-}
-
-// resolveUCTrack looks up the target track for bootBaseVersion and inputTrack
-// in tracks. bootBaseVersion is taken from the model, matched against the
-// plain number keys of [snap.UbuntuCoreTracks] ("18", "20", ...).
-// An empty or omitted map has no pairs and returns [errEmptyMap].
-// A non-empty map with no entry for the boot base version returns [ErrBootBaseVersionNotCovered].
-func resolveUCTrack(tracks snap.UbuntuCoreTracks, bootBaseVersion int, inputTrack string) (string, error) {
-	if len(tracks) == 0 {
-		return "", errEmptyMap
-	}
-	baseTrackMap, ok := tracks[strconv.Itoa(bootBaseVersion)]
-	if !ok {
-		return "", fmt.Errorf("%w %d", ErrBootBaseVersionNotCovered, bootBaseVersion)
-	}
-	ucTrack, found := lookupUCTrack(baseTrackMap, inputTrack)
-	if !found {
-		return "", fmt.Errorf("%w %s for boot base version %d", ErrNoTrack, inputTrack, bootBaseVersion)
-	}
-	return ucTrack, nil
-}
-
-// lookupUCTrack applies one boot base version's pairs to inputTrack.
-// A map key is the track that moves, so latest moves to 18. A name that is
-// already a target stays, so a later refresh does not move again.
-func lookupUCTrack(baseTrackMap map[string]string, inputTrack string) (string, bool) {
-	if ucTrack, ok := baseTrackMap[inputTrack]; ok && ucTrack != "" {
-		return ucTrack, true
-	}
-	for _, target := range baseTrackMap {
-		if target != "" && target == inputTrack {
-			return inputTrack, true
-		}
-	}
-	return "", false
-}
-
-// systemBootBaseVersion returns the boot base version to consult for
-// track policy, as reported by [asserts.Model.BaseCoreVersion]. It fails with
-// [ErrNotApplicable] when the model's system type or boot base snap puts it
-// out of scope.
-func systemBootBaseVersion(model *asserts.Model) (int, error) {
 	if model.Classic() {
 		if model.HybridClassic() {
 			return 0, fmt.Errorf("%w on a hybrid classic system", ErrNotApplicable)
@@ -144,15 +53,100 @@ func systemBootBaseVersion(model *asserts.Model) (int, error) {
 		return 0, fmt.Errorf("%w on a classic system", ErrNotApplicable)
 	}
 
+	// A base that is not coreXX is outside this policy.
 	bootBaseVersion, err := model.BaseCoreVersion()
-	// An error means the model base could not be read as a coreXX snap.
 	if err != nil {
 		return 0, fmt.Errorf("%w: %q is not a core boot base", ErrNotApplicable, model.Base())
 	}
-	// UC16 uses the core snap as both base and snapd, so there is no
-	// separate snapd snap to apply track policy to.
+	// UC16 has no separate snapd snap for this policy.
 	if bootBaseVersion == 16 {
 		return 0, fmt.Errorf("%w: unsupported Ubuntu Core 16 model", ErrNotApplicable)
 	}
 	return bootBaseVersion, nil
+}
+
+// Resolve remaps trackingChannel for model, optionally applying
+// requestedChannel. trackingChannel and requestedChannel must name a track.
+//
+// The track of trackingChannel is redirected: an input track moves to its
+// target, keeping the risk and dropping the branch, and a target track is
+// kept as is. A non-empty requestedChannel is redirected the same way and
+// replaces the result, unless its track is outside the map, in which case
+// it is ignored. A requested track outside the map is not
+// [ErrNotApplicable].
+//
+// On success, Resolve returns the cleaned channel. On error, Resolve
+// returns an empty string. Resolve returns [ErrNotApplicable] when the
+// map does not apply, including a model rejected by [BootBaseVersion],
+// an empty trackingChannel, a boot base version with no map, and a
+// tracking track that is not in the map.
+func Resolve(model *asserts.Model, trackingChannel, requestedChannel string, tracks snap.UbuntuCoreTracks) (string, error) {
+	if trackingChannel == "" {
+		return "", fmt.Errorf("%w: empty tracking channel", ErrNotApplicable)
+	}
+	parsedTrackingChannel, err := parseChannel(trackingChannel, "tracking")
+	if err != nil {
+		return "", err
+	}
+	var parsedRequestedChannel snapchannel.Channel
+	if requestedChannel != "" {
+		parsedRequestedChannel, err = parseChannel(requestedChannel, "requested")
+		if err != nil {
+			return "", err
+		}
+	}
+
+	bootBaseVersion, err := BootBaseVersion(model)
+	if err != nil {
+		return "", err
+	}
+
+	redirects, ok := tracks[strconv.Itoa(bootBaseVersion)]
+	if !ok {
+		return "", fmt.Errorf("%w: no track map for boot base version %d", ErrNotApplicable, bootBaseVersion)
+	}
+
+	tracking, ok := redirectChannel(redirects, parsedTrackingChannel)
+	if !ok {
+		return "", fmt.Errorf("%w: track %q is not in the track map for boot base version %d", ErrNotApplicable, parsedTrackingChannel.Track, bootBaseVersion)
+	}
+	resolved := tracking
+	if requestedChannel != "" {
+		// An unmapped request is ignored so a refresh can still follow
+		// the tracking track.
+		if requested, ok := redirectChannel(redirects, parsedRequestedChannel); ok {
+			resolved = requested
+		}
+	}
+	return resolved.Clean().String(), nil
+}
+
+// parseChannel parses a tracking or requested channel. The channel must
+// name a track.
+func parseChannel(channel, which string) (snapchannel.Channel, error) {
+	parsed, err := snapchannel.ParseVerbatim(channel, "-")
+	if err != nil {
+		return snapchannel.Channel{}, fmt.Errorf("internal error: cannot parse %s channel: %v", which, err)
+	}
+	if parsed.Track == "" {
+		return snapchannel.Channel{}, fmt.Errorf("internal error: %s channel %q has no track", which, channel)
+	}
+	return parsed, nil
+}
+
+// redirectChannel moves channel to the target of an input track, keeping the
+// risk and dropping the branch. A target track is kept as is. It returns
+// false if the track is not in the map.
+func redirectChannel(redirects map[string]string, channel snapchannel.Channel) (snapchannel.Channel, bool) {
+	if target, ok := redirects[channel.Track]; ok {
+		channel.Track = target
+		channel.Branch = ""
+		return channel, true
+	}
+	for _, target := range redirects {
+		if target == channel.Track {
+			return channel, true
+		}
+	}
+	return channel, false
 }
