@@ -274,6 +274,24 @@ dbus (receive, send)
     path=/org/a11y/atspi/**
     peer=(label=unconfined),
 
+# GTK 4 does not go through the ATK bridge, it registers its own accessible
+# objects under the application object path as <app path>/a11y/<uuid>, where
+# <uuid> is a lowercase random UUID with '-' replaced by '_'. Besides the
+# members the ATK bridge uses, GTK 4 emits text, selection, bounds and
+# announcement events, and window activation events.
+dbus (send)
+    bus=accessibility
+    path="/**/a11y/[0-9a-f]*"
+    interface="org.a11y.atspi.Event.Object"
+    member="{Announcement,BoundsChanged,ChildrenChanged,PropertyChange,SelectionChanged,StateChanged,TextCaretMoved,TextChanged,TextSelectionChanged}"
+    peer=(name=org.freedesktop.DBus, label=unconfined),
+dbus (send)
+    bus=accessibility
+    path="/**/a11y/[0-9a-f]*"
+    interface="org.a11y.atspi.Event.Window"
+    member="{Activate,Deactivate}"
+    peer=(name=org.freedesktop.DBus, label=unconfined),
+
 # org.freedesktop.Accounts
 dbus (send)
     bus=system
