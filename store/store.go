@@ -76,6 +76,7 @@ var defaultRetryStrategy = retry.LimitCount(6, retry.LimitTime(38*time.Second,
 	retry.Exponential{
 		Initial: 500 * time.Millisecond,
 		Factor:  2.5,
+		Jitter:  true,
 	},
 ))
 
@@ -83,6 +84,7 @@ var connCheckStrategy = retry.LimitCount(3, retry.LimitTime(38*time.Second,
 	retry.Exponential{
 		Initial: 900 * time.Millisecond,
 		Factor:  1.3,
+		Jitter:  true,
 	},
 ))
 
