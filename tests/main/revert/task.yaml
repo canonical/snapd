@@ -49,8 +49,8 @@ execute: |
     echo "And the snap runs"
     test-snapd-tools.echo hello|MATCH hello
 
-    echo "When a revert is made"
-    snap revert test-snapd-tools
+    echo "When a revert is made, the channel still being tracked is shown"
+    snap revert test-snapd-tools | MATCH "test-snapd-tools is still tracking latest/edge"
 
     echo "Then the old version is active"
     snap list | MATCH -- 'test-snapd-tools +[0-9]+\.[0-9]+ '

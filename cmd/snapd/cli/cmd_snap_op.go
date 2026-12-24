@@ -638,6 +638,12 @@ func showDone(cli *client.Client, chg *client.Change, snapsData *changedSnapsDat
 		case "revert":
 			// TRANSLATORS: first %s is a snap name, second %s is a revision
 			fmt.Fprintf(Stdout, i18n.G("%s reverted to %s\n"), snap.Name, snap.Version)
+			// a revert keeps the tracking channel, which may not be the
+			// one that the revision came from
+			if snap.TrackingChannel != "" {
+				// TRANSLATORS: first %s is a snap name, second %s is a channel name
+				fmt.Fprintf(Stdout, i18n.G("%s is still tracking %s\n"), snap.Name, snap.TrackingChannel)
+			}
 		case "switch":
 			switchCohort := opts.CohortKey != ""
 			switchChannel := opts.Channel != ""
@@ -1536,6 +1542,10 @@ and will use the original data that was associated with that revision,
 discarding any data changes that were done by the latest revision. As
 an exception, data which the snap explicitly chooses to share across
 revisions is not touched by the revert process.
+
+The channel that the snap is tracking does not change, even if the
+latest refresh switched it. Later refreshes will follow that channel;
+use 'snap switch' to select a different one.
 `)
 
 func (x *cmdRevert) Execute(args []string) error {
