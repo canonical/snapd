@@ -180,9 +180,6 @@ backends:
                 workers: 8
             - ubuntu-fips-22.04-64:
                 image: snapd-spread/ubuntu-22.04-64-pro-fips
-            - ubuntu-22.04-64:
-                image: snapd-spread/ubuntu-22.04-64
-                workers: 8
             - ubuntu-24.04-64:
                 image: snapd-spread/ubuntu-24.04-64
                 workers: 8
