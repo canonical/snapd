@@ -8,12 +8,12 @@ jobs:
   macos-quick:
     runs-on: macos-latest
     steps:
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
 
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Install squashfs from homebrew
         run: |
