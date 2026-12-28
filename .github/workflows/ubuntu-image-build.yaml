@@ -8,19 +8,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout snapd
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           path: snapd
 
       - name: Checkout ubuntu-image
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: canonical/ubuntu-image
           ref: main
           path: ubuntu-image
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version-file: ubuntu-image/go.mod
           cache-dependency-path: ubuntu-image/go.sum
