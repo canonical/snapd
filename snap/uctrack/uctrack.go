@@ -65,21 +65,23 @@ func BootBaseVersion(model *asserts.Model) (int, error) {
 	return bootBaseVersion, nil
 }
 
-// Resolve remaps trackingChannel for model, optionally applying
-// requestedChannel. trackingChannel and requestedChannel must name a track.
+// Resolve returns the channel a refresh of snapd uses for model, given the
+// channel being tracked and an optional requestedChannel. trackingChannel and
+// requestedChannel must name a track.
 //
-// The track of trackingChannel is redirected: an input track moves to its
-// target, keeping the risk and dropping the branch, and a target track is
-// kept as is. A non-empty requestedChannel is redirected the same way and
-// replaces the result, unless its track is outside the map, in which case
-// it is ignored. A requested track outside the map is not
-// [ErrNotApplicable].
+// If the track of requestedChannel is in the map, requestedChannel is
+// redirected, whether or not the track of trackingChannel is in the map.
+// Otherwise trackingChannel is redirected and requestedChannel is ignored,
+// so an unmapped request does not leave a track that is in the map.
+//
+// An input track is redirected to its target, keeping the risk and dropping
+// the branch. A target track is kept as is, including its risk and branch.
 //
 // On success, Resolve returns the cleaned channel. On error, Resolve
 // returns an empty string. Resolve returns [ErrNotApplicable] when the
 // map does not apply, including a model rejected by [BootBaseVersion],
-// an empty trackingChannel, a boot base version with no map, and a
-// tracking track that is not in the map.
+// an empty trackingChannel, a boot base version with no map, and when
+// neither the tracking track nor a requested track is in the map.
 func Resolve(model *asserts.Model, trackingChannel, requestedChannel string, tracks snap.UbuntuCoreTracks) (string, error) {
 	if trackingChannel == "" {
 		return "", fmt.Errorf("%w: empty tracking channel", ErrNotApplicable)
@@ -106,17 +108,17 @@ func Resolve(model *asserts.Model, trackingChannel, requestedChannel string, tra
 		return "", fmt.Errorf("%w: no track map for boot base version %d", ErrNotApplicable, bootBaseVersion)
 	}
 
-	tracking, ok := redirectChannel(redirects, parsedTrackingChannel)
+	// A request in the map is redirected whatever the tracking track is.
+	// Otherwise a refresh from an unmapped track to latest could install a
+	// revision newer than the target track supports. An omitted request has
+	// no track, so it is never in the map.
+	resolved, ok := redirectChannel(redirects, parsedRequestedChannel)
+	if !ok {
+		// An unmapped request does not move snapd off a track in the map.
+		resolved, ok = redirectChannel(redirects, parsedTrackingChannel)
+	}
 	if !ok {
 		return "", fmt.Errorf("%w: track %q is not in the track map for boot base version %d", ErrNotApplicable, parsedTrackingChannel.Track, bootBaseVersion)
-	}
-	resolved := tracking
-	if requestedChannel != "" {
-		// An unmapped request is ignored so a refresh can still follow
-		// the tracking track.
-		if requested, ok := redirectChannel(redirects, parsedRequestedChannel); ok {
-			resolved = requested
-		}
 	}
 	return resolved.Clean().String(), nil
 }

@@ -199,8 +199,8 @@ func (s *ucSuite) TestResolveEmptyOrNilTrackMapNotApplicable(c *C) {
 	}
 }
 
-func (s *ucSuite) TestResolveUnknownTrackingTrackNotApplicable(c *C) {
-	// A request does not rescue a tracking track outside the map.
+func (s *ucSuite) TestResolveUnknownTracksNotApplicable(c *C) {
+	// Neither the tracking track nor the requested track is in the map.
 	model := s.coreModel("core18", "pc=18", "pc-kernel=18")
 
 	for _, t := range []struct {
@@ -209,16 +209,57 @@ func (s *ucSuite) TestResolveUnknownTrackingTrackNotApplicable(c *C) {
 		track     string
 	}{
 		{"preview/stable", "", "preview"},
-		{"preview/stable", "18/edge", "preview"},
-		{"preview/stable", "latest/edge", "preview"},
-		{"20/stable", "18/edge", "20"},
-		{"24/edge", "latest/edge", "24"},
+		{"preview/stable", "preview/edge", "preview"},
+		{"preview/stable", "other/edge", "preview"},
+		{"20/stable", "", "20"},
+		{"20/stable", "24/edge", "20"},
 	} {
 		channel, err := uctrack.Resolve(model, t.tracking, t.requested, tracks18)
 		c.Assert(err, ErrorMatches, `cannot use Ubuntu Core tracks: track "`+t.track+`" is not in the track map for boot base version 18`, Commentf("tracking %q requested %q", t.tracking, t.requested))
 		c.Check(errors.Is(err, uctrack.ErrNotApplicable), Equals, true, Commentf("tracking %q requested %q", t.tracking, t.requested))
 		c.Check(channel, Equals, "", Commentf("tracking %q requested %q", t.tracking, t.requested))
 	}
+}
+
+func (s *ucSuite) TestResolveUnknownTrackingTrackRedirectsRequested(c *C) {
+	// A request in the map is redirected from any tracking track, so the
+	// refresh does not go through the input track first.
+	model := s.coreModel("core18", "pc=18", "pc-kernel=18")
+
+	for _, t := range []struct {
+		tracking  string
+		requested string
+		want      string
+	}{
+		{"preview/stable", "latest/stable", "18/stable"},
+		{"preview/stable", "latest", "18/stable"},
+		{"preview/beta", "latest/edge", "18/edge"},
+		{"preview/stable", "latest/beta/hotfix", "18/beta"},
+		{"preview/stable", "fips-updates/stable", "18-fips/stable"},
+		{"preview/stable", "18/edge", "18/edge"},
+		{"preview/stable", "18/edge/hotfix", "18/edge/hotfix"},
+		{"preview/stable/hotfix", "18-fips/stable", "18-fips/stable"},
+		{"24/edge", "latest/edge", "18/edge"},
+	} {
+		channel, err := uctrack.Resolve(model, t.tracking, t.requested, tracks18)
+		comment := Commentf("tracking %q requested %q", t.tracking, t.requested)
+		c.Assert(err, IsNil, comment)
+		c.Check(channel, Equals, t.want, comment)
+	}
+}
+
+func (s *ucSuite) TestResolveRemodelRedirectsRequested(c *C) {
+	// Remodeling to a new boot base leaves snapd tracking a target of the
+	// old boot base version, which is not in the map of the new one.
+	tracks := snap.UbuntuCoreTracks{
+		"20": {"latest": "20"},
+		"22": {"latest": "22"},
+	}
+	model := s.coreModel("core22", "pc=22", "pc-kernel=22")
+
+	channel, err := uctrack.Resolve(model, "20/stable", "latest/stable", tracks)
+	c.Assert(err, IsNil)
+	c.Check(channel, Equals, "22/stable")
 }
 
 func (s *ucSuite) TestResolveBootBaseVersionKeyWithNoPairsNotApplicable(c *C) {
@@ -406,6 +447,11 @@ func (s *ucSuite) TestResolvePartialMap(c *C) {
 	c.Check(channel, Equals, "18/stable")
 
 	channel, err = uctrack.Resolve(model, "18/stable", "", tracks18Latest)
+	c.Assert(err, IsNil)
+	c.Check(channel, Equals, "18/stable")
+
+	// A request in the map is redirected from a track that is not onboarded.
+	channel, err = uctrack.Resolve(model, "18-fips/stable", "latest/stable", tracks18Latest)
 	c.Assert(err, IsNil)
 	c.Check(channel, Equals, "18/stable")
 
