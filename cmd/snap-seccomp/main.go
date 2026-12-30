@@ -623,7 +623,7 @@ var explicitDenialErrnos = map[string]int16{
 	"EPERM":  C.EPERM,
 }
 
-func parseLine(line string, secFilterAllow, secFilterDeny *seccomp.ScmpFilter) error {
+func parseLine(line string, secFilterAllow, secFilterDeny *seccomp.ScmpFilter, complain bool, complainAct seccomp.ScmpAction) error {
 	// ignore comments and empty lines
 	if strings.HasPrefix(line, "#") || line == "" {
 		return nil
@@ -640,38 +640,32 @@ func parseLine(line string, secFilterAllow, secFilterDeny *seccomp.ScmpFilter) e
 	// different errno can be selected with ~ERRNO:syscall, e.g. ~ENOSYS:openat2
 	action := seccomp.ActAllow
 	filters := []*seccomp.ScmpFilter{secFilterAllow}
+	isDeny := false
+	var denyErrno int16
 
 	// fish out syscall
 	syscallName := tokens[0]
 	if strings.HasPrefix(syscallName, "~") {
+		isDeny = true
 		syscallName = syscallName[1:]
 		errnoCode := errnoOnExplicitDenial
-		customErrno := false
 		if errnoName, name, ok := strings.Cut(syscallName, ":"); ok {
 			code, ok := explicitDenialErrnos[errnoName]
 			if !ok {
 				return fmt.Errorf("cannot parse errno %q in line %q", errnoName, line)
 			}
 			errnoCode = code
-			customErrno = true
 			syscallName = name
 		}
-		action = seccomp.ActErrno.SetReturnCode(errnoCode)
-		filters = []*seccomp.ScmpFilter{secFilterDeny}
-		// The allow filter already returns errnoOnImplicitDenial for
-		// everything that is not allowed and libseccomp refuses rules whose
-		// action matches the default action of the filter, so there is
-		// nothing to add in that case.
-		if customErrno && errnoCode != errnoOnImplicitDenial {
-			// The kernel evaluates the filter installed last first, and
-			// among equal ERRNO actions the first evaluated one wins.
-			// snap-confine installs the allow filter last, so its default
-			// ERRNO(EPERM) would mask the errno from the deny filter
-			// whenever the syscall is not explicitly allowed. Add the same
-			// rule to the allow filter so that the requested errno is
-			// returned regardless of what the allow set contains.
-			filters = append(filters, secFilterAllow)
+		denyErrno = errnoCode
+		if complain {
+			// In complain mode, log explicit denials instead of returning
+			// ERRNO, which would preempt secFilterAllow's ActLog.
+			action = complainAct
+		} else {
+			action = seccomp.ActErrno.SetReturnCode(errnoCode)
 		}
+		filters = []*seccomp.ScmpFilter{secFilterDeny}
 	} else if strings.Contains(syscallName, ":") {
 		return fmt.Errorf("cannot specify errno without explicit denial in line %q", line)
 	}
@@ -683,6 +677,15 @@ func parseLine(line string, secFilterAllow, secFilterDeny *seccomp.ScmpFilter) e
 		// gets merged. For now, ignore
 		// unknown syscalls
 		return nil
+	}
+
+	// The allow filter is installed last (evaluated first) and returns
+	// errnoOnImplicitDenial (EPERM) for unlisted syscalls/arguments. Add
+	// explicit denials whose errno differs from errnoOnImplicitDenial
+	// (including bare ~syscall returning EACCES) to secFilterAllow as well
+	// so EPERM does not mask the explicit errno.
+	if isDeny && !complain && denyErrno != errnoOnImplicitDenial {
+		filters = append(filters, secFilterAllow)
 	}
 
 	var conds []seccomp.ScmpCondition
@@ -767,6 +770,9 @@ func parseLine(line string, secFilterAllow, secFilterDeny *seccomp.ScmpFilter) e
 			err = secFilter.AddRuleConditional(secSyscall, action, conds)
 		}
 		if err != nil {
+			if isDeny && secFilter == secFilterAllow && err == syscall.EEXIST {
+				continue
+			}
 			return fmt.Errorf("cannot add rule for line %q: %v", line, err)
 		}
 	}
@@ -971,11 +977,12 @@ func compile(content []byte, out string) error {
 	var secFilterAllow, secFilterDeny *seccomp.ScmpFilter
 
 	unrestricted, complain := preprocess(content)
+	var complainAct seccomp.ScmpAction
 	switch {
 	case unrestricted:
 		return writeUnrestrictedFilter(out)
 	case complain:
-		var complainAct seccomp.ScmpAction = complainAction()
+		complainAct = complainAction()
 
 		secFilterAllow, err = seccomp.NewFilter(complainAct)
 		if err != nil {
@@ -1031,14 +1038,33 @@ func compile(content []byte, out string) error {
 	}
 
 	if !unrestricted {
+		var allowLines, denyLines []string
 		scanner := bufio.NewScanner(bytes.NewBuffer(content))
 		for scanner.Scan() {
-			if err := parseLine(scanner.Text(), secFilterAllow, secFilterDeny); err != nil {
+			line := scanner.Text()
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "#") || trimmed == "" || strings.HasPrefix(trimmed, "@") {
+				continue
+			}
+			tokens := strings.Fields(line)
+			if strings.HasPrefix(tokens[0], "~") {
+				denyLines = append(denyLines, line)
+			} else {
+				allowLines = append(allowLines, line)
+			}
+		}
+		if err := scanner.Err(); err != nil {
+			return err
+		}
+		for _, line := range allowLines {
+			if err := parseLine(line, secFilterAllow, secFilterDeny, complain, complainAct); err != nil {
 				return fmt.Errorf("cannot parse line: %s", err)
 			}
 		}
-		if scanner.Err(); err != nil {
-			return err
+		for _, line := range denyLines {
+			if err := parseLine(line, secFilterAllow, secFilterDeny, complain, complainAct); err != nil {
+				return fmt.Errorf("cannot parse line: %s", err)
+			}
 		}
 	}
 
