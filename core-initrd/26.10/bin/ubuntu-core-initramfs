@@ -510,8 +510,8 @@ def install_misc(dest_dir, sysroot, deb_arch, ubuntu_release):
     # Include xkb-data layouts for plymouth
     files += glob.glob("/usr/share/X11/xkb/**/*", recursive=True)
 
-    # the arm64 build of snap-bootstrap requires libteec
-    if deb_arch == "aarch64-linux-gnu":
+    # the arm64 and armhf builds of snap-bootstrap require libteec
+    if deb_arch in ("aarch64-linux-gnu", "arm-linux-gnueabihf"):
         files += glob.glob("/usr/lib/" + deb_arch + "/libteec.so*")
 
     try:
