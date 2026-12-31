@@ -1,6 +1,6 @@
 module github.com/snapcore/snapd
 
-go 1.18
+go 1.25.0
 
 // maze.io/x/crypto/afis imported by github.com/snapcore/secboot/tpm2
 replace maze.io/x/crypto => github.com/snapcore/maze.io-x-crypto v0.0.0-20190131090603-9b94c9afe066
@@ -22,9 +22,9 @@ require (
 	github.com/snapcore/secboot v0.0.0-20261125085222-2ef3cb475d9b
 	golang.org/x/crypto v0.23.0
 	golang.org/x/net v0.21.0 // indirect
-	golang.org/x/sync v0.8.0
+	golang.org/x/sync v0.21.0
 	golang.org/x/sys v0.21.0
-	golang.org/x/text v0.15.0
+	golang.org/x/text v0.39.0
 	golang.org/x/time v0.10.0
 	golang.org/x/xerrors v0.0.0-20220609144429-65e65417b02f // indirect
 	gopkg.in/check.v1 v1.0.0-20201130134442-10cb98267c6c
