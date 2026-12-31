@@ -452,6 +452,8 @@ func (s *snapSeccompSuite) TestCompile(c *C) {
 	}{
 		// special
 		{"@complain", "execve", Allow},
+		{"@complain\n~ioctl - TIOCSTI\nioctl", "ioctl;native;-,TIOCSTI", Allow},
+		{"@complain\n~ENOSYS:openat2", "openat2;native;", Allow},
 
 		// trivial allow
 		{"read", "read", Allow},
@@ -515,6 +517,16 @@ func (s *snapSeccompSuite) TestCompile(c *C) {
 		{"ioctl - TIOCSTI", "ioctl;native;-,99", Deny},
 		{"ioctl - !TIOCSTI", "ioctl;native;-,TIOCSTI", Deny},
 		{"ioctl\n~ioctl - TIOCSTI", "ioctl;native;-,TIOCSTI", DenyExplicit},
+		// bare explicit denial returns EACCES even when syscall is not allowed
+		{"~ioctl", "ioctl;native;-,TIOCSTI", DenyExplicit},
+		{"read\n~ioctl - TIOCSTI", "ioctl;native;-,TIOCSTI", DenyExplicit},
+		// conditional allow + disjoint/identical explicit deny in either order
+		{"ioctl - TIOCLINUX\n~ioctl - TIOCSTI", "ioctl;native;-,TIOCSTI", DenyExplicit},
+		{"ioctl - TIOCLINUX\n~ioctl - TIOCSTI", "ioctl;native;-,TIOCLINUX", Allow},
+		{"ioctl - TIOCLINUX\n~ioctl - TIOCSTI", "ioctl;native;-,99", Deny},
+		{"ioctl - TIOCLINUX\n~ENOSYS:ioctl - TIOCSTI", "ioctl;native;-,TIOCSTI", DenyENOSYS},
+		{"ioctl - TIOCSTI\n~ioctl - TIOCSTI", "ioctl;native;-,TIOCSTI", DenyExplicit},
+		{"~ioctl - TIOCSTI\nioctl - TIOCSTI", "ioctl;native;-,TIOCSTI", DenyExplicit},
 		// explicit denial with a custom errno
 		{"ioctl\n~ENOSYS:ioctl - TIOCSTI", "ioctl;native;-,TIOCSTI", DenyENOSYS},
 		{"ioctl\n~ENOSYS:ioctl - TIOCSTI", "ioctl;native;-,TIOCLINUX", Allow},
