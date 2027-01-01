@@ -260,6 +260,41 @@ dbus (receive)
     path=/{MenuBar,org/chromium/DbusMenu{,/[0-9]*}}
     member={AboutToShow,GetLayout,Event}
     peer=(label=###SLOT_SECURITY_TAGS###),
+
+# Allow to display XApp Status Icons in the systray
+dbus (bind)
+    bus=session
+    name=org.x.StatusIcon.[^.]*,
+dbus (receive)
+    bus=session
+    interface=org.freedesktop.DBus.ObjectManager
+    path=/org/x/StatusIcon{,/**}
+    member=GetManagedObjects
+    peer=(label=###SLOT_SECURITY_TAGS###),
+dbus (send)
+    bus=session
+    interface=org.freedesktop.DBus.ObjectManager
+    path=/org/x/StatusIcon{,/**}
+    member={InterfacesAdded,InterfacesRemoved}
+    peer=(label=###SLOT_SECURITY_TAGS###),
+dbus (receive)
+    bus=session
+    interface=org.x.StatusIcon
+    path=/org/x/StatusIcon{,/**}
+    member={ButtonPress,ButtonRelease,Scroll}
+    peer=(label=###SLOT_SECURITY_TAGS###),
+dbus (receive)
+    bus=session
+    interface=org.freedesktop.DBus.Properties
+    path=/org/x/StatusIcon{,/**}
+    member="{Get,GetAll,Set}"
+    peer=(label=###SLOT_SECURITY_TAGS###),
+dbus (send)
+    bus=session
+    interface=org.freedesktop.DBus.Properties
+    path=/org/x/StatusIcon{,/**}
+    member=PropertiesChanged
+    peer=(label=###SLOT_SECURITY_TAGS###),
 `
 
 const desktopConnectedPlugAppArmorClassic = `
@@ -562,6 +597,38 @@ dbus (send)
     interface=com.canonical.dbusmenu
     path=/{MenuBar,org/chromium/DbusMenu{,/[0-9]*}}
     member={AboutToShow,GetLayout,Event}
+    peer=(label=###PLUG_SECURITY_TAGS###),
+
+# Allow to display XApp Status Icons in the systray
+dbus (send)
+    bus=session
+    interface=org.freedesktop.DBus.ObjectManager
+    path=/org/x/StatusIcon{,/**}
+    member=GetManagedObjects
+    peer=(label=###PLUG_SECURITY_TAGS###),
+dbus (receive)
+    bus=session
+    interface=org.freedesktop.DBus.ObjectManager
+    path=/org/x/StatusIcon{,/**}
+    member={InterfacesAdded,InterfacesRemoved}
+    peer=(label=###PLUG_SECURITY_TAGS###),
+dbus (send)
+    bus=session
+    interface=org.x.StatusIcon
+    path=/org/x/StatusIcon{,/**}
+    member={ButtonPress,ButtonRelease,Scroll}
+    peer=(label=###PLUG_SECURITY_TAGS###),
+dbus (send)
+    bus=session
+    interface=org.freedesktop.DBus.Properties
+    path=/org/x/StatusIcon{,/**}
+    member="{Get,GetAll,Set}"
+    peer=(label=###PLUG_SECURITY_TAGS###),
+dbus (receive)
+    bus=session
+    interface=org.freedesktop.DBus.Properties
+    path=/org/x/StatusIcon{,/**}
+    member=PropertiesChanged
     peer=(label=###PLUG_SECURITY_TAGS###),
 `
 

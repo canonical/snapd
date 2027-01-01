@@ -226,6 +226,53 @@ func (s *DesktopInterfaceSuite) TestChromiumStatusNotifierAppArmor(c *C) {
     member=PropertiesChanged`)
 }
 
+func (s *DesktopInterfaceSuite) TestXAppStatusIconAppArmor(c *C) {
+	appSet, err := interfaces.NewSnapAppSet(s.plug.Snap(), nil)
+	c.Assert(err, IsNil)
+	plugSpec := apparmor.NewSpecification(appSet)
+	c.Assert(plugSpec.AddConnectedPlug(s.iface, s.plug, s.appSlot), IsNil)
+	plugSnippet := plugSpec.SnippetForTag("snap.consumer.app")
+
+	c.Check(plugSnippet, testutil.Contains, `name=org.x.StatusIcon.[^.]*,`)
+	c.Check(plugSnippet, testutil.Contains, `interface=org.freedesktop.DBus.ObjectManager
+    path=/org/x/StatusIcon{,/**}
+    member=GetManagedObjects`)
+	c.Check(plugSnippet, testutil.Contains, `interface=org.freedesktop.DBus.ObjectManager
+    path=/org/x/StatusIcon{,/**}
+    member={InterfacesAdded,InterfacesRemoved}`)
+	c.Check(plugSnippet, testutil.Contains, `interface=org.x.StatusIcon
+    path=/org/x/StatusIcon{,/**}
+    member={ButtonPress,ButtonRelease,Scroll}`)
+	c.Check(plugSnippet, testutil.Contains, `interface=org.freedesktop.DBus.Properties
+    path=/org/x/StatusIcon{,/**}
+    member="{Get,GetAll,Set}"`)
+	c.Check(plugSnippet, testutil.Contains, `interface=org.freedesktop.DBus.Properties
+    path=/org/x/StatusIcon{,/**}
+    member=PropertiesChanged`)
+
+	appSet, err = interfaces.NewSnapAppSet(s.appSlot.Snap(), nil)
+	c.Assert(err, IsNil)
+	slotSpec := apparmor.NewSpecification(appSet)
+	c.Assert(slotSpec.AddConnectedSlot(s.iface, s.plug, s.appSlot), IsNil)
+	slotSnippet := slotSpec.SnippetForTag("snap.provider.app")
+
+	c.Check(slotSnippet, testutil.Contains, `interface=org.freedesktop.DBus.ObjectManager
+    path=/org/x/StatusIcon{,/**}
+    member=GetManagedObjects`)
+	c.Check(slotSnippet, testutil.Contains, `interface=org.freedesktop.DBus.ObjectManager
+    path=/org/x/StatusIcon{,/**}
+    member={InterfacesAdded,InterfacesRemoved}`)
+	c.Check(slotSnippet, testutil.Contains, `interface=org.x.StatusIcon
+    path=/org/x/StatusIcon{,/**}
+    member={ButtonPress,ButtonRelease,Scroll}`)
+	c.Check(slotSnippet, testutil.Contains, `interface=org.freedesktop.DBus.Properties
+    path=/org/x/StatusIcon{,/**}
+    member="{Get,GetAll,Set}"`)
+	c.Check(slotSnippet, testutil.Contains, `interface=org.freedesktop.DBus.Properties
+    path=/org/x/StatusIcon{,/**}
+    member=PropertiesChanged`)
+}
+
 func (s *DesktopInterfaceSuite) TestMountSpec(c *C) {
 	tmpdir := c.MkDir()
 	dirs.SetRootDir(tmpdir)
